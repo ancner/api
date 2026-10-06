@@ -81,7 +81,7 @@ mise exec --no-deps -- uv run --locked pytest -m integration
 
 远程仓库为自建 GitLab `ancner/api`。根目录 `.gitlab-ci.yml` 包含 runner/容器工具探测、前后端质量与后端真实服务任务，通过 GitLab 页面手动创建流水线（来源 web）或推送 main 分支执行；合并请求及定时来源不触发本配置。上传与远程验证的实际结果见状态中心。
 
-`container_capability` 使用实际 runner 标签 ancner 和固定 Docker CLI 镜像，运行 Compose 必填配置正反校验并检测 runner 已有的引擎访问能力，不挂载宿主 socket、不启动 DinD、不启用特权模式。没有引擎时明确报告应用容器验收受阻；探测成功退出不代表镜像构建通过。
+`container_capability` 按用户明确批准的 ADR-015 方案，使用标签 ancner、固定 Docker CLI 和固定摘要 rootless DinD 服务，通过独立任务网络/TLS 2376 验证引擎与最小构建，执行 Compose 必填配置正反校验。普通任务保持非特权，不绑定宿主 socket；引擎不可达时验收失败，不能以探测退出成功代替构建通过。
 
 
 nginx_check 使用固定 Nginx 基础镜像和一次性 Python HTTP 服务，在 UID 101 下验证仓库配置、静态响应、代理 404 与优雅退出。它没有构建应用镜像，也没有验证 Compose 的只读文件系统和资源限制。
@@ -134,3 +134,8 @@ docker compose --env-file backend/.env -f deploy/compose.yaml ps
 ci/container-probe.sh 检查当前任务的 Docker 连接类型、TLS 配置存在性、默认 socket 权限、docker 服务别名和引擎访问。引擎可达时只构建唯一标签的 scratch 探测镜像并检查标签，随后清理；不运行应用容器或部署。BUILD_CAPABILITY=unknown 表示未接入引擎，不能推断 runner 不支持 DinD 或其他构建方式。
 
 管理员需在 runner 的 config.toml 中仅确认 executor、privileged、services_privileged、allowed_privileged_services、allowed_services 及 Docker socket/TLS 证书卷是否配置；不要发送完整文件、runner token、环境变量、证书或私钥。若 runner 自身运行在容器中，应查看其配置挂载来源，而不是误查宿主上另一个 config.toml。Docker executor 不自动向任务暴露其宿主引擎。已有 DinD 支持、socket 绑定或远程引擎方式确认后再编写匹配任务；安全配置变更另行审批。
+## 应用容器 CI 验收
+
+container_acceptance 在引擎探测及质量任务通过后运行，沿用固定摘要 rootless DinD/TLS 配置；只针对该任务的独立引擎，项目名包含项目、流水线和任务编号。构建两个应用镜像、启动既有 Compose，验证实际用户、只读根文件系统/临时目录、健康、静态响应、代理 404、正常退出码和后端关闭事件。结束时只删除该任务 Compose 项目及其应用镜像，不进行全局 prune。
+
+应用使用合成且不可连接的配置地址，基础工程客户端按需连接，进程健康不代表数据库可用；真实 PostgreSQL/Redis 基础探测由 backend_check 隔离服务另行完成。当前不创建业务表、迁移或接口，也不发布生产。执行器准备阶段含首次服务镜像拉取，探测时限为 15 分钟；镜像网络失败不代表权限或应用代码失败，实际结果以状态中心为准。
