@@ -8,6 +8,7 @@ workflow:
 stages:
   - discover
   - quality
+  - containers
 
 runner_probe:
   stage: discover
@@ -18,11 +19,9 @@ runner_probe:
   script:
     - sh ci/runner-probe.sh
 
-container_capability:
-  stage: discover
+.rootless_docker:
   image: docker:27.5.1-cli
   tags: [ancner]
-  timeout: 5m
   services:
     - name: docker.io/library/docker:27.5.1-dind-rootless@sha256:e2ac8e8f66ae21a060b0a8e3005c70f6ed9441aabf409434463d1f6eecd38026
       alias: docker
@@ -35,9 +34,22 @@ container_capability:
     DOCKER_TLS_VERIFY: "1"
     DOCKER_CERT_PATH: /certs/client
     CI_REQUIRE_DOCKER: "1"
+
+container_capability:
+  extends: .rootless_docker
+  stage: discover
+  timeout: 15m
   script:
     - sh ci/container-probe.sh
     - sh ci/compose-check.sh
+
+container_acceptance:
+  extends: .rootless_docker
+  stage: containers
+  timeout: 30m
+  script:
+    - sh ci/container-probe.sh
+    - sh ci/container-acceptance.sh
 
 nginx_check:
   stage: quality
