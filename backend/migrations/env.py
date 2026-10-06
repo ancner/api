@@ -1,4 +1,4 @@
-"""Migration environment only. No metadata, revision, or table is defined in P2."""
+"""Explicit migrations only; application startup never calls this environment."""
 
 import asyncio
 import os
@@ -9,7 +9,9 @@ from sqlalchemy.engine import Connection, make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import create_async_engine
 
-target_metadata = None
+from api_platform.infrastructure.identity_schema import metadata
+
+target_metadata = metadata
 
 
 def database_url() -> str:
@@ -44,4 +46,8 @@ if context.is_offline_mode():
     with context.begin_transaction():
         context.run_migrations()
 else:
-    asyncio.run(run_online())
+    supplied_connection = context.config.attributes.get("connection")
+    if supplied_connection is not None:
+        run_migrations(supplied_connection)
+    else:
+        asyncio.run(run_online())
