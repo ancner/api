@@ -1,4 +1,4 @@
-# Discovery only. Enable broader CI after the runner executor/capabilities are verified.
+# Fixed runtime checks and isolated services; no deployment or privileged Docker.
 workflow:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "web"'
@@ -30,3 +30,34 @@ frontend_check:
     - npm audit --audit-level=high
     - npm run check
     - npm run build
+
+backend_check:
+  stage: quality
+  image: python:3.11.16-slim-bookworm
+  timeout: 20m
+  services:
+    - name: postgres:17.11-bookworm
+      alias: test-postgres
+    - name: redis:7.4.7-alpine
+      alias: test-redis
+  variables:
+    FF_NETWORK_PER_BUILD: "true"
+    # Synthetic password for this disposable job only; never used outside CI.
+    POSTGRES_DB: api_ci
+    POSTGRES_USER: api_ci
+    POSTGRES_PASSWORD: ci-disposable-only
+    UV_PYTHON_DOWNLOADS: never
+    UV_CACHE_DIR: $CI_PROJECT_DIR/.cache/uv
+  script:
+    - python ci/bootstrap-uv.py
+    - export PATH="$CI_PROJECT_DIR/.cache/ci-tools:$PATH"
+    - test "$(uv --version)" = "uv 0.12.15"
+    - export TEST_DATABASE_URL="postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@test-postgres/${POSTGRES_DB}"
+    - export TEST_REDIS_URL="redis://test-redis:6379/15"
+    - cd backend
+    - uv sync --locked
+    - uv run --locked ruff check . ../ci/bootstrap-uv.py
+    - uv run --locked ruff format --check . ../ci/bootstrap-uv.py
+    - uv run --locked mypy src
+    - uv run --locked pytest --require-services --tb=no
+    - uv build --out-dir dist

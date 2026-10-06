@@ -87,6 +87,8 @@ mise exec --no-deps -- uv run --locked pytest -m integration
 
 ## 数据库迁移边界
 
+后端 GitLab CI 使用一次性 PostgreSQL 17.11 与 Redis 7.4.7 服务，任务内配置 TEST_ 变量，运行全部测试且要求连接配置齐全。合成数据库密码仅用于该隔离任务，不复用于开发或生产。uv 二进制从固定官方 wheel 提取前校验 SHA-256，仅落在项目 `.cache/ci-tools`，不使用全局 pip 或自动下载 Python；bootstrap 限定 Linux x86_64 CI。CI 运行资源由 runner 管理，结束后销毁服务，不建立业务表。
+
 Alembic 仅有环境和脚本模板，`migrations/versions` 中没有 revision，也没有 ORM 表模型或 metadata。可以离线查看历史：
 
 ```powershell
