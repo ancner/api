@@ -1,4 +1,4 @@
-# Fixed runtime checks and isolated services; no deployment or privileged Docker.
+# Fixed runtime checks; only the approved rootless DinD service can be privileged.
 workflow:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "web"'
@@ -23,6 +23,18 @@ container_capability:
   image: docker:27.5.1-cli
   tags: [ancner]
   timeout: 5m
+  services:
+    - name: docker.io/library/docker:27.5.1-dind-rootless@sha256:e2ac8e8f66ae21a060b0a8e3005c70f6ed9441aabf409434463d1f6eecd38026
+      alias: docker
+      variables:
+        HEALTHCHECK_TCP_PORT: "2376"
+  variables:
+    FF_NETWORK_PER_BUILD: "true"
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: /certs
+    DOCKER_TLS_VERIFY: "1"
+    DOCKER_CERT_PATH: /certs/client
+    CI_REQUIRE_DOCKER: "1"
   script:
     - sh ci/container-probe.sh
     - sh ci/compose-check.sh

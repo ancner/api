@@ -55,6 +55,9 @@ if ! timeout 15 docker version --format '{{.Server.Version}}' >"$probe_dir/engin
     echo 'ENGINE_ACCESS=blocked: endpoint unreachable or not configured.'
   fi
   echo 'BUILD_CAPABILITY=unknown; administrator configuration is needed to select the supported build method.'
+  if [ "${CI_REQUIRE_DOCKER:-0}" = 1 ]; then
+    exit 1
+  fi
   exit 0
 fi
 echo 'ENGINE_ACCESS=available.'
