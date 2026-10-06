@@ -23,15 +23,21 @@ trap cleanup EXIT
 compose config --quiet
 compose build --pull
 compose up --detach --wait --wait-timeout 180
+echo 'Checking container health and read-only configuration.'
 for service in backend frontend; do
   container=$(compose ps --quiet "$service")
   test -n "$container"
+  docker inspect --format 'Health={{.State.Health.Status}} ReadonlyRootfs={{.HostConfig.ReadonlyRootfs}}' "$container"
   test "$(docker inspect --format '{{.State.Health.Status}}' "$container")" = healthy
   test "$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$container")" = true
 done
+echo 'Checking runtime user IDs.'
+compose exec -T backend id -u
+compose exec -T frontend id -u
 test "$(compose exec -T backend id -u)" = 10001
 test "$(compose exec -T frontend id -u)" = 101
 
+echo 'Checking backend filesystem and HTTP response.'
 compose exec -T backend python -c '
 import errno, http.client, json, os, tempfile
 assert os.getuid() == 10001
@@ -50,6 +56,7 @@ assert response.status == 404
 assert json.loads(response.read())["code"] == 404
 connection.close()
 '
+echo 'Checking frontend static response and API proxy.'
 compose exec -T frontend wget -q -O /dev/null http://127.0.0.1:8080/
 response=$(compose exec -T frontend wget -S -O /dev/null http://127.0.0.1:8080/api/ci-missing 2>&1) && {
   echo 'Missing API resource unexpectedly returned success.' >&2
@@ -57,6 +64,7 @@ response=$(compose exec -T frontend wget -S -O /dev/null http://127.0.0.1:8080/a
 }
 printf '%s\n' "$response" | grep -q 'HTTP/1.1 404\|HTTP/1.0 404'
 
+echo 'Checking graceful shutdown.'
 backend_container=$(compose ps --quiet backend)
 frontend_container=$(compose ps --quiet frontend)
 compose stop --timeout 30
