@@ -65,7 +65,8 @@ backend_check:
   script:
     - python ci/bootstrap-uv.py
     - export PATH="$CI_PROJECT_DIR/.cache/ci-tools:$PATH"
-    - test "$(uv --version)" = "uv 0.12.15"
+    - uv --version
+    - python -c 'import subprocess; assert subprocess.check_output(["uv", "--version"], text=True).split()[:2] == ["uv", "0.12.15"]'
     - export TEST_DATABASE_URL="postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@test-postgres/${POSTGRES_DB}"
     - export TEST_REDIS_URL="redis://test-redis:6379/15"
     - cd backend
