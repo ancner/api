@@ -18,6 +18,20 @@ runner_probe:
   script:
     - sh ci/runner-probe.sh
 
+container_capability:
+  stage: discover
+  image: docker:27.5.1-cli
+  timeout: 5m
+  script:
+    - docker --version
+    - docker compose version
+    - |
+      if docker version --format '{{.Server.Version}}' >/dev/null 2>&1; then
+        echo 'Existing Docker daemon is reachable; application container acceptance can be planned.'
+      else
+        echo 'No existing Docker daemon is reachable; application container acceptance remains blocked.'
+      fi
+
 frontend_check:
   stage: quality
   image: node:20.20.2-bookworm-slim

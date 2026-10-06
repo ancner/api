@@ -79,7 +79,9 @@ mise exec --no-deps -- uv run --locked pytest -m integration
 
 ## GitLab runner 探测
 
-远程仓库为自建 GitLab `ancner/api`。根目录 `.gitlab-ci.yml` 包含 runner 工具探测与前端质量任务，通过 GitLab 页面手动创建流水线（来源 web）或推送 main 分支执行；合并请求及定时来源不触发本配置。上传与远程验证的实际结果见状态中心。
+远程仓库为自建 GitLab `ancner/api`。根目录 `.gitlab-ci.yml` 包含 runner/容器工具探测、前后端质量与后端真实服务任务，通过 GitLab 页面手动创建流水线（来源 web）或推送 main 分支执行；合并请求及定时来源不触发本配置。上传与远程验证的实际结果见状态中心。
+
+`container_capability` 使用固定 Docker CLI 镜像，只检测 runner 已有的引擎访问能力，不挂载宿主 socket、不启动 DinD、不启用特权模式。没有引擎时明确报告应用容器验收受阻；探测成功退出不代表镜像构建通过。
 
 任务不设置 tags，因此需要可接受无标签任务的 runner；若持续 pending，先查询真实 tags 后配置，不能使用 `#1` 或 `7_rylc2J` 代替 tags。容器执行器使用固定 Node 20.20.2 镜像，Shell 执行器使用宿主环境；探测结果描述任务内部可用工具，不代表宿主所有已安装软件。
 
