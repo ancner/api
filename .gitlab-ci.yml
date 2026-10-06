@@ -7,6 +7,7 @@ workflow:
 
 stages:
   - discover
+  - quality
 
 runner_probe:
   stage: discover
@@ -16,3 +17,15 @@ runner_probe:
   # No tags until actual runner tags are known. Requires untagged-job scheduling.
   script:
     - sh ci/runner-probe.sh
+
+frontend_check:
+  stage: quality
+  image: node:20.20.2-bookworm-slim
+  timeout: 15m
+  script:
+    - cd frontend
+    - test "$(node --version)" = "v20.20.2"
+    - test "$(npm --version)" = "10.8.2"
+    - npm ci --ignore-scripts --cache ../.cache/npm
+    - npm run check
+    - npm run build
