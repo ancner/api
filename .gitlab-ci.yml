@@ -27,5 +27,6 @@ frontend_check:
     - test "$(node --version)" = "v20.20.2"
     - test "$(npm --version)" = "10.8.2"
     - npm ci --ignore-scripts --cache ../.cache/npm
+    - npm audit --audit-level=high
     - npm run check
     - npm run build
