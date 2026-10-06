@@ -81,7 +81,10 @@ mise exec --no-deps -- uv run --locked pytest -m integration
 
 远程仓库为自建 GitLab `ancner/api`。根目录 `.gitlab-ci.yml` 包含 runner/容器工具探测、前后端质量与后端真实服务任务，通过 GitLab 页面手动创建流水线（来源 web）或推送 main 分支执行；合并请求及定时来源不触发本配置。上传与远程验证的实际结果见状态中心。
 
-`container_capability` 使用固定 Docker CLI 镜像，只检测 runner 已有的引擎访问能力，不挂载宿主 socket、不启动 DinD、不启用特权模式。没有引擎时明确报告应用容器验收受阻；探测成功退出不代表镜像构建通过。
+`container_capability` 使用固定 Docker CLI 镜像，运行 Compose 必填配置正反校验并检测 runner 已有的引擎访问能力，不挂载宿主 socket、不启动 DinD、不启用特权模式。没有引擎时明确报告应用容器验收受阻；探测成功退出不代表镜像构建通过。
+
+
+nginx_check 使用固定 Nginx 基础镜像和一次性 Python HTTP 服务，在 UID 101 下验证仓库配置、静态响应、代理 404 与优雅退出。它没有构建应用镜像，也没有验证 Compose 的只读文件系统和资源限制。
 
 任务不设置 tags，因此需要可接受无标签任务的 runner；若持续 pending，先查询真实 tags 后配置，不能使用 `#1` 或 `7_rylc2J` 代替 tags。容器执行器使用固定 Node 20.20.2 镜像，Shell 执行器使用宿主环境；探测结果描述任务内部可用工具，不代表宿主所有已安装软件。
 
@@ -120,8 +123,8 @@ docker compose --env-file backend/.env -f deploy/compose.yaml ps
 - Compose 使用只读文件系统、临时目录、限制资源、退出宽限与日志轮换。数值为工程验证起点，不能直接用于生产容量承诺。
 - 当前代理 `/api/` 仅预留转发边界，不声明业务 API 契约。没有 TLS 配置，不得暴露公网或认定生产就绪；证书、代理信任和发布安全方案仍需后续确认。
 - Nginx 原始访问与错误日志暂不采集，避免未经脱敏的请求 URL 进入日志；生产前需设计受控诊断与代理监控，不能把当前日志设置当作完整可观测性方案。
-- 没有配置数据库备份恢复、远程 CI、生产部署或自动迁移；这些仍按路线图推进。
+- 没有配置数据库备份恢复、生产部署或自动迁移；远程 CI 已建立，这些仍按路线图推进。
 
 ## P3 之前
 
-先完成未验证的隔离 PostgreSQL、Redis 与 Linux 容器检查；身份和凭据提案见 DECISIONS.md 的 ADR-014，目前待确认。用户/角色权限矩阵、JWT 与 API Token 生命周期、API Key 保护、密码哈希算法及浏览器凭据传输方式需经确认后实现。不要在基础工程中加入临时明文凭据、示例账号或业务模块。
+隔离 PostgreSQL/Redis 基础探测已通过；先补齐应用 Linux 容器构建与运行检查；身份和凭据提案见 DECISIONS.md 的 ADR-014，目前待确认。用户/角色权限矩阵、JWT 与 API Token 生命周期、API Key 保护、密码哈希算法及浏览器凭据传输方式需经确认后实现。不要在基础工程中加入临时明文凭据、示例账号或业务模块。
