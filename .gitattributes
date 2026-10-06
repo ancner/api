@@ -1,3 +1,9 @@
+* text=auto
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.Dockerfile text eol=lf
+
 # These pinned upstream resources are verified by their original byte digest.
 backend/src/api_platform/infrastructure/security_data/common-passwords.txt -text
 backend/src/api_platform/infrastructure/security_data/LICENSE -text

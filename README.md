@@ -1,6 +1,6 @@
 # API
 
-团队内部使用的单租户数据与开放 API 平台。当前为 P2 工程基础，尚无业务表、业务接口、用户系统或业务页面。
+团队内部使用的单租户数据与开放 API 平台。工程基础已建立，身份结构和凭据基础按 ADR-016 分批实现；实际验收与阶段进度见状态中心。
 
 开始协作先读 [AGENTS.md](AGENTS.md) 和 [PROJECT_STATUS.md](PROJECT_STATUS.md)，阶段计划见 [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md)，架构依据见 [DECISIONS.md](DECISIONS.md)。本文件只说明工程使用方式，不重复维护状态。
 
@@ -73,7 +73,7 @@ mise run frontend:check
 mise exec --no-deps -- uv run --locked pytest -m integration
 ```
 
-缺少连接变量时会显示 skipped，不能记为集成通过。现有探测仅执行 PostgreSQL `SELECT 1` 与事务结束、Redis PING，不创建表、不写入业务数据。事务单元的回滚、取消、提交失败及跨任务保护测试使用替身；真实并发正确性仍须在有业务不变量后验证。
+缺少连接变量时会显示 skipped，不能记为集成通过。基础探测执行 PostgreSQL `SELECT 1` 与事务结束、Redis PING。身份迁移测试会在明确提供的测试 PostgreSQL 17 上创建随机 `test_identity_<UUID>` schema，运行迁移/约束/并发索引与行锁测试，只清理自身 schema。因此 TEST_DATABASE_URL 必须指向允许创建测试结构的隔离实例，禁止提供生产连接。完整刷新与业务领取正确性另外验收。
 
 正式 P2 集成验收使用根目录任务 `mise run backend:integration`。该入口要求两个 TEST_ 连接变量齐全，缺项直接失败，并检查实际 PostgreSQL 主版本为 17；不会以 skipped 代替验收。`--tb=no` 避免失败堆栈在普通终端输出连接上下文，不能替代受控诊断或日志脱敏。当前 Redis 探测仍仅为 PING，不验证缓存/锁/限流业务语义。
 
@@ -125,9 +125,11 @@ docker compose --env-file backend/.env -f deploy/compose.yaml ps
 - Nginx 原始访问与错误日志暂不采集，避免未经脱敏的请求 URL 进入日志；生产前需设计受控诊断与代理监控，不能把当前日志设置当作完整可观测性方案。
 - 没有配置数据库备份恢复、生产部署或自动迁移；远程 CI 已建立，这些仍按路线图推进。
 
-## P3 之前
+## 身份迁移与后续接入
 
-隔离 PostgreSQL/Redis 基础探测已通过；先补齐应用 Linux 容器构建与运行检查；身份和凭据提案见 DECISIONS.md 的 ADR-014，目前待确认。用户/角色权限矩阵、JWT 与 API Token 生命周期、API Key 保护、密码哈希算法及浏览器凭据传输方式需经确认后实现。不要在基础工程中加入临时明文凭据、示例账号或业务模块。
+身份具体设计见 [docs/identity-design.md](docs/identity-design.md)，确认依据见 ADR-016。应用启动不执行迁移，也不创建默认用户。只有在获授权的隔离实例上配置 API_DATABASE_URL 后，才可在 backend 执行 `uv run --locked alembic upgrade head`；初始迁移仅创建身份结构与角色/动作种子，没有账号或秘密。已有身份/审计数据时禁止自动运行破坏性的 downgrade，生产迁移与恢复单独授权。
+
+首批密码/JWT/摘要凭据只是适配能力，尚未接入登录、刷新、初始化或管理接口；不要据此认为已能登录。离线密码清单、许可及来源随 Python 包交付，启动使用该适配时验证固定 SHA-256，不联网下载。
 
 ## 公用 runner 镜像构建能力检测
 
@@ -138,4 +140,4 @@ ci/container-probe.sh 检查当前任务的 Docker 连接类型、TLS 配置存�
 
 container_acceptance 在引擎探测及质量任务通过后运行，沿用固定摘要 rootless DinD/TLS 配置；只针对该任务的独立引擎，项目名包含项目、流水线和任务编号。构建两个应用镜像、启动既有 Compose，验证实际用户、只读根文件系统/临时目录、健康、静态响应、代理 404、正常退出码和后端关闭事件。结束时只删除该任务 Compose 项目及其应用镜像，不进行全局 prune。
 
-应用使用合成且不可连接的配置地址，基础工程客户端按需连接，进程健康不代表数据库可用；真实 PostgreSQL/Redis 基础探测由 backend_check 隔离服务另行完成。当前不创建业务表、迁移或接口，也不发布生产。执行器准备阶段含首次服务镜像拉取，探测时限为 15 分钟；镜像网络失败不代表权限或应用代码失败，实际结果以状态中心为准。
+应用使用合成且不可连接的配置地址，基础工程客户端按需连接，进程健康不代表数据库可用；真实 PostgreSQL/Redis 基础探测由 backend_check 隔离服务另行完成。容器基础验收不会执行身份迁移或创建账号，真实身份迁移由 backend_check 隔离 schema 验证，不发布生产。执行器准备阶段含首次服务镜像拉取，探测时限为 15 分钟；镜像网络失败不代表权限或应用代码失败，实际结果以状态中心为准。
