@@ -1,0 +1,57 @@
+name: api-platform
+services:
+  backend:
+    build:
+      context: ../backend
+      dockerfile: ../deploy/backend.Dockerfile
+    environment:
+      API_ENVIRONMENT: ${API_ENVIRONMENT:-development}
+      API_DATABASE_URL: ${API_DATABASE_URL:?Set an isolated PostgreSQL asyncpg URL}
+      API_REDIS_URL: ${API_REDIS_URL:?Set an isolated Redis URL}
+      API_DB_POOL_SIZE: ${API_DB_POOL_SIZE:-5}
+      API_DB_MAX_OVERFLOW: ${API_DB_MAX_OVERFLOW:-0}
+      API_DB_POOL_TIMEOUT_SECONDS: ${API_DB_POOL_TIMEOUT_SECONDS:-5}
+      API_DB_CONNECT_TIMEOUT_SECONDS: ${API_DB_CONNECT_TIMEOUT_SECONDS:-5}
+      API_DB_STATEMENT_TIMEOUT_MS: ${API_DB_STATEMENT_TIMEOUT_MS:-10000}
+      API_DB_LOCK_TIMEOUT_MS: ${API_DB_LOCK_TIMEOUT_MS:-3000}
+      API_REDIS_TIMEOUT_SECONDS: ${API_REDIS_TIMEOUT_SECONDS:-3}
+      API_REDIS_MAX_CONNECTIONS: ${API_REDIS_MAX_CONNECTIONS:-20}
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: 512m
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+  frontend:
+    build:
+      context: ..
+      dockerfile: deploy/frontend.Dockerfile
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: 128m
+    cpus: 0.5
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"

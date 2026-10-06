@@ -1,0 +1,36 @@
+"""Application factory. Infrastructure is assembled only within its lifespan."""
+
+import logging
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+
+from fastapi import FastAPI
+
+from api_platform.bootstrap.resources import Resources, open_resources
+from api_platform.bootstrap.settings import Settings
+from api_platform.presentation.http import RequestContextMiddleware, register_error_handlers
+
+ResourceFactory = Callable[[Settings], AbstractAsyncContextManager[Resources]]
+logger = logging.getLogger("api_platform.lifecycle")
+
+
+def create_app(
+    settings: Settings | None = None, *, resource_factory: ResourceFactory = open_resources
+) -> FastAPI:
+    config = settings if settings is not None else Settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        async with resource_factory(config) as resources:
+            app.state.resources = resources
+            logger.info("application_started", extra={"event": "application_started"})
+            try:
+                yield
+            finally:
+                del app.state.resources
+                logger.info("application_stopped", extra={"event": "application_stopped"})
+
+    app = FastAPI(title="API", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(RequestContextMiddleware)
+    register_error_handlers(app)
+    return app

@@ -1,0 +1,18 @@
+# Discovery only. Enable broader CI after the runner executor/capabilities are verified.
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"'
+    - when: never
+
+stages:
+  - discover
+
+runner_probe:
+  stage: discover
+  # Used by container executors; Shell executors use the host environment.
+  image: node:20.20.2-bookworm-slim
+  timeout: 5m
+  # No tags until actual runner tags are known. Requires untagged-job scheduling.
+  script:
+    - sh ci/runner-probe.sh

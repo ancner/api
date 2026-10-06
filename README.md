@@ -1,0 +1,123 @@
+# API
+
+团队内部使用的单租户数据与开放 API 平台。当前为 P2 工程基础，尚无业务表、业务接口、用户系统或业务页面。
+
+开始协作先读 [AGENTS.md](AGENTS.md) 和 [PROJECT_STATUS.md](PROJECT_STATUS.md)，阶段计划见 [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md)，架构依据见 [DECISIONS.md](DECISIONS.md)。本文件只说明工程使用方式，不重复维护状态。
+
+## 工程结构
+
+- `backend/`：Python src 布局，FastAPI 应用工厂、配置校验、资源生命周期、应用事务端口与 SQLAlchemy 实现、协议错误处理和测试。
+- `frontend/`：React + TypeScript + Vite + TailwindCSS，提供 Shadcn/UI 配置及样式合并基础。入口只渲染空根节点，不包含演示或业务页面。
+- `deploy/`：非 root 容器构建文件、Compose 与本地 Nginx 代理配置；当前不是生产可直接发布配置。
+- `mise.toml`：项目范围内固定 Python 3.11.16、Node.js 20.20.2、uv 0.12.15 与质量检查任务。
+
+后端只有 `backend/.venv` 一个项目环境。没有根目录 Python 环境，也没有全局依赖安装。npm 使用随指定 Node 安装的 10.8.2，依赖锁定在 `frontend/package-lock.json`。Node 20 的生命周期风险已记录，生产前仍需处理。
+
+## 使用现有运行时
+
+在项目根目录使用 `mise exec --no-deps -- <命令>`，或运行下面的 mise 任务。首次配置若提示信任，应检查 `mise.toml` 后仅信任本项目。不要使用自动安装运行时命令。
+
+```powershell
+mise exec --no-deps -- python --version
+mise exec --no-deps -- node --version
+mise exec --no-deps -- uv --version
+mise exec --no-deps -- npm --version
+```
+
+预期分别为 3.11.16、20.20.2、0.12.15、10.8.2。若宿主终端默认命令解析到其他版本，不直接运行安装或构建，也不修改全局版本。受限 Agent 会话可以仅在该进程设置 `MISE_TRUSTED_CONFIG_PATHS` 为已审查项目、`MISE_STATE_DIR` 为项目 `.cache/mise-state`；这不是系统 PATH 或全局配置修改。
+
+## 已授权环境中的依赖复现
+
+以下安装命令仅在具备相应授权时执行。已有环境不要重复运行 `uv venv`。
+
+```powershell
+cd backend
+mise exec --no-deps -- uv venv --python 3.11.16
+mise exec --no-deps -- uv sync --locked
+cd ../frontend
+mise exec --no-deps -- npm ci --ignore-scripts
+```
+
+首次锁定依赖使用 npm install，后续使用 npm ci；不混用包管理器。前端启用 engine-strict，不忽略版本警告；安装默认不运行包生命周期脚本。Python 运行时不由 uv 自动下载，可在执行会话设置 `UV_PYTHON_DOWNLOADS=never`。
+
+## 后端配置与启动
+
+复制 `backend/.env.example` 为本地 `backend/.env`，通过安全渠道填写隔离测试服务连接。必填变量为 `API_DATABASE_URL` 和 `API_REDIS_URL`，均无真实凭据默认值。数据库 URL 必须使用 `postgresql+asyncpg` 驱动；Redis 使用 redis/rediss。不要把真实值写入源码、聊天记录或版本库。
+
+其他配置见示例文件。池大小、超时与资源预算只是本地起点，不是 1000+ 并发的已验证生产配置。应用不会隐式加载 .env；本地启动任务由 uv 明确注入，容器直接读取环境变量。
+
+在根目录运行：
+
+```powershell
+mise run backend:dev
+```
+
+当前应用没有任何注册路由，访问任意路径返回统一 404 JSON，而不是业务成功响应；文档和 OpenAPI 路由也暂未开启。数据库/Redis 客户端在生命周期内创建，实际连接按需建立。**应用可启动不代表数据库或 Redis 已通过就绪验证。** 应用不会建表或执行迁移。
+
+启动任务禁用 Uvicorn 原始访问日志并使用 JSON 日志配置。日志只保留明确允许的事件、级别、环境、关联 ID、耗时、状态与异常类型，不序列化任意消息、异常值、请求路径、查询参数或输入。受控堆栈诊断与业务审计将在后续阶段单独评估。
+
+## 质量检查
+
+在根目录执行：
+
+```powershell
+mise run backend:check
+mise run frontend:check
+```
+
+后端包括 Ruff 检查与格式、mypy、Pytest；前端包括 TypeScript、ESLint、Prettier、Vitest 与构建。前端开发使用 `mise run frontend:dev`，当前空白界面是有意保留的工程入口。
+
+默认后端测试使用合成配置，不接触真实服务。真实集成检查需要操作者明确设置 `TEST_DATABASE_URL`、`TEST_REDIS_URL`（仅限隔离测试实例），之后在 backend 下运行：
+
+```powershell
+mise exec --no-deps -- uv run --locked pytest -m integration
+```
+
+缺少连接变量时会显示 skipped，不能记为集成通过。现有探测仅执行 PostgreSQL `SELECT 1` 与事务结束、Redis PING，不创建表、不写入业务数据。事务单元的回滚、取消、提交失败及跨任务保护测试使用替身；真实并发正确性仍须在有业务不变量后验证。
+
+正式 P2 集成验收使用根目录任务 `mise run backend:integration`。该入口要求两个 TEST_ 连接变量齐全，缺项直接失败，并检查实际 PostgreSQL 主版本为 17；不会以 skipped 代替验收。`--tb=no` 避免失败堆栈在普通终端输出连接上下文，不能替代受控诊断或日志脱敏。当前 Redis 探测仍仅为 PING，不验证缓存/锁/限流业务语义。
+
+## GitLab runner 探测
+
+远程仓库为自建 GitLab `ancner/api`。根目录 `.gitlab-ci.yml` 当前仅包含 runner 工具探测，通过 GitLab 页面手动创建流水线（来源 web）或推送 main 分支执行；合并请求及定时来源不触发本配置。上传与远程验证的实际结果见状态中心。
+
+任务不设置 tags，因此需要可接受无标签任务的 runner；若持续 pending，先查询真实 tags 后配置，不能使用 `#1` 或 `7_rylc2J` 代替 tags。容器执行器使用固定 Node 20.20.2 镜像，Shell 执行器使用宿主环境；探测结果描述任务内部可用工具，不代表宿主所有已安装软件。
+
+`ci/runner-probe.sh` 只查询工具版本、Compose 命令及 Docker 引擎连通性，不安装工具、构建镜像、启动服务或输出完整环境。执行器类型查看任务日志中的 `Preparing the ... executor`。探测成功仅表示信息采集完成，不能记为测试或容器验收通过；收到结果后再配置质量、真实服务和镜像验收任务。
+
+## 数据库迁移边界
+
+Alembic 仅有环境和脚本模板，`migrations/versions` 中没有 revision，也没有 ORM 表模型或 metadata。可以离线查看历史：
+
+```powershell
+cd backend
+mise exec --no-deps -- uv run --locked alembic history
+```
+
+不要在 P2 执行 upgrade/current 等会连接数据库的命令，不生成演示迁移。未来模型和数据库变更有明确任务后，才配置 target_metadata、生成及审查迁移；应用启动始终不自动迁移。
+
+## 容器验证与限制
+
+Compose 仅包含后端和前端 Nginx，不启动或初始化数据库、Redis，也不安装 Docker。使用用户已有隔离服务；容器中的 localhost 指向容器自身，不能直接照搬本机连接地址。
+
+已有 Docker/Compose 且验证环境获准后，从根目录先执行不输出配置内容的校验，再构建和运行：
+
+```powershell
+docker compose --env-file backend/.env -f deploy/compose.yaml config --quiet
+docker compose --env-file backend/.env -f deploy/compose.yaml build
+docker compose --env-file backend/.env -f deploy/compose.yaml up -d
+docker compose --env-file backend/.env -f deploy/compose.yaml ps
+```
+
+这些命令未作为本轮本机验证执行。镜像固定 Python 3.11.16、Node 20.20.2、uv 0.12.15 与 Nginx 1.28.3；标签存在性检查不能替代实际拉取、构建及漏洞验证。
+
+- 后端以非 root 用户运行，不向主机发布端口；前端仅绑定本机 127.0.0.1:8080。
+- 后端健康检查只验证 HTTP 进程返回当前预期 404，前端检查静态入口；都不证明外部依赖就绪或业务可用。新增路由后需同步重新设计检查。
+- Compose 使用只读文件系统、临时目录、限制资源、退出宽限与日志轮换。数值为工程验证起点，不能直接用于生产容量承诺。
+- 当前代理 `/api/` 仅预留转发边界，不声明业务 API 契约。没有 TLS 配置，不得暴露公网或认定生产就绪；证书、代理信任和发布安全方案仍需后续确认。
+- Nginx 原始访问与错误日志暂不采集，避免未经脱敏的请求 URL 进入日志；生产前需设计受控诊断与代理监控，不能把当前日志设置当作完整可观测性方案。
+- 没有配置数据库备份恢复、远程 CI、生产部署或自动迁移；这些仍按路线图推进。
+
+## P3 之前
+
+先完成未验证的隔离 PostgreSQL、Redis 与 Linux 容器检查；身份和凭据提案见 DECISIONS.md 的 ADR-014，目前待确认。用户/角色权限矩阵、JWT 与 API Token 生命周期、API Key 保护、密码哈希算法及浏览器凭据传输方式需经确认后实现。不要在基础工程中加入临时明文凭据、示例账号或业务模块。

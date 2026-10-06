@@ -1,0 +1,24 @@
+[tools]
+python = "3.11.16"
+node = "20.20.2"
+uv = "0.12.15"
+
+[tasks."backend:check"]
+dir = "backend"
+run = ["uv run --locked ruff check .", "uv run --locked ruff format --check .", "uv run --locked mypy src", "uv run --locked pytest"]
+
+[tasks."backend:dev"]
+dir = "backend"
+run = "uv run --env-file .env --locked uvicorn api_platform.bootstrap.app:create_app --factory --host 127.0.0.1 --port 8000 --no-access-log --log-config logging.json"
+
+[tasks."backend:integration"]
+dir = "backend"
+run = "uv run --locked pytest -m integration --require-services --tb=no"
+
+[tasks."frontend:check"]
+dir = "frontend"
+run = ["npm run check", "npm run build"]
+
+[tasks."frontend:dev"]
+dir = "frontend"
+run = "npm run dev"
