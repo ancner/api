@@ -69,8 +69,18 @@ backend_container=$(compose ps --quiet backend)
 frontend_container=$(compose ps --quiet frontend)
 compose stop --timeout 30
 for container in "$backend_container" "$frontend_container"; do
-  test "$(docker inspect --format '{{.State.ExitCode}}' "$container")" = 0
+  docker inspect --format 'ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}}' "$container"
+  exit_code=$(docker inspect --format '{{.State.ExitCode}}' "$container")
+  if [ "$container" = "$backend_container" ]; then
+    # Uvicorn re-raises SIGTERM after completing graceful shutdown.
+    # The lifecycle event below must also prove application cleanup completed.
+    test "$exit_code" = 0 || test "$exit_code" = 143
+  else
+    test "$exit_code" = 0
+  fi
   test "$(docker inspect --format '{{.State.OOMKilled}}' "$container")" = false
 done
+
+echo 'Checking application shutdown lifecycle event.'
 docker logs "$backend_container" 2>&1 | grep -q application_stopped
 echo 'Application images, non-root users, read-only runtime, health, proxy 404 and graceful shutdown validated.'
