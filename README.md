@@ -81,12 +81,12 @@ mise exec --no-deps -- uv run --locked pytest -m integration
 
 远程仓库为自建 GitLab `ancner/api`。根目录 `.gitlab-ci.yml` 包含 runner/容器工具探测、前后端质量与后端真实服务任务，通过 GitLab 页面手动创建流水线（来源 web）或推送 main 分支执行；合并请求及定时来源不触发本配置。上传与远程验证的实际结果见状态中心。
 
-`container_capability` 使用固定 Docker CLI 镜像，运行 Compose 必填配置正反校验并检测 runner 已有的引擎访问能力，不挂载宿主 socket、不启动 DinD、不启用特权模式。没有引擎时明确报告应用容器验收受阻；探测成功退出不代表镜像构建通过。
+`container_capability` 使用实际 runner 标签 ancner 和固定 Docker CLI 镜像，运行 Compose 必填配置正反校验并检测 runner 已有的引擎访问能力，不挂载宿主 socket、不启动 DinD、不启用特权模式。没有引擎时明确报告应用容器验收受阻；探测成功退出不代表镜像构建通过。
 
 
 nginx_check 使用固定 Nginx 基础镜像和一次性 Python HTTP 服务，在 UID 101 下验证仓库配置、静态响应、代理 404 与优雅退出。它没有构建应用镜像，也没有验证 Compose 的只读文件系统和资源限制。
 
-任务不设置 tags，因此需要可接受无标签任务的 runner；若持续 pending，先查询真实 tags 后配置，不能使用 `#1` 或 `7_rylc2J` 代替 tags。容器执行器使用固定 Node 20.20.2 镜像，Shell 执行器使用宿主环境；探测结果描述任务内部可用工具，不代表宿主所有已安装软件。
+其他质量任务不设置 tags，因此需要可接受无标签任务的 runner；若持续 pending，先查询真实 tags 后配置，不能使用 `#1` 或 `7_rylc2J` 代替 tags。容器执行器使用固定 Node 20.20.2 镜像，Shell 执行器使用宿主环境；探测结果描述任务内部可用工具，不代表宿主所有已安装软件。
 
 `ci/runner-probe.sh` 只查询工具版本、Compose 命令及 Docker 引擎连通性，不安装工具、构建镜像、启动服务或输出完整环境。执行器类型查看任务日志中的 `Preparing the ... executor`。探测成功仅表示信息采集完成，不能记为测试或容器验收通过；收到结果后再配置质量、真实服务和镜像验收任务。
 
@@ -128,3 +128,9 @@ docker compose --env-file backend/.env -f deploy/compose.yaml ps
 ## P3 之前
 
 隔离 PostgreSQL/Redis 基础探测已通过；先补齐应用 Linux 容器构建与运行检查；身份和凭据提案见 DECISIONS.md 的 ADR-014，目前待确认。用户/角色权限矩阵、JWT 与 API Token 生命周期、API Key 保护、密码哈希算法及浏览器凭据传输方式需经确认后实现。不要在基础工程中加入临时明文凭据、示例账号或业务模块。
+
+## 公用 runner 镜像构建能力检测
+
+ci/container-probe.sh 检查当前任务的 Docker 连接类型、TLS 配置存在性、默认 socket 权限、docker 服务别名和引擎访问。引擎可达时只构建唯一标签的 scratch 探测镜像并检查标签，随后清理；不运行应用容器或部署。BUILD_CAPABILITY=unknown 表示未接入引擎，不能推断 runner 不支持 DinD 或其他构建方式。
+
+管理员需在 runner 的 config.toml 中仅确认 executor、privileged、services_privileged、allowed_privileged_services、allowed_services 及 Docker socket/TLS 证书卷是否配置；不要发送完整文件、runner token、环境变量、证书或私钥。若 runner 自身运行在容器中，应查看其配置挂载来源，而不是误查宿主上另一个 config.toml。Docker executor 不自动向任务暴露其宿主引擎。已有 DinD 支持、socket 绑定或远程引擎方式确认后再编写匹配任务；安全配置变更另行审批。

@@ -21,17 +21,11 @@ runner_probe:
 container_capability:
   stage: discover
   image: docker:27.5.1-cli
+  tags: [ancner]
   timeout: 5m
   script:
-    - docker --version
-    - docker compose version
+    - sh ci/container-probe.sh
     - sh ci/compose-check.sh
-    - |
-      if docker version --format '{{.Server.Version}}' >/dev/null 2>&1; then
-        echo 'Existing Docker daemon is reachable; application container acceptance can be planned.'
-      else
-        echo 'No existing Docker daemon is reachable; application container acceptance remains blocked.'
-      fi
 
 nginx_check:
   stage: quality
