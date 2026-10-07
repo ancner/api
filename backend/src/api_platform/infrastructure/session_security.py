@@ -4,6 +4,7 @@ import hmac
 from uuid import UUID
 
 from api_platform.application.identity_sessions import (
+    AuthenticationCsrfFailed,
     AuthenticationFailed,
     RefreshSecret,
     SessionState,
@@ -41,7 +42,7 @@ class CredentialSessionSecurity:
 
     def check_origin(self, origin: str) -> None:
         if origin not in self._origins:
-            raise AuthenticationFailed
+            raise AuthenticationCsrfFailed
 
     def check_csrf(self, session: SessionState, supplied: str) -> None:
         if (
@@ -51,7 +52,7 @@ class CredentialSessionSecurity:
                 session_csrf(self._csrf_key, session.id, session.csrf_nonce), supplied
             )
         ):
-            raise AuthenticationFailed
+            raise AuthenticationCsrfFailed
 
     def issue_access(self, user_id: UUID, session_id: UUID) -> str:
         return self._tokens.issue(user_id, session_id)

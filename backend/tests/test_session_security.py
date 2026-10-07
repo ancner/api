@@ -9,6 +9,7 @@ from redis.asyncio import Redis
 from redis.exceptions import ConnectionError
 
 from api_platform.application.identity_sessions import (
+    AuthenticationCsrfFailed,
     AuthenticationFailed,
     SessionState,
     refresh_session,
@@ -26,7 +27,7 @@ from api_platform.infrastructure.session_security import CredentialSessionSecuri
 async def test_origin_rejected_before_limiter_or_database(origin: str) -> None:
     factory, limiter = Mock(), Mock(check_ip=AsyncMock())
     security = CredentialSessionSecurity(Mock(), b"k" * 32, ("https://good.test",))
-    with pytest.raises(AuthenticationFailed):
+    with pytest.raises(AuthenticationCsrfFailed):
         await refresh_session(
             factory,
             security,

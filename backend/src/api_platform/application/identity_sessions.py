@@ -14,6 +14,10 @@ class AuthenticationFailed(ValueError):
         super().__init__("Authentication failed")
 
 
+class AuthenticationCsrfFailed(AuthenticationFailed):
+    """Publicly generic, distinct for the approved HTTP 403/CSRF mapping."""
+
+
 @dataclass(frozen=True)
 class SessionUser:
     id: UUID
