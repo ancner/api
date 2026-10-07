@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from api_platform.bootstrap.settings import Settings
 from api_platform.infrastructure.database import SqlAlchemyUnitOfWork
 from api_platform.infrastructure.identity_bootstrap import SqlBootstrapWork
+from api_platform.infrastructure.identity_sessions import SqlSessionWork
 
 if TYPE_CHECKING:
     from api_platform.bootstrap.auth_resources import IdentityResources
@@ -27,6 +28,9 @@ class Resources:
 
     def bootstrap_work(self) -> SqlBootstrapWork:
         return SqlBootstrapWork(self.sessions)
+
+    def session_work(self) -> SqlSessionWork:
+        return SqlSessionWork(self.sessions)
 
 
 @asynccontextmanager
