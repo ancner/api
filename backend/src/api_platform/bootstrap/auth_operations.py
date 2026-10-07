@@ -45,6 +45,15 @@ from api_platform.application.identity_tokens import (
     require_token_permission,
     revoke_token,
 )
+from api_platform.application.identity_users import (
+    CreatedUser,
+    UserMetadata,
+    create_user,
+    creation_preflight,
+    visible_roles,
+    visible_user,
+    visible_users,
+)
 from api_platform.bootstrap.resources import Resources
 from api_platform.infrastructure.access_tokens import InvalidAccessToken
 from api_platform.infrastructure.login_limiter import RedisLoginLimiter
@@ -89,6 +98,42 @@ class ComposedAuthOperations:
         return await _available(
             authenticate_token(
                 self._resources.token_work, self._token_security, self._token_limiter, value=value
+            )
+        )
+
+    async def roles(self, actor: ActorReference) -> list[dict[str, object]]:
+        return await _available(visible_roles(self._resources.user_work, actor))
+
+    async def create_user_preflight(self, actor: ActorReference) -> None:
+        await _available(creation_preflight(self._resources.user_work, actor))
+
+    async def users(
+        self, actor: ActorReference, page: int, size: int
+    ) -> tuple[list[UserMetadata], int]:
+        return await _available(
+            visible_users(self._resources.user_work, actor, page=page, size=size)
+        )
+
+    async def user(self, actor: ActorReference, target: UUID) -> UserMetadata:
+        return await _available(visible_user(self._resources.user_work, actor, target))
+
+    async def create_user(
+        self,
+        actor: ActorReference,
+        username: str,
+        display_name: str,
+        role_code: str,
+        request_id: str,
+    ) -> CreatedUser:
+        return await _available(
+            create_user(
+                self._resources.user_work,
+                self._identity.passwords,
+                actor=actor,
+                username=username,
+                display_name=display_name,
+                role_code=role_code,
+                request_id=request_id,
             )
         )
 

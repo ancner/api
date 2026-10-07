@@ -13,6 +13,7 @@ from api_platform.bootstrap.settings import Settings
 from api_platform.presentation.auth import router as auth_router
 from api_platform.presentation.http import RequestContextMiddleware, register_error_handlers
 from api_platform.presentation.identity import router as identity_router
+from api_platform.presentation.users import router as users_router
 
 ResourceFactory = Callable[[Settings], AbstractAsyncContextManager[Resources]]
 logger = logging.getLogger("api_platform.lifecycle")
@@ -43,4 +44,5 @@ def create_app(
     register_error_handlers(app)
     app.include_router(auth_router)
     app.include_router(identity_router)
+    app.include_router(users_router)
     return app

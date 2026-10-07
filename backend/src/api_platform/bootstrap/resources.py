@@ -15,6 +15,7 @@ from api_platform.infrastructure.identity_login import SqlLoginWork
 from api_platform.infrastructure.identity_self_service import SqlSelfWork
 from api_platform.infrastructure.identity_sessions import SqlSessionWork
 from api_platform.infrastructure.identity_tokens import SqlTokenWork
+from api_platform.infrastructure.identity_users import SqlUserWork
 
 if TYPE_CHECKING:
     from api_platform.bootstrap.auth_resources import IdentityResources
@@ -43,6 +44,9 @@ class Resources:
 
     def self_work(self) -> SqlSelfWork:
         return SqlSelfWork(self.sessions)
+
+    def user_work(self) -> SqlUserWork:
+        return SqlUserWork(self.sessions)
 
 
 @asynccontextmanager

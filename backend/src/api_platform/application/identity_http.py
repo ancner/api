@@ -6,9 +6,24 @@ from uuid import UUID
 from api_platform.application.auth_http import AuthOperations
 from api_platform.application.identity_self_service import SessionMetadata
 from api_platform.application.identity_tokens import ActorReference, IssuedToken, TokenMetadata
+from api_platform.application.identity_users import CreatedUser, UserMetadata
 
 
 class IdentityOperations(AuthOperations, Protocol):
+    async def create_user_preflight(self, actor: ActorReference) -> None: ...
+    async def roles(self, actor: ActorReference) -> list[dict[str, object]]: ...
+    async def users(
+        self, actor: ActorReference, page: int, size: int
+    ) -> tuple[list[UserMetadata], int]: ...
+    async def user(self, actor: ActorReference, target: UUID) -> UserMetadata: ...
+    async def create_user(
+        self,
+        actor: ActorReference,
+        username: str,
+        display_name: str,
+        role_code: str,
+        request_id: str,
+    ) -> CreatedUser: ...
     async def password_preflight(
         self, actor: ActorReference, credential: str, csrf: str, origin: str, peer: str
     ) -> None: ...

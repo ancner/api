@@ -181,3 +181,9 @@ POST /api/v1/auth/reauthenticate要求人类JWT、同一sid的有效刷新Cookie
 PUT /api/v1/me/password要求人类JWT、同sid刷新Cookie、Origin及X-CSRF-Token，JSON为current_password/new_password。新密码沿用15–128码点及离线阻止列表规则；有效临时密码会话允许改密。成功更新密码并撤销全部登录会话、清Cookie，需要重新登录；API Token不因此默认撤销。失败不清Cookie，也不返回密码或新凭据。
 
 GET /api/v1/me/sessions使用人类JWT，返回自身会话元数据与is_current，采用相同分页规则，不能用于临时会话。DELETE /api/v1/me/sessions/{id}只撤销自身会话；其他会话范围内已撤销幂等200，当前会话需同sid Cookie/Origin/CSRF且成功后清Cookie，之后旧JWT拒绝。临时会话仅可撤销当前会话。所有响应及协议错误no-store，缺服务或实际验证结果见状态中心。
+
+### 用户查询与受控创建
+
+GET /api/v1/roles返回固定角色摘要items（code/principal_type/assignable/requires_reauthentication）。GET /api/v1/users和GET /api/v1/users/{id}仅返回调用者可见的用户元数据，列表沿用page/page_size规范；不可见目标404，不返回哈希或凭据。
+
+POST /api/v1/users仅接受人类JWT及JSON username/display_name/role_code，201。管理员只能创建user/api_user，超级管理员创建admin/super_admin需同会话5分钟密码复核。human仅本次返回temporary_password/password_expires_at，24小时内须首次登录改密；machine不设置密码。创建失败或响应丢失不能查询旧原文，后续走获授权的重置流程（重置接口尚未实施）。真实开户前须准备受控交付渠道，不把秘密写入日志、聊天或文件。身份管理错误及方法错误统一no-store。
