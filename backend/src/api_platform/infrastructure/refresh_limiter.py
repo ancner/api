@@ -2,6 +2,8 @@
 
 import hashlib
 import ipaddress
+from collections.abc import Awaitable
+from typing import cast
 from uuid import UUID
 
 from redis.asyncio import Redis
@@ -43,7 +45,8 @@ class RedisRefreshLimiter:
 
     async def _check(self, key: str, limit: int) -> None:
         try:
-            permitted = await self._redis.eval(_CHECK, 1, key, limit)
+            # Redis' inherited annotation includes its sync implementation; this client is async.
+            permitted = await cast(Awaitable[int], self._redis.eval(_CHECK, 1, key, limit))
         except RedisError:
             raise AuthenticationLimiterUnavailable from None
         if permitted != 1:
