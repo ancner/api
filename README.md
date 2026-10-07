@@ -165,3 +165,9 @@ container_acceptance 在引擎探测及质量任务通过后运行，沿用固�
 四个POST路径为 /api/v1/auth/context、/api/v1/auth/login、/api/v1/auth/refresh、/api/v1/auth/logout。均严格核验配置Origin，使用application/json；context另需X-CSRF-Bootstrap: 1及空对象，其余动作需相应HttpOnly Cookie及X-CSRF-Token。login接收username/password；refresh/logout接收空对象。身份响应统一envelope/no-store，不支持CORS。context返回csrf_token/expires_in；login返回访问JWT、有效期、稳定CSRF与临时标记；refresh返回新JWT。刷新原文仅在Cookie传输。客户端不得自动重试refresh，JWT/CSRF仅存内存。
 
 认证JSON最大16KiB，Authorization最大8KiB，重复JSON字段/歧义凭据/额外输入拒绝；401/403/429/503仅泛化error_code，429含Retry-After。尚无生产迁移、自动创建真实用户、浏览器页面、API Token入口或完整RBAC；四接口不代表P3完成。健康检查仍是进程根路径404，容器另检查缺Origin身份请求403/no-store，不能证明外部依赖或生产容量。
+
+### API Token 应用基础
+
+已实现Token签发、独立鉴权、幂等撤销与存储/限流适配，使用既有身份表。apt1随机原文提交后一次交付，数据库仅摘要与权限关系；默认30天、最多90天。每次验证当前主体和Token状态，有效权限为签发范围、当前主体权限与机器允许目录的交集，P3仅profile.read。机器代签及代撤销要求操作者同会话5分钟内密码复核；写事务重验权限与范围。Redis按Token维度实行固定自然分钟120上限和20容量/每秒2个补充的突发桶，120秒闲置TTL，故障拒绝。
+
+当前仅应用用例/适配及真实服务测试完成；Token HTTP、列表、近期密码复核动作、/me及Bearer用途分发尚未接入，因此现有四个auth端点不接受API Token作为后台登录身份。没有自动签发、生产迁移或默认凭据；后续仅通过受控接口交付，不通过日志或脚本示例输出秘密。
