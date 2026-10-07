@@ -1,6 +1,6 @@
 # P3-05 前端身份交互实施方案
 
-日期：2026-10-08。状态：方案已准备，ADR-018 待确认；新增依赖尚未安装，页面尚未实现。实际进度仅在 PROJECT_STATUS.md 维护。
+日期：2026-10-08。状态：ADR-018已确认，按批次实施；确认依据见DECISIONS.md，实际安装、实现及验收进度仅在PROJECT_STATUS.md维护。
 
 ## 1. 范围与前置条件
 
@@ -12,7 +12,7 @@ P3-03/04 后端已验收，契约见 [身份设计](identity-design.md)，证据
 
 ## 2. 项目内依赖安装请求
 
-仅在 `frontend` 使用既有 npm 添加下列精确版本，保留 package-lock.json、engine-strict 和既有运行时。2026-10-08 已只读核对官方 npm 元数据中的直接 engines、peerDependencies、弃用标记；没有解算完整依赖树、生成新锁文件或执行新依赖审计。表中“未声明”不能证明完整依赖树兼容。
+仅在 `frontend` 使用既有 npm 添加下列精确版本，保留 package-lock.json、engine-strict 和既有运行时。2026-10-08提案准备时只读核对官方npm元数据中的直接engines、peerDependencies、弃用标记，当时未解算完整树或执行安装/审计；确认后的实际结果统一见状态中心。表中“未声明”不能证明完整依赖树兼容。
 
 | 依赖 | 固定版本及官方元数据 | 用途 | 直接兼容要求 |
 | --- | --- | --- | --- |
@@ -30,7 +30,7 @@ P3-03/04 后端已验收，契约见 [身份设计](identity-design.md)，证据
 | @testing-library/user-event（开发） | [14.6.7](https://registry.npmjs.org/@testing-library%2Fuser-event/14.6.7) | 键盘、输入与点击测试 | Node >=12；DOM >=7.21.4 |
 | jsdom（开发） | [27.4.0](https://registry.npmjs.org/jsdom/27.4.0) | Vitest 模拟 DOM | Node ^20.19 / ^22.12 / >=24 |
 
-推荐安装方式（**需先确认，以下命令未执行**，工作目录为 frontend）：
+已确认的项目安装方式（工作目录为frontend，实际执行和审计结果见状态中心）：
 
 ```powershell
 npm install --save-exact --ignore-scripts react-router@7.18.4 @tanstack/react-query@5.104.1 axios@1.20.0 zustand@5.0.15 react-hook-form@7.89.0 zod@4.6.5 @hookform/resolvers@5.9.1 @radix-ui/react-slot@1.4.0 class-variance-authority@0.7.1
@@ -72,9 +72,11 @@ Vitest 增加 `.test.tsx` 和 jsdom 测试环境，已有纯工具测试继续�
 
 ## 5. 风险与回退
 
+实施细化（2026-10-08，沿用既有协议）：JWT/CSRF仅在认证协调器闭包内，Zustand只暴露状态和到期时间。所有Cookie参与动作通过同一队列串行；显式重新登录先context→logout（401表示没有有效旧会话）→新context→login，避免刷新结果不确定时拿旧会话CSRF尝试预登录。失败/未知结果不自动重发；此流程不是后台自动重试。退出先清内存再等待旧Cookie操作结束，context后撤销当前Cookie；失败保留服务不可用状态，不声称服务端撤销成功。A只建立可测试基础和组装工厂，暂不挂载空入口或实现页面。
+
 - 固定 Node 20 已有生命周期风险，此方案不豁免 P8 的运行时决策。直接包元数据核验不足以承诺传递依赖兼容或安全；安装后检查完整树、许可、审计和 Windows/Linux 构建。
 - 单次刷新仅限单标签页，跨标签页严格重放可能要求重新登录；不能把便利性修复变成未经批准的安全宽限。
 - 未知提交、缓存权限、退出后晚响应和一次性交付丢失必须有针对性测试，不以普通成功页面代替。
 - 未实施时修订提案即可；实施后可通过聚焦 Git 回退恢复前端声明/锁文件和界面，服务端认证策略不倒退、不恢复已撤销凭据、不操作生产数据。
 
-确认请求：批准 ADR-018 的上述前端组合及 9 个运行依赖、4 个开发依赖的项目内安装和必要传递依赖；之后按 A→B→C→D 小批次实现与验收。未确认前仅维护提案和现有基线，不能将其记为前端已实现。
+确认范围：ADR-018上述前端组合及9个运行依赖、4个开发依赖的项目内安装和必要传递依赖已获准，按A→B→C→D小批次实现与验收。方案确认不等于所有页面或浏览器验收完成。
