@@ -4,12 +4,29 @@ from typing import Protocol
 from uuid import UUID
 
 from api_platform.application.auth_http import AuthOperations
+from api_platform.application.identity_management import AuditMetadata
 from api_platform.application.identity_self_service import SessionMetadata
 from api_platform.application.identity_tokens import ActorReference, IssuedToken, TokenMetadata
 from api_platform.application.identity_users import CreatedUser, UserMetadata
 
 
 class IdentityOperations(AuthOperations, Protocol):
+    async def management_sessions(
+        self, actor: ActorReference, target: UUID, page: int, size: int
+    ) -> tuple[list[SessionMetadata], int]: ...
+    async def security_audit(
+        self, actor: ActorReference, page: int, size: int
+    ) -> tuple[list[AuditMetadata], int]: ...
+    async def revoke_managed_session(
+        self,
+        actor: ActorReference,
+        target: UUID,
+        session_id: UUID,
+        credential: str | None,
+        csrf: str,
+        origin: str,
+        request_id: str,
+    ) -> None: ...
     async def mutation_preflight(
         self, actor: ActorReference, target: UUID, action: str
     ) -> None: ...

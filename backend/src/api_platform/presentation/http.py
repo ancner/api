@@ -40,6 +40,7 @@ def identity_path(path: str) -> bool:
         or path == "/api/v1/me"
         or path.startswith("/api/v1/me/")
         or path.startswith("/api/v1/users/")
+        or path.startswith("/api/v1/security/")
         or path in {"/api/v1/users", "/api/v1/roles"}
     )
 

@@ -9,6 +9,12 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from api_platform.application.identity_http import profile_summary
 from api_platform.application.identity_login import PreloginContext, create_prelogin_context, login
+from api_platform.application.identity_management import (
+    AuditMetadata,
+    management_sessions,
+    revoke_managed_session,
+    security_audit,
+)
 from api_platform.application.identity_reauthentication import (
     reauthenticate,
     reauthentication_preflight,
@@ -105,6 +111,42 @@ class ComposedAuthOperations:
 
     async def roles(self, actor: ActorReference) -> list[dict[str, object]]:
         return await _available(visible_roles(self._resources.user_work, actor))
+
+    async def management_sessions(
+        self, actor: ActorReference, target: UUID, page: int, size: int
+    ) -> tuple[list[SessionMetadata], int]:
+        return await _available(
+            management_sessions(self._resources.management_work, actor, target, page, size)
+        )
+
+    async def security_audit(
+        self, actor: ActorReference, page: int, size: int
+    ) -> tuple[list[AuditMetadata], int]:
+        return await _available(security_audit(self._resources.management_work, actor, page, size))
+
+    async def revoke_managed_session(
+        self,
+        actor: ActorReference,
+        target: UUID,
+        session_id: UUID,
+        credential: str | None,
+        csrf: str,
+        origin: str,
+        request_id: str,
+    ) -> None:
+        await _available(
+            revoke_managed_session(
+                self._resources.management_work,
+                self._security,
+                actor=actor,
+                target=target,
+                session_id=session_id,
+                credential=credential,
+                csrf=csrf,
+                origin=origin,
+                request_id=request_id,
+            )
+        )
 
     async def mutation_preflight(self, actor: ActorReference, target: UUID, action: str) -> None:
         await _available(mutation_preflight(self._resources.user_work, actor, target, action))
