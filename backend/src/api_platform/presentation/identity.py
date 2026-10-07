@@ -18,6 +18,7 @@ from api_platform.presentation.auth import (
     ProtocolFailure,
     bearer,
     body,
+    clear_cookie,
     credential_cookie,
     operations,
     single_header,
@@ -35,6 +36,11 @@ class TokenBody(EmptyBody):
     name: str = Field(min_length=1, max_length=100)
     scopes: list[str] = Field(min_length=1, max_length=100)
     expires_in_days: int = Field(default=30, ge=1, le=90)
+
+
+class ChangePasswordBody(EmptyBody):
+    current_password: str = Field(min_length=1, max_length=128, repr=False)
+    new_password: str = Field(min_length=15, max_length=128, repr=False)
 
 
 def identifier(value: str) -> UUID:
@@ -69,6 +75,91 @@ def json_source(request: Request) -> None:
         raise ProtocolFailure(415, "UNSUPPORTED_MEDIA_TYPE")
 
 
+def pagination(request: Request) -> tuple[int, int]:
+    query = request.query_params
+    if any(key not in {"page", "page_size"} or len(query.getlist(key)) != 1 for key in query):
+        raise ProtocolFailure(422, "VALIDATION_FAILED")
+    values = [query.get("page", "1"), query.get("page_size", "20")]
+    if any(not value.isascii() or not value.isdigit() or len(value) > 9 for value in values):
+        raise ProtocolFailure(422, "VALIDATION_FAILED")
+    page, size = map(int, values)
+    if page < 1 or not 1 <= size <= 100:
+        raise ProtocolFailure(422, "VALIDATION_FAILED")
+    return page, size
+
+
+@router.put("/me/password")
+async def change_password(request: Request) -> JSONResponse:
+    service = cast(IdentityOperations, operations(request))
+    origin = single_header(request, "origin")
+    if origin not in service.allowed_origins:
+        raise AuthenticationCsrfFailed
+    actor = await service.actor(bearer(request))
+    credential = credential_cookie(request, service, "refresh")
+    if credential is None:
+        raise AuthenticationFailed
+    csrf = single_header(request, "x-csrf-token")
+    peer = request.client.host if request.client else ""
+    await service.password_preflight(actor, credential, csrf, origin, peer)
+    json_source(request)
+    payload = await body(request, ChangePasswordBody)
+    assert isinstance(payload, ChangePasswordBody)
+    await service.change_password(
+        actor, credential, csrf, origin, peer, payload.current_password, payload.new_password
+    )
+    response = success({})
+    clear_cookie(response, service, "refresh")
+    clear_cookie(response, service, "prelogin")
+    return response
+
+
+@router.get("/me/sessions")
+async def sessions(request: Request) -> JSONResponse:
+    service = cast(IdentityOperations, operations(request))
+    actor = await service.actor(bearer(request))
+    page, size = pagination(request)
+    items, total = await service.sessions(actor, page, size)
+    return success(
+        {
+            "items": [
+                {
+                    "id": str(item.id),
+                    "created_at": item.created_at.isoformat(),
+                    "last_refreshed_at": item.last_refreshed_at.isoformat(),
+                    "idle_expires_at": item.idle_expires_at.isoformat(),
+                    "absolute_expires_at": item.absolute_expires_at.isoformat(),
+                    "revoked_at": item.revoked_at.isoformat() if item.revoked_at else None,
+                    "is_current": item.id == actor.session_id,
+                }
+                for item in items
+            ],
+            "total": total,
+            "page": page,
+            "page_size": size,
+        }
+    )
+
+
+@router.delete("/me/sessions/{session_id}")
+async def revoke_session(request: Request, session_id: str) -> JSONResponse:
+    service = cast(IdentityOperations, operations(request))
+    actor = await service.actor(bearer(request))
+    target = identifier(session_id)
+    credential, csrf, origin = None, "", ""
+    if target == actor.session_id:
+        origin = single_header(request, "origin")
+        if origin not in service.allowed_origins:
+            raise AuthenticationCsrfFailed
+        credential = credential_cookie(request, service, "refresh")
+        csrf = single_header(request, "x-csrf-token")
+    await service.revoke_session(actor, target, credential, csrf, origin)
+    response = success({})
+    if target == actor.session_id:
+        clear_cookie(response, service, "refresh")
+        clear_cookie(response, service, "prelogin")
+    return response
+
+
 @router.get("/me")
 async def me(request: Request) -> JSONResponse:
     service = cast(IdentityOperations, operations(request))
@@ -99,15 +190,7 @@ async def reauthenticate(request: Request) -> JSONResponse:
 async def tokens(request: Request, user_id: str) -> JSONResponse:
     service = cast(IdentityOperations, operations(request))
     actor = await service.actor(bearer(request))
-    query = request.query_params
-    if any(key not in {"page", "page_size"} or len(query.getlist(key)) != 1 for key in query):
-        raise ProtocolFailure(422, "VALIDATION_FAILED")
-    values = [query.get("page", "1"), query.get("page_size", "20")]
-    if any(not value.isascii() or not value.isdigit() or len(value) > 9 for value in values):
-        raise ProtocolFailure(422, "VALIDATION_FAILED")
-    page, size = map(int, values)
-    if page < 1 or not 1 <= size <= 100:
-        raise ProtocolFailure(422, "VALIDATION_FAILED")
+    page, size = pagination(request)
     items, total = await service.tokens(actor, identifier(user_id), page, size)
     return success(
         {

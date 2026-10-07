@@ -13,6 +13,13 @@ from api_platform.application.identity_reauthentication import (
     reauthenticate,
     reauthentication_preflight,
 )
+from api_platform.application.identity_self_service import (
+    SessionMetadata,
+    change_password,
+    own_sessions,
+    password_preflight,
+    revoke_own_session,
+)
 from api_platform.application.identity_sessions import (
     AuthenticationFailed,
     AuthenticationLimiterUnavailable,
@@ -82,6 +89,71 @@ class ComposedAuthOperations:
         return await _available(
             authenticate_token(
                 self._resources.token_work, self._token_security, self._token_limiter, value=value
+            )
+        )
+
+    async def password_preflight(
+        self, actor: ActorReference, credential: str, csrf: str, origin: str, peer: str
+    ) -> None:
+        await _available(
+            password_preflight(
+                self._resources.self_work,
+                self._security,
+                self._login_limiter,
+                actor=actor,
+                credential=credential,
+                csrf=csrf,
+                origin=origin,
+                peer=peer,
+            )
+        )
+
+    async def change_password(
+        self,
+        actor: ActorReference,
+        credential: str,
+        csrf: str,
+        origin: str,
+        peer: str,
+        current: str,
+        new: str,
+    ) -> None:
+        await _available(
+            change_password(
+                self._resources.self_work,
+                self._security,
+                self._identity.passwords,
+                self._login_limiter,
+                actor=actor,
+                credential=credential,
+                csrf=csrf,
+                origin=origin,
+                peer=peer,
+                current_password=current,
+                new_password=new,
+                ip_limit_checked=True,
+            )
+        )
+
+    async def sessions(
+        self, actor: ActorReference, page: int, size: int
+    ) -> tuple[list[SessionMetadata], int]:
+        return await _available(
+            own_sessions(self._resources.self_work, actor=actor, page=page, size=size)
+        )
+
+    async def revoke_session(
+        self, actor: ActorReference, target: UUID, credential: str | None, csrf: str, origin: str
+    ) -> None:
+        await _available(
+            revoke_own_session(
+                self._resources.self_work,
+                self._security,
+                actor=actor,
+                target=target,
+                credential=credential,
+                csrf=csrf,
+                origin=origin,
             )
         )
 

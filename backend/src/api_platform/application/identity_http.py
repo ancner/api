@@ -4,10 +4,30 @@ from typing import Protocol
 from uuid import UUID
 
 from api_platform.application.auth_http import AuthOperations
+from api_platform.application.identity_self_service import SessionMetadata
 from api_platform.application.identity_tokens import ActorReference, IssuedToken, TokenMetadata
 
 
 class IdentityOperations(AuthOperations, Protocol):
+    async def password_preflight(
+        self, actor: ActorReference, credential: str, csrf: str, origin: str, peer: str
+    ) -> None: ...
+    async def change_password(
+        self,
+        actor: ActorReference,
+        credential: str,
+        csrf: str,
+        origin: str,
+        peer: str,
+        current: str,
+        new: str,
+    ) -> None: ...
+    async def sessions(
+        self, actor: ActorReference, page: int, size: int
+    ) -> tuple[list[SessionMetadata], int]: ...
+    async def revoke_session(
+        self, actor: ActorReference, target: UUID, credential: str | None, csrf: str, origin: str
+    ) -> None: ...
     async def actor(self, value: str) -> ActorReference: ...
     async def profile(self, value: str) -> dict[str, object]: ...
     async def reauth_preflight(

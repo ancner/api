@@ -12,6 +12,7 @@ from api_platform.bootstrap.settings import Settings
 from api_platform.infrastructure.database import SqlAlchemyUnitOfWork
 from api_platform.infrastructure.identity_bootstrap import SqlBootstrapWork
 from api_platform.infrastructure.identity_login import SqlLoginWork
+from api_platform.infrastructure.identity_self_service import SqlSelfWork
 from api_platform.infrastructure.identity_sessions import SqlSessionWork
 from api_platform.infrastructure.identity_tokens import SqlTokenWork
 
@@ -39,6 +40,9 @@ class Resources:
 
     def token_work(self) -> SqlTokenWork:
         return SqlTokenWork(self.sessions)
+
+    def self_work(self) -> SqlSelfWork:
+        return SqlSelfWork(self.sessions)
 
 
 @asynccontextmanager

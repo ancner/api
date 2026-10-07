@@ -23,6 +23,7 @@ from api_platform.application.identity_tokens import (
     IdentityPasswordChangeRequired,
     IdentityReauthenticationRequired,
 )
+from api_platform.domain.identity import InvalidPassword
 from api_platform.presentation.auth import ProtocolFailure, failure
 
 logger = logging.getLogger("api_platform.http")
@@ -32,12 +33,15 @@ def identity_path(path: str) -> bool:
     return (
         path.startswith("/api/v1/auth/")
         or path == "/api/v1/me"
+        or path.startswith("/api/v1/me/")
         or path.startswith("/api/v1/users/")
     )
 
 
 def register_error_handlers(app: FastAPI) -> None:
     async def auth_error(request: Request, exc: Exception) -> JSONResponse:
+        if isinstance(exc, InvalidPassword):
+            return failure(422, "VALIDATION_FAILED")
         if isinstance(exc, IdentityPasswordChangeRequired):
             return failure(403, "AUTH_PASSWORD_CHANGE_REQUIRED")
         if isinstance(exc, IdentityReauthenticationRequired):
@@ -65,6 +69,7 @@ def register_error_handlers(app: FastAPI) -> None:
         AuthenticationRateLimited,
         IdentityForbidden,
         IdentityNotFound,
+        InvalidPassword,
     ):
         app.add_exception_handler(error_type, auth_error)
 

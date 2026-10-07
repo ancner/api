@@ -26,6 +26,7 @@ async def _check(
     csrf: str,
     *,
     lock: bool = False,
+    allow_temporary: bool = False,
 ) -> LoginUser:
     repo = work.sessions
     user = await repo.login_user(actor.user_id, lock=lock)
@@ -46,7 +47,7 @@ async def _check(
     ):
         raise AuthenticationFailed
     security.check_csrf(session, csrf)
-    if user.state.must_change_password:
+    if user.state.must_change_password and not allow_temporary:
         raise IdentityPasswordChangeRequired
     return user
 

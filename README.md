@@ -175,3 +175,9 @@ Token HTTP已接入：GET/POST /api/v1/users/{id}/tokens、DELETE /api/v1/users/
 GET /api/v1/me接受JWT或apt1 API Token，返回id/principal_type/role/actions/ranges/must_change_password。API Token动作仅当前机器权限交集，范围为self；临时密码JWT仅自身资料、改密和退出动作。所有身份响应及错误no-store。
 
 POST /api/v1/auth/reauthenticate要求人类JWT、同一sid的有效刷新Cookie、Origin和X-CSRF-Token，JSON仅password。复用登录限流/有界密码工作，关闭读事务后验证密码，再按用户→会话→刷新凭据锁序重验，当前会话复核时间与审计原子提交；不轮换Cookie，不返回新凭据。旧刷新凭据、跨会话混用、临时密码、密码变化和失败审计均不能建立复核。机器代签/代撤销仍要求同会话5分钟复核。当前批次验收证据以状态中心为准；没有生产迁移、默认凭据或浏览器页面。
+
+### 自身改密与会话管理
+
+PUT /api/v1/me/password要求人类JWT、同sid刷新Cookie、Origin及X-CSRF-Token，JSON为current_password/new_password。新密码沿用15–128码点及离线阻止列表规则；有效临时密码会话允许改密。成功更新密码并撤销全部登录会话、清Cookie，需要重新登录；API Token不因此默认撤销。失败不清Cookie，也不返回密码或新凭据。
+
+GET /api/v1/me/sessions使用人类JWT，返回自身会话元数据与is_current，采用相同分页规则，不能用于临时会话。DELETE /api/v1/me/sessions/{id}只撤销自身会话；其他会话范围内已撤销幂等200，当前会话需同sid Cookie/Origin/CSRF且成功后清Cookie，之后旧JWT拒绝。临时会话仅可撤销当前会话。所有响应及协议错误no-store，缺服务或实际验证结果见状态中心。
