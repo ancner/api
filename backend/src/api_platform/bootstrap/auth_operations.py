@@ -11,6 +11,7 @@ from api_platform.application.identity_http import profile_summary
 from api_platform.application.identity_login import PreloginContext, create_prelogin_context, login
 from api_platform.application.identity_management import (
     AuditMetadata,
+    management_preflight,
     management_sessions,
     revoke_managed_session,
     security_audit,
@@ -118,6 +119,9 @@ class ComposedAuthOperations:
         return await _available(
             management_sessions(self._resources.management_work, actor, target, page, size)
         )
+
+    async def management_preflight(self, actor: ActorReference, target: UUID | None) -> None:
+        await _available(management_preflight(self._resources.management_work, actor, target))
 
     async def security_audit(
         self, actor: ActorReference, page: int, size: int

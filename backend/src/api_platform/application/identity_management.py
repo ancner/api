@@ -78,6 +78,18 @@ async def management_sessions(
         return await repo.session_page(target, page, size)
 
 
+async def management_preflight(
+    factory: Callable[[], ManagementWork], actor: ActorReference, target: UUID | None
+) -> None:
+    async with factory() as work:
+        if target is not None:
+            await _scope(work.management, actor, target, "session.read")
+        else:
+            owner, _ = await _owner(work.management, actor, "audit.read")
+            if owner.role != "super_admin":
+                raise IdentityForbidden
+
+
 async def revoke_managed_session(
     factory: Callable[[], ManagementWork],
     security: SessionSecurity,

@@ -24,8 +24,10 @@ router = APIRouter(prefix="/api/v1")
 async def sessions(request: Request, user_id: str) -> JSONResponse:
     service = cast(IdentityOperations, operations(request))
     actor = await service.actor(bearer(request))
+    target = identifier(user_id)
+    await service.management_preflight(actor, target)
     page, size = pagination(request)
-    items, total = await service.management_sessions(actor, identifier(user_id), page, size)
+    items, total = await service.management_sessions(actor, target, page, size)
     return success(
         {
             "items": [
@@ -73,6 +75,7 @@ async def revoke(request: Request, user_id: str, session_id: str) -> JSONRespons
 async def audit(request: Request) -> JSONResponse:
     service = cast(IdentityOperations, operations(request))
     actor = await service.actor(bearer(request))
+    await service.management_preflight(actor, None)
     page, size = pagination(request)
     items, total = await service.security_audit(actor, page, size)
     return success(

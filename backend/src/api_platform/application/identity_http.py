@@ -11,6 +11,7 @@ from api_platform.application.identity_users import CreatedUser, UserMetadata
 
 
 class IdentityOperations(AuthOperations, Protocol):
+    async def management_preflight(self, actor: ActorReference, target: UUID | None) -> None: ...
     async def management_sessions(
         self, actor: ActorReference, target: UUID, page: int, size: int
     ) -> tuple[list[SessionMetadata], int]: ...

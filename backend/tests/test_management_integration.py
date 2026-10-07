@@ -177,6 +177,9 @@ async def test_audit_super_only_stable_pagination_and_no_free_form_details(
     async with identity_engine.begin() as conn:
         await set_role(conn, case, "admin")
     assert (await client.get("/api/v1/security/audit-events", headers=headers)).status_code == 403
+    assert (
+        await client.get("/api/v1/security/audit-events?page=0", headers=headers)
+    ).status_code == 403
     async with identity_engine.begin() as conn:
         await set_role(conn, case, "user")
     assert (await client.get("/api/v1/security/audit-events", headers=headers)).status_code == 403

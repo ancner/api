@@ -4,11 +4,17 @@ from uuid import uuid4
 
 import pytest
 from test_auth_http import http_case as http_case
-from test_identity_http import configure
+from test_identity_http import configure as identity_configure
 
 from api_platform.application.identity_management import AuditMetadata
 from api_platform.application.identity_self_service import SessionMetadata
 from api_platform.application.identity_tokens import IdentityForbidden
+
+
+def configure(service):
+    actor, meta = identity_configure(service)
+    service.management_preflight = AsyncMock()
+    return actor, meta
 
 
 async def test_management_metadata_and_current_cookie_protection(http_case):
@@ -88,3 +94,15 @@ async def test_administrative_revoke_does_not_clear_other_session_cookie(http_ca
         f"/api/v1/users/{uuid4()}/sessions/{uuid4()}", headers={"Authorization": "Bearer x"}
     )
     assert response.status_code == 403 and response.headers["cache-control"] == "no-store"
+
+
+async def test_management_permission_precedes_query_validation(http_case):
+    client, service = http_case
+    actor, _ = configure(service)
+    service.management_preflight.side_effect = IdentityForbidden()
+    for path in (
+        "/api/v1/security/audit-events?page=0",
+        f"/api/v1/users/{actor.user_id}/sessions?page=0",
+    ):
+        response = await client.get(path, headers={"Authorization": "Bearer x"})
+        assert response.status_code == 403
