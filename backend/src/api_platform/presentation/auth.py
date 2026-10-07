@@ -207,9 +207,9 @@ async def execute(request: Request, kind: str) -> JSONResponse:
         csrf = single_header(request, "x-csrf-token")
         if credential is None:
             raise AuthenticationCsrfFailed if kind == "login" else AuthenticationFailed
-        await service.preflight(kind, credential, csrf, origin)
-        payload = await body(request, LoginBody if kind == "login" else EmptyBody)
         peer = request.client.host if request.client else ""
+        await service.preflight(kind, credential, csrf, origin, peer)
+        payload = await body(request, LoginBody if kind == "login" else EmptyBody)
         if kind == "login":
             assert isinstance(payload, LoginBody)
             tokens, csrf = await service.login(
@@ -219,7 +219,8 @@ async def execute(request: Request, kind: str) -> JSONResponse:
             clear_cookie(response, service, "prelogin")
         elif kind == "refresh":
             response = token_response(
-                await service.refresh(credential, csrf, origin, peer), service
+                await service.refresh(credential, csrf, origin, peer, ip_limit_checked=True),
+                service,
             )
         else:
             await service.logout(credential, csrf, origin)

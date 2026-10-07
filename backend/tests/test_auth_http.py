@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 from fastapi import Depends
 from httpx import ASGITransport, AsyncClient
+from pydantic import SecretBytes
 
 from api_platform.application.identity_login import PreloginContext
 from api_platform.application.identity_sessions import (
@@ -20,6 +21,7 @@ from api_platform.application.identity_sessions import (
     SessionUser,
 )
 from api_platform.bootstrap.app import create_app
+from api_platform.bootstrap.auth_operations import ComposedAuthOperations
 from api_platform.bootstrap.resources import Resources
 from api_platform.bootstrap.settings import Settings
 from api_platform.presentation.auth import require_access_user
@@ -256,3 +258,12 @@ async def test_auth_method_error_and_unhandled_failure_are_not_cacheable(http_ca
     response = await client.post(PREFIX + "context", json={}, headers={"X-CSRF-Bootstrap": "1"})
     assert response.status_code == 500 and "PRIVATE" not in response.text
     assert response.headers["cache-control"] == "no-store"
+
+
+async def test_refresh_preflight_rate_limit_precedes_database_lookup() -> None:
+    resources = Mock(identity=Mock(allowed_origins=(ORIGIN,), csrf_key=SecretBytes(b"k" * 32)))
+    service = ComposedAuthOperations(resources)
+    service._refresh_limiter = Mock(check_ip=AsyncMock(side_effect=AuthenticationRateLimited))
+    with pytest.raises(AuthenticationRateLimited):
+        await service.preflight("refresh", "not-parsed", "csrf", ORIGIN, "127.0.0.1")
+    resources.session_work.assert_not_called()

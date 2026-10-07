@@ -97,6 +97,9 @@ async def test_real_http_rotation_and_logout_revokes_existing_jwt(real_http) -> 
     old = client.cookies["__Host-api_refresh"]
     response = await client.post(PREFIX + "refresh", json={}, headers={"X-CSRF-Token": csrf})
     assert response.status_code == 200 and client.cookies["__Host-api_refresh"] != old
+    session_id = app.state.authentication._identity.access_tokens.verify(access).session_id
+    ip_key = RedisRefreshLimiter.keys(session_id, case["address"])[1]
+    assert await case["redis"].get(ip_key) == "1"  # Preflight and use case count once.
     assert (await client.get("/test-current", headers=bearer)).status_code == 200
     # A failing Redis adapter cannot prevent current-session logout.
     saved = client.cookies["__Host-api_refresh"]

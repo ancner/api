@@ -183,9 +183,13 @@ async def refresh_session(
     origin: str,
     csrf_token: str,
     client_address: str,
+    ip_limit_checked: bool = False,
 ) -> SessionTokens:
     security.check_origin(origin)
-    await limiter.check_ip(client_address)
+    # The HTTP adapter may have already gated its read-only CSRF preflight.
+    # Other callers retain the safe default; this flag is never client input.
+    if not ip_limit_checked:
+        await limiter.check_ip(client_address)
     secret = security.parse_refresh(refresh_token)
     located = await _locate(factory, secret, security)
     security.check_csrf(located, csrf_token)

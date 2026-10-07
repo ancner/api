@@ -67,8 +67,12 @@ class ComposedAuthOperations:
         )
         return PreloginContext("", csrf, expires)
 
-    async def preflight(self, kind: str, credential: str, csrf: str, origin: str) -> None:
+    async def preflight(
+        self, kind: str, credential: str, csrf: str, origin: str, peer: str
+    ) -> None:
         self._security.check_origin(origin)
+        if kind == "refresh":
+            await _available(self._refresh_limiter.check_ip(peer))
         if kind == "login":
             await _available(self._prelogin.validate(credential, csrf))
         else:
@@ -108,7 +112,9 @@ class ComposedAuthOperations:
             )
         )
 
-    async def refresh(self, credential: str, csrf: str, origin: str, peer: str) -> SessionTokens:
+    async def refresh(
+        self, credential: str, csrf: str, origin: str, peer: str, *, ip_limit_checked: bool = False
+    ) -> SessionTokens:
         return await _available(
             refresh_session(
                 self._resources.session_work,
@@ -118,6 +124,7 @@ class ComposedAuthOperations:
                 csrf_token=csrf,
                 origin=origin,
                 client_address=peer,
+                ip_limit_checked=ip_limit_checked,
             )
         )
 
