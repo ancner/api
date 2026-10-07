@@ -55,7 +55,8 @@ async def revoke(request: Request, user_id: str, session_id: str) -> JSONRespons
     actor = await service.actor(bearer(request))
     target, sid = identifier(user_id), identifier(session_id)
     credential, csrf, origin = None, "", ""
-    if sid == actor.session_id:
+    current = target == actor.user_id and sid == actor.session_id
+    if current:
         origin = single_header(request, "origin")
         if origin not in service.allowed_origins:
             raise AuthenticationCsrfFailed
@@ -65,7 +66,7 @@ async def revoke(request: Request, user_id: str, session_id: str) -> JSONRespons
         actor, target, sid, credential, csrf, origin, request.state.request_id
     )
     response = success({})
-    if sid == actor.session_id:
+    if current:
         clear_cookie(response, service, "refresh")
         clear_cookie(response, service, "prelogin")
     return response

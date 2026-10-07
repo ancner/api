@@ -106,3 +106,16 @@ async def test_management_permission_precedes_query_validation(http_case):
     ):
         response = await client.get(path, headers={"Authorization": "Bearer x"})
         assert response.status_code == 403
+
+
+async def test_mismatched_user_path_does_not_enter_current_cookie_flow(http_case):
+    client, service = http_case
+    actor, _ = configure(service)
+    service.revoke_managed_session = AsyncMock(side_effect=IdentityForbidden())
+    response = await client.delete(
+        f"/api/v1/users/{uuid4()}/sessions/{actor.session_id}",
+        headers={"Authorization": "Bearer x"},
+    )
+    assert response.status_code == 403 and "set-cookie" not in response.headers
+    service.revoke_managed_session.assert_awaited_once()
+    assert service.revoke_managed_session.call_args.args[3:6] == (None, "", "")

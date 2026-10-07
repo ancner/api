@@ -103,7 +103,7 @@ async def revoke_managed_session(
     request_id: str | None = None,
 ) -> None:
     secret = None
-    if session_id == actor.session_id:
+    if target == actor.user_id and session_id == actor.session_id:
         security.check_origin(origin)
         if credential is None:
             raise AuthenticationFailed
