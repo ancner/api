@@ -13,6 +13,7 @@ from api_platform.infrastructure.database import SqlAlchemyUnitOfWork
 from api_platform.infrastructure.identity_bootstrap import SqlBootstrapWork
 from api_platform.infrastructure.identity_login import SqlLoginWork
 from api_platform.infrastructure.identity_sessions import SqlSessionWork
+from api_platform.infrastructure.identity_tokens import SqlTokenWork
 
 if TYPE_CHECKING:
     from api_platform.bootstrap.auth_resources import IdentityResources
@@ -35,6 +36,9 @@ class Resources:
 
     def login_work(self) -> SqlLoginWork:
         return SqlLoginWork(self.sessions)
+
+    def token_work(self) -> SqlTokenWork:
+        return SqlTokenWork(self.sessions)
 
 
 @asynccontextmanager

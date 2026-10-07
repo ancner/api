@@ -1,0 +1,267 @@
+"""API credentials and token-management boundaries; no HTTP or storage dependencies."""
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Protocol
+from uuid import UUID
+
+from api_platform.application.identity_sessions import (
+    AuthenticationFailed,
+    SessionState,
+    SessionUser,
+    _valid_session,
+)
+from api_platform.application.transactions import UnitOfWork
+
+
+class IdentityForbidden(ValueError):
+    def __init__(self) -> None:
+        super().__init__("Permission denied")
+
+
+class IdentityNotFound(ValueError):
+    def __init__(self) -> None:
+        super().__init__("Resource not found")
+
+
+class IdentityReauthenticationRequired(IdentityForbidden):
+    pass
+
+
+class IdentityPasswordChangeRequired(IdentityForbidden):
+    pass
+
+
+@dataclass(frozen=True)
+class TokenUser:
+    state: SessionUser
+    role: str
+    permissions: frozenset[str]
+    machine_permissions: frozenset[str]
+
+
+@dataclass(frozen=True)
+class ActorReference:
+    user_id: UUID
+    session_id: UUID
+
+
+@dataclass(frozen=True)
+class TokenSession:
+    state: SessionState
+    reauthenticated_at: datetime | None
+
+
+@dataclass(frozen=True)
+class TokenMetadata:
+    id: UUID
+    user_id: UUID
+    name: str
+    created_at: datetime
+    expires_at: datetime
+    created_by: UUID
+    revoked_at: datetime | None
+    scopes: frozenset[str]
+
+
+@dataclass(frozen=True)
+class StoredToken:
+    metadata: TokenMetadata
+    digest: bytes = field(repr=False)
+
+
+@dataclass(frozen=True)
+class IssuedToken:
+    metadata: TokenMetadata
+    token: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class TokenSecret:
+    id: UUID
+    digest: bytes = field(repr=False)
+    value: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class TokenIdentity:
+    user_id: UUID
+    token_id: UUID
+    principal_type: str
+    role: str
+    permissions: frozenset[str]
+
+
+class TokenRepository(Protocol):
+    async def user(self, user_id: UUID, *, lock: bool = False) -> TokenUser | None: ...
+    async def session(self, session_id: UUID, *, lock: bool = False) -> TokenSession | None: ...
+    async def token(self, token_id: UUID, *, lock: bool = False) -> StoredToken | None: ...
+    async def create(self, token: StoredToken) -> None: ...
+    async def revoke(self, token_id: UUID, now: datetime) -> None: ...
+    async def audit(
+        self, actor: UUID, target: UUID, action: str, now: datetime, request_id: str | None
+    ) -> None: ...
+
+
+class TokenWork(UnitOfWork, Protocol):
+    @property
+    def tokens(self) -> TokenRepository: ...
+
+
+class TokenSecurity(Protocol):
+    def parse(self, value: str) -> TokenSecret: ...
+    def new(self) -> TokenSecret: ...
+    def matches(self, secret: TokenSecret, digest: bytes) -> bool: ...
+
+
+class TokenLimiter(Protocol):
+    async def check(self, token_id: UUID) -> None: ...
+
+
+def _actor(
+    user: TokenUser | None, session: TokenSession | None, action: str, now: datetime
+) -> TokenUser:
+    if user is None or session is None or not _valid_session(user.state, session.state, now):
+        raise AuthenticationFailed
+    if user.state.must_change_password:
+        raise IdentityPasswordChangeRequired
+    if action not in user.permissions:
+        raise IdentityForbidden
+    return user
+
+
+async def _locked(
+    repo: TokenRepository, actor: ActorReference, target_id: UUID, action: str
+) -> tuple[TokenUser, TokenUser, TokenSession]:
+    # No global guard: sorted users -> actor session -> token is the approved order.
+    parties = {
+        identifier: await repo.user(identifier, lock=True)
+        for identifier in sorted({actor.user_id, target_id})
+    }
+    session = await repo.session(actor.session_id, lock=True)
+    owner = _actor(parties[actor.user_id], session, action, datetime.now(UTC))
+    assert session is not None
+    target = parties[target_id]
+    if target is None:
+        raise IdentityNotFound
+    return owner, target, session
+
+
+def _scope(actor: TokenUser, target: TokenUser, action: str) -> None:
+    if actor.state.id == target.state.id:
+        return
+    if actor.role == "super_admin":
+        if action == "token.revoke" or target.state.principal_type == "machine":
+            return
+    if actor.role == "admin" and target.role in {"user", "api_user"}:
+        if action == "token.revoke" or target.state.principal_type == "machine":
+            return
+    raise IdentityForbidden
+
+
+async def issue_token(
+    factory: Callable[[], TokenWork],
+    security: TokenSecurity,
+    *,
+    actor: ActorReference,
+    target_id: UUID,
+    name: str,
+    scopes: frozenset[str],
+    expires_in_days: int = 30,
+    request_id: str | None = None,
+) -> IssuedToken:
+    if (
+        not isinstance(name, str)
+        or not 1 <= len(name) <= 100
+        or not name.strip()
+        or type(expires_in_days) is not int
+        or not 1 <= expires_in_days <= 90
+        or not scopes
+        or any(not isinstance(scope, str) for scope in scopes)
+    ):
+        raise ValueError("Invalid token request")
+    async with factory() as work:
+        now = datetime.now(UTC)
+        owner, target, session = await _locked(work.tokens, actor, target_id, "token.issue")
+        now = datetime.now(UTC)
+        _scope(owner, target, "token.issue")
+        if target.state.status != "active":
+            raise IdentityForbidden
+        if owner.state.id != target.state.id and (
+            session.reauthenticated_at is None
+            or not now - timedelta(minutes=5) <= session.reauthenticated_at <= now
+        ):
+            raise IdentityReauthenticationRequired
+        permitted = target.permissions & target.machine_permissions & owner.permissions
+        if not scopes <= permitted:
+            raise IdentityForbidden
+        secret = security.new()
+        metadata = TokenMetadata(
+            secret.id,
+            target_id,
+            name,
+            now,
+            now + timedelta(days=expires_in_days),
+            owner.state.id,
+            None,
+            scopes,
+        )
+        await work.tokens.create(StoredToken(metadata, secret.digest))
+        await work.tokens.audit(owner.state.id, secret.id, "token.issue", now, request_id)
+        await work.commit()
+    return IssuedToken(metadata, secret.value)
+
+
+async def revoke_token(
+    factory: Callable[[], TokenWork],
+    *,
+    actor: ActorReference,
+    target_id: UUID,
+    token_id: UUID,
+    request_id: str | None = None,
+) -> None:
+    async with factory() as work:
+        now = datetime.now(UTC)
+        owner, target, _ = await _locked(work.tokens, actor, target_id, "token.revoke")
+        _scope(owner, target, "token.revoke")
+        token = await work.tokens.token(token_id, lock=True)
+        if token is None or token.metadata.user_id != target_id:
+            raise IdentityNotFound
+        now = datetime.now(UTC)
+        if token.metadata.revoked_at is None:
+            await work.tokens.revoke(token_id, now)
+            await work.tokens.audit(owner.state.id, token_id, "token.revoke", now, request_id)
+            await work.commit()
+
+
+async def authenticate_token(
+    factory: Callable[[], TokenWork], security: TokenSecurity, limiter: TokenLimiter, *, value: str
+) -> TokenIdentity:
+    secret = security.parse(value)
+    async with factory() as work:
+        token = await work.tokens.token(secret.id)
+        if token is None or not security.matches(secret, token.digest):
+            raise AuthenticationFailed
+        user = await work.tokens.user(token.metadata.user_id)
+        now = datetime.now(UTC)
+        if (
+            user is None
+            or user.state.status != "active"
+            or token.metadata.revoked_at is not None
+            or token.metadata.created_at > now
+            or token.metadata.expires_at <= now
+        ):
+            raise AuthenticationFailed
+        effective = token.metadata.scopes & user.permissions & user.machine_permissions
+        identity = TokenIdentity(
+            user.state.id, secret.id, user.state.principal_type, user.role, effective
+        )
+    # Redis is not called while holding a database transaction or row locks.
+    await limiter.check(secret.id)
+    return identity
+
+
+def require_token_permission(identity: TokenIdentity, action: str) -> None:
+    if action not in identity.permissions:
+        raise IdentityForbidden
