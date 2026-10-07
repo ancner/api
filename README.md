@@ -135,7 +135,7 @@ docker compose --env-file backend/.env -f deploy/compose.yaml ps
 
 身份具体设计见 [docs/identity-design.md](docs/identity-design.md)，确认依据见 ADR-016。应用启动不执行迁移，也不创建默认用户。只有在获授权的隔离实例上配置 API_DATABASE_URL 后，才可在 backend 执行 `uv run --locked alembic upgrade head`；初始迁移仅创建身份结构与角色/动作种子，没有账号或秘密。已有身份/审计数据时禁止自动运行破坏性的 downgrade，生产迁移与恢复单独授权。
 
-首批密码/JWT/摘要凭据只是适配能力，尚未接入登录、刷新、初始化或管理接口；不要据此认为已能登录。离线密码清单、许可及来源随 Python 包交付，启动使用该适配时验证固定 SHA-256，不联网下载。
+密码/JWT/摘要凭据已接入资源生命周期，初始化仅作为显式运维命令，尚未接入登录、刷新或管理接口；不要据此认为已能登录。离线密码清单、许可及来源随 Python 包交付，启动使用该适配时验证固定 SHA-256，不联网下载。
 
 ### 显式初始化首个管理员
 

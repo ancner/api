@@ -69,7 +69,7 @@
 
 访问 JWT 的 header 固定 alg=RS256、typ=at+jwt、kid 来自受控映射；必需 claims 为 iss/aud/sub/sid/jti/iat/nbf/exp/token_use，token_use=access，aud 为单一预配置受众，时间为严格整数（拒绝布尔值/字符串）。校验签名、用途、UUID 标识、时间与 iat≤nbf<exp、exp-iat≤600 秒；允许 30 秒偏差。JWT 不携带角色、个人资料或秘密，私钥、公钥集、issuer/audience 均从环境配置读取；RSA 至少 2048 bit。
 
-拟新增环境配置为 API_AUTH_JWT_PRIVATE_KEY、API_AUTH_JWT_PUBLIC_KEYS（kid→PEM 映射）、API_AUTH_JWT_ACTIVE_KID、API_AUTH_JWT_ISSUER、API_AUTH_JWT_AUDIENCE、API_AUTH_CSRF_KEY（至少 32 随机字节的编码值）、API_AUTH_ALLOWED_ORIGINS 和明确开发 Cookie 例外开关；私钥/CSRF 密钥不写入仓库。启动验证算法、密钥长度、活动 kid、映射/issuer/audience/Origin，生产必须 HTTPS 且禁用开发例外。后续 CI 在任务内生成测试密钥并只传入隔离容器，不打印或上传密钥；生产值由部署方受控注入。本轮不修改配置代码、Compose 或 CI。
+拟新增环境配置为 API_AUTH_JWT_PRIVATE_KEY、API_AUTH_JWT_PUBLIC_KEYS（kid→PEM 映射）、API_AUTH_JWT_ACTIVE_KID、API_AUTH_JWT_ISSUER、API_AUTH_JWT_AUDIENCE、API_AUTH_CSRF_KEY（至少 32 随机字节的编码值）、API_AUTH_ALLOWED_ORIGINS 和明确开发 Cookie 例外开关；私钥/CSRF 密钥不写入仓库。启动验证算法、密钥长度、活动 kid、映射/issuer/audience/Origin，生产必须 HTTPS 且禁用开发例外。后续 CI 在任务内生成测试密钥并只传入隔离容器，不打印或上传密钥；生产值由部署方受控注入。配置、Compose 与 CI 随获准批次推进，实际结果见状态中心，不以设计描述代替已验证结果。
 
 不透明凭据格式带明确版本/用途前缀、公开 UUID 和 32 字节密码学随机秘密；refresh 与 api_token 分别使用独立前缀。摘要为完整凭据规范字节的 SHA-256；查找 UUID 后仍须恒定时间比较摘要，不能仅凭 ID 认证。拒绝混合/重复 Authorization 头、歧义格式和超长输入；JWT/API Token 使用同一 Bearer 通道但按明确格式分发到独立验证器。
 
