@@ -1,6 +1,6 @@
 # 本地 Python 启动失败诊断与修复方案
 
-日期：2026-10-07。状态：原因已确认，修复尚未执行，系统安全策略变更待确认。决定索引：ADR-017；实际进度统一见 PROJECT_STATUS.md。
+日期：2026-10-07。状态：原因已确认，用户自行关闭 SAC 后本地运行已恢复。决定索引：ADR-017；实际进度统一见 PROJECT_STATUS.md。
 
 ## 实测证据
 
@@ -32,3 +32,8 @@
 - [Microsoft 代码签名要求](https://learn.microsoft.com/en-us/windows/apps/develop/smart-app-control/code-signing-for-smart-app-control)：有效 RSA 签名和信任链要求。
 
 后续开发：用户要求修复后继续推进；本地修复验证完成后继续 P3-03 预登录 CSRF 上下文与登录会话创建，不扩大为数据业务或生产部署。
+
+
+## 实际修复验收（2026-10-07）
+
+用户确认已自行关闭；只读复验 SAC=0。既有 mise Python 与项目 .venv 均为 3.11.16、最小启动退出 0；修复前基线 Ruff/格式、mypy 27 源文件、109 passed/41 skipped 和离线 sdist/wheel 通过。跳过项缺本地隔离 PostgreSQL/Redis，远程 #40 的真实服务证据有效。未安装/升级运行时、重建环境或修改其他 Windows 设置；不推断其他防护开关的实际状态。后续本批新增用例本地 Ruff/格式、mypy 31 源文件、118 passed/56 skipped 和离线打包通过，真实服务待 CI。

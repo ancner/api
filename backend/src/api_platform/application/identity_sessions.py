@@ -95,6 +95,7 @@ class SessionSecurity(Protocol):
     def check_origin(self, origin: str) -> None: ...
     def check_csrf(self, session: SessionState, supplied: str) -> None: ...
     def issue_access(self, user_id: UUID, session_id: UUID) -> str: ...
+    def csrf_value(self, session: SessionState) -> str: ...
 
 
 class RefreshLimiter(Protocol):
@@ -249,3 +250,33 @@ async def validate_access_session(
         if user is None or session is None or not _valid_session(user, session, datetime.now(UTC)):
             raise AuthenticationFailed
     return user
+
+
+async def current_session_context(
+    factory: Callable[[], SessionWork],
+    security: SessionSecurity,
+    *,
+    refresh_token: str,
+    origin: str,
+) -> tuple[str, int]:
+    """Read-only bootstrap: consumed credentials reject without revoking the family."""
+    security.check_origin(origin)
+    secret = security.parse_refresh(refresh_token)
+    async with factory() as work:
+        credential = await work.sessions.find_refresh(secret.id)
+        if credential is None or not security.matches(secret, credential.digest):
+            raise AuthenticationFailed
+        session = await work.sessions.find_session(credential.session_id)
+        if session is None:
+            raise AuthenticationFailed
+        user = await work.sessions.find_user(session.user_id)
+        now = datetime.now(UTC)
+        if (
+            user is None
+            or credential.consumed_at is not None
+            or credential.expires_at <= now
+            or not _valid_session(user, session, now)
+        ):
+            raise AuthenticationFailed
+        expiry = min(credential.expires_at, session.idle_expires_at, session.absolute_expires_at)
+        return security.csrf_value(session), max(0, int((expiry - now).total_seconds()))

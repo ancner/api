@@ -1,8 +1,9 @@
 """Per-lifespan identity adapters, eagerly validated without database/network I/O."""
 
+import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from pydantic import SecretBytes
 
@@ -20,6 +21,7 @@ class IdentityResources:
     csrf_key: SecretBytes
     allowed_origins: tuple[str, ...]
     development_cookie_insecure: bool
+    dummy_password_hash: str = field(repr=False)
 
 
 @asynccontextmanager
@@ -27,12 +29,15 @@ async def open_identity_resources(config: AuthSettings) -> AsyncIterator[Identit
     tokens = config.access_tokens()
     worker = PasswordWorker()
     try:
+        passwords = Argon2Passwords(worker)
+        dummy = await passwords.hash(secrets.token_hex(32), "anonymous_dummy")
         yield IdentityResources(
             tokens,
-            Argon2Passwords(worker),
+            passwords,
             SecretBytes(config.csrf_bytes()),
             tuple(config.allowed_origins),
             config.development_cookie_insecure,
+            dummy,
         )
     finally:
         await worker.aclose()

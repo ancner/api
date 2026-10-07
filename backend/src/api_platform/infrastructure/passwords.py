@@ -102,3 +102,9 @@ class Argon2Passwords:
 
     def needs_rehash(self, encoded: str) -> bool:
         return self._hasher.check_needs_rehash(encoded)
+
+    async def rehash(self, password: str) -> str:
+        # A verified existing password is not a new-password policy submission.
+        if not 15 <= len(password) <= 128:
+            raise ValueError("Invalid password length")
+        return await self._worker.run(lambda: self._hasher.hash(password))

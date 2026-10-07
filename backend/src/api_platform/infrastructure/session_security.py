@@ -56,3 +56,6 @@ class CredentialSessionSecurity:
 
     def issue_access(self, user_id: UUID, session_id: UUID) -> str:
         return self._tokens.issue(user_id, session_id)
+
+    def csrf_value(self, session: SessionState) -> str:
+        return session_csrf(self._csrf_key, session.id, session.csrf_nonce)
