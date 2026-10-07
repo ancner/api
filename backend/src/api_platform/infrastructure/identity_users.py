@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api_platform.application.identity_tokens import TokenSession, TokenUser
 from api_platform.application.identity_users import FixedRole, IdentityConflict, UserMetadata
 from api_platform.infrastructure.database import SqlAlchemyUnitOfWork
-from api_platform.infrastructure.identity_schema import roles, users
+from api_platform.infrastructure.identity_schema import api_tokens, auth_sessions, roles, users
 from api_platform.infrastructure.identity_self_service import SqlSelfRepository
 from api_platform.infrastructure.identity_tokens import SqlTokenRepository
 
@@ -91,6 +91,78 @@ class SqlUserRepository:
 
     async def guard(self) -> None:
         await SqlSelfRepository(self._session).guard()
+
+    async def lock_sessions(self, user_ids: list[UUID]) -> None:
+        await self._session.execute(
+            sa.select(auth_sessions.c.id)
+            .where(auth_sessions.c.user_id.in_(user_ids))
+            .order_by(auth_sessions.c.id)
+            .with_for_update()
+        )
+
+    async def available_admins(self) -> int:
+        total = await self._session.scalar(
+            sa.select(sa.func.count())
+            .select_from(users.join(roles, users.c.role_id == roles.c.id))
+            .where(
+                roles.c.code == "super_admin",
+                users.c.principal_type == "human",
+                users.c.status == "active",
+                users.c.must_change_password.is_(False),
+                users.c.password_hash.is_not(None),
+                users.c.password_expires_at.is_(None),
+            )
+        )
+        return int(total or 0)
+
+    async def change(
+        self,
+        target: UUID,
+        action: str,
+        value: str | FixedRole | None,
+        encoded: str | None,
+        expires: datetime | None,
+        now: datetime,
+        invalidate: bool,
+        revoke_tokens: bool,
+    ) -> None:
+        fields: dict[str, Any] = {"updated_at": now}
+        if action == "user.status.update":
+            fields["status"] = value
+        if isinstance(value, FixedRole):
+            current = await self.user(target)
+            assert current is not None
+            fields.update(role_id=value.id, principal_type=value.principal_type)
+            if current.state.principal_type != value.principal_type:
+                fields.update(
+                    password_hash=encoded,
+                    must_change_password=encoded is not None,
+                    password_expires_at=expires,
+                )
+        if action == "user.password.reset":
+            fields.update(
+                password_hash=encoded, must_change_password=True, password_expires_at=expires
+            )
+        if invalidate:
+            fields["auth_epoch"] = users.c.auth_epoch + 1
+            await self._session.execute(
+                auth_sessions.update()
+                .where(auth_sessions.c.user_id == target, auth_sessions.c.revoked_at.is_(None))
+                .values(revoked_at=now, revocation_reason=action)
+            )
+        if revoke_tokens:
+            await self._session.execute(
+                sa.select(api_tokens.c.id)
+                .where(api_tokens.c.user_id == target)
+                .order_by(api_tokens.c.id)
+                .with_for_update()
+            )
+            await self._session.execute(
+                api_tokens.update()
+                .where(api_tokens.c.user_id == target, api_tokens.c.revoked_at.is_(None))
+                .values(revoked_at=now)
+            )
+        await self._session.execute(users.update().where(users.c.id == target).values(**fields))
 
     async def create(
         self, user: UserMetadata, role: FixedRole, encoded: str | None, expires: datetime | None

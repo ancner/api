@@ -50,6 +50,8 @@ from api_platform.application.identity_users import (
     UserMetadata,
     create_user,
     creation_preflight,
+    mutate_user,
+    mutation_preflight,
     visible_roles,
     visible_user,
     visible_users,
@@ -103,6 +105,24 @@ class ComposedAuthOperations:
 
     async def roles(self, actor: ActorReference) -> list[dict[str, object]]:
         return await _available(visible_roles(self._resources.user_work, actor))
+
+    async def mutation_preflight(self, actor: ActorReference, target: UUID, action: str) -> None:
+        await _available(mutation_preflight(self._resources.user_work, actor, target, action))
+
+    async def mutate_user(
+        self, actor: ActorReference, target: UUID, action: str, value: str | None, request_id: str
+    ) -> CreatedUser:
+        return await _available(
+            mutate_user(
+                self._resources.user_work,
+                self._identity.passwords,
+                actor=actor,
+                target=target,
+                action=action,
+                value=value,
+                request_id=request_id,
+            )
+        )
 
     async def create_user_preflight(self, actor: ActorReference) -> None:
         await _available(creation_preflight(self._resources.user_work, actor))

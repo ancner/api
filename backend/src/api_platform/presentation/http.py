@@ -23,7 +23,11 @@ from api_platform.application.identity_tokens import (
     IdentityPasswordChangeRequired,
     IdentityReauthenticationRequired,
 )
-from api_platform.application.identity_users import IdentityConflict, InvalidUserRequest
+from api_platform.application.identity_users import (
+    IdentityConflict,
+    InvalidUserRequest,
+    LastAdminRequired,
+)
 from api_platform.domain.identity import InvalidPassword
 from api_platform.presentation.auth import ProtocolFailure, failure
 
@@ -42,6 +46,8 @@ def identity_path(path: str) -> bool:
 
 def register_error_handlers(app: FastAPI) -> None:
     async def auth_error(request: Request, exc: Exception) -> JSONResponse:
+        if isinstance(exc, LastAdminRequired):
+            return failure(409, "LAST_ADMIN_REQUIRED")
         if isinstance(exc, IdentityConflict):
             return failure(409, "IDENTITY_CONFLICT")
         if isinstance(exc, InvalidUserRequest):
