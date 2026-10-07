@@ -267,6 +267,10 @@ async def logout(request: Request) -> JSONResponse:
 
 async def require_access_user(request: Request) -> SessionUser:
     """JWT authentication plus current database state; RBAC remains a separate boundary."""
+    return await operations(request).authenticate(bearer(request))
+
+
+def bearer(request: Request) -> str:
     values = request.headers.getlist("authorization")
     if len(values) != 1 or len(values[0]) > 8192:
         raise AuthenticationFailed
@@ -278,7 +282,7 @@ async def require_access_user(request: Request) -> SessionUser:
         or any(character.isspace() for character in parts[1])
     ):
         raise AuthenticationFailed
-    return await operations(request).authenticate(parts[1])
+    return parts[1]
 
 
 async def require_unrestricted_user(request: Request) -> SessionUser:

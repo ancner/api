@@ -17,13 +17,35 @@ from api_platform.application.identity_sessions import (
     AuthenticationRateLimited,
     AuthenticationServiceBusy,
 )
+from api_platform.application.identity_tokens import (
+    IdentityForbidden,
+    IdentityNotFound,
+    IdentityPasswordChangeRequired,
+    IdentityReauthenticationRequired,
+)
 from api_platform.presentation.auth import ProtocolFailure, failure
 
 logger = logging.getLogger("api_platform.http")
 
 
+def identity_path(path: str) -> bool:
+    return (
+        path.startswith("/api/v1/auth/")
+        or path == "/api/v1/me"
+        or path.startswith("/api/v1/users/")
+    )
+
+
 def register_error_handlers(app: FastAPI) -> None:
     async def auth_error(request: Request, exc: Exception) -> JSONResponse:
+        if isinstance(exc, IdentityPasswordChangeRequired):
+            return failure(403, "AUTH_PASSWORD_CHANGE_REQUIRED")
+        if isinstance(exc, IdentityReauthenticationRequired):
+            return failure(403, "AUTH_REAUTH_REQUIRED")
+        if isinstance(exc, IdentityForbidden):
+            return failure(403, "AUTH_FORBIDDEN")
+        if isinstance(exc, IdentityNotFound):
+            return failure(404, "RESOURCE_NOT_FOUND")
         if isinstance(exc, ProtocolFailure):
             return failure(exc.status, exc.code)
         if isinstance(exc, AuthenticationCsrfFailed):
@@ -41,12 +63,14 @@ def register_error_handlers(app: FastAPI) -> None:
         AuthenticationFailed,
         AuthenticationLimiterUnavailable,
         AuthenticationRateLimited,
+        IdentityForbidden,
+        IdentityNotFound,
     ):
         app.add_exception_handler(error_type, auth_error)
 
     async def http_error(request: Request, exc: Exception) -> JSONResponse:
         assert isinstance(exc, HTTPException)
-        if request.url.path.startswith("/api/v1/auth/"):
+        if identity_path(request.url.path):
             response = failure(exc.status_code, "REQUEST_REJECTED")
             if exc.headers:
                 response.headers.update(exc.headers)
@@ -58,6 +82,8 @@ def register_error_handlers(app: FastAPI) -> None:
         )
 
     async def validation_error(request: Request, exc: Exception) -> JSONResponse:
+        if identity_path(request.url.path):
+            return failure(422, "VALIDATION_FAILED")
         return JSONResponse(
             {"code": 422, "message": "Request validation failed", "data": None}, status_code=422
         )
@@ -90,7 +116,7 @@ class RequestContextMiddleware:
                     for key, value in message.get("headers", [])
                     if key.lower() != b"x-request-id"
                 ]
-                if scope["path"].startswith("/api/v1/auth/"):
+                if identity_path(scope["path"]):
                     headers = [(k, v) for k, v in headers if k.lower() != b"cache-control"]
                     headers.append((b"cache-control", b"no-store"))
                 message = {**message, "headers": [*headers, (b"x-request-id", request_id.encode())]}
@@ -111,7 +137,7 @@ class RequestContextMiddleware:
                     "code": 500,
                     "message": "Internal server error",
                     "data": {"error_code": "INTERNAL_ERROR"}
-                    if scope["path"].startswith("/api/v1/auth/")
+                    if identity_path(scope["path"])
                     else None,
                 },
                 status_code=500,

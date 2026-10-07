@@ -52,7 +52,7 @@ mise exec --no-deps -- npm ci --ignore-scripts
 mise run backend:dev
 ```
 
-当前应用没有任何注册路由，访问任意路径返回统一 404 JSON，而不是业务成功响应；文档和 OpenAPI 路由也暂未开启。数据库/Redis 客户端在生命周期内创建，实际连接按需建立。**应用可启动不代表数据库或 Redis 已通过就绪验证。** 应用不会建表或执行迁移。
+当前应用按批准契约接入身份路由，未注册数据业务路由；文档和 OpenAPI 路由暂未开启。数据库/Redis 客户端在生命周期内创建，实际连接按需建立。**应用可启动不代表数据库或 Redis 已通过就绪验证。** 应用不会建表或执行迁移。
 
 启动任务禁用 Uvicorn 原始访问日志并使用 JSON 日志配置。日志只保留明确允许的事件、级别、环境、关联 ID、耗时、状态与异常类型，不序列化任意消息、异常值、请求路径、查询参数或输入。受控堆栈诊断与业务审计将在后续阶段单独评估。
 
@@ -170,4 +170,8 @@ container_acceptance 在引擎探测及质量任务通过后运行，沿用固�
 
 已实现Token签发、独立鉴权、幂等撤销与存储/限流适配，使用既有身份表。apt1随机原文提交后一次交付，数据库仅摘要与权限关系；默认30天、最多90天。每次验证当前主体和Token状态，有效权限为签发范围、当前主体权限与机器允许目录的交集，P3仅profile.read。机器代签及代撤销要求操作者同会话5分钟内密码复核；写事务重验权限与范围。Redis按Token维度实行固定自然分钟120上限和20容量/每秒2个补充的突发桶，120秒闲置TTL，故障拒绝。
 
-当前仅应用用例/适配及真实服务测试完成；Token HTTP、列表、近期密码复核动作、/me及Bearer用途分发尚未接入，因此现有四个auth端点不接受API Token作为后台登录身份。没有自动签发、生产迁移或默认凭据；后续仅通过受控接口交付，不通过日志或脚本示例输出秘密。
+Token HTTP已接入：GET/POST /api/v1/users/{id}/tokens、DELETE /api/v1/users/{id}/tokens/{tid}，仅接受人类JWT。创建接收name/scopes/expires_in_days（默认30），201仅本次返回token；列表page从1开始、默认page_size=20、上限100，按created_at/id稳定排序，只含元数据，不含原文/摘要。主体和会话标识从验证后的JWT获取，写事务重新鉴权；API Token不能用于身份管理。
+
+GET /api/v1/me接受JWT或apt1 API Token，返回id/principal_type/role/actions/ranges/must_change_password。API Token动作仅当前机器权限交集，范围为self；临时密码JWT仅自身资料、改密和退出动作。所有身份响应及错误no-store。
+
+POST /api/v1/auth/reauthenticate要求人类JWT、同一sid的有效刷新Cookie、Origin和X-CSRF-Token，JSON仅password。复用登录限流/有界密码工作，关闭读事务后验证密码，再按用户→会话→刷新凭据锁序重验，当前会话复核时间与审计原子提交；不轮换Cookie，不返回新凭据。旧刷新凭据、跨会话混用、临时密码、密码变化和失败审计均不能建立复核。机器代签/代撤销仍要求同会话5分钟复核。当前批次验收证据以状态中心为准；没有生产迁移、默认凭据或浏览器页面。

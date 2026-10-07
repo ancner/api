@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from api_platform.application.identity_sessions import (
     AuthenticationFailed,
@@ -40,6 +40,8 @@ class LoginUser:
 
 
 class LoginRepository(SessionRepository, Protocol):
+    async def login_user(self, user_id: UUID, *, lock: bool = False) -> LoginUser | None: ...
+    async def reauthenticate(self, session_id: UUID, now: datetime) -> None: ...
     async def find_login(self, username: str) -> LoginUser | None: ...
     async def lock_login(self, username: str) -> LoginUser | None: ...
     async def create_session(

@@ -31,6 +31,49 @@ class SqlTokenRepository:
         self._session = session
         self._rows = SqlSessionRepository(session)
 
+    async def page(
+        self, user_id: UUID, page: int, page_size: int
+    ) -> tuple[list[TokenMetadata], int]:
+        # Select only public metadata; never fetch credential digests for list responses.
+        columns = [
+            api_tokens.c[name]
+            for name in (
+                "id",
+                "user_id",
+                "name",
+                "created_at",
+                "expires_at",
+                "created_by",
+                "revoked_at",
+            )
+        ]
+        query = (
+            sa.select(*columns)
+            .where(api_tokens.c.user_id == user_id)
+            .order_by(api_tokens.c.created_at, api_tokens.c.id)
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+        rows = (await self._session.execute(query)).mappings().all()
+        granted: dict[UUID, set[str]] = {}
+        if rows:
+            links = await self._session.execute(
+                sa.select(api_token_permissions.c.token_id, permissions.c.code)
+                .join(permissions, permissions.c.id == api_token_permissions.c.permission_id)
+                .where(api_token_permissions.c.token_id.in_([row["id"] for row in rows]))
+            )
+            for token_id, code in links:
+                granted.setdefault(token_id, set()).add(code)
+        total = await self._session.scalar(
+            sa.select(sa.func.count())
+            .select_from(api_tokens)
+            .where(api_tokens.c.user_id == user_id)
+        )
+        return [
+            TokenMetadata(**dict(row), scopes=frozenset(granted.get(row["id"], set())))
+            for row in rows
+        ], int(total or 0)
+
     async def user(self, user_id: UUID, *, lock: bool = False) -> TokenUser | None:
         row = await self._rows._row(users, user_id, lock=lock)
         state = self._rows._user(row)

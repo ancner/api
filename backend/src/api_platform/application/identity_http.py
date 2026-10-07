@@ -1,0 +1,85 @@
+"""Identity transport operations and safe profile summaries."""
+
+from typing import Protocol
+from uuid import UUID
+
+from api_platform.application.auth_http import AuthOperations
+from api_platform.application.identity_tokens import ActorReference, IssuedToken, TokenMetadata
+
+
+class IdentityOperations(AuthOperations, Protocol):
+    async def actor(self, value: str) -> ActorReference: ...
+    async def profile(self, value: str) -> dict[str, object]: ...
+    async def reauth_preflight(
+        self, actor: ActorReference, credential: str, csrf: str, origin: str, peer: str
+    ) -> None: ...
+    async def reauth(
+        self,
+        actor: ActorReference,
+        credential: str,
+        csrf: str,
+        origin: str,
+        peer: str,
+        password: str,
+    ) -> None: ...
+    async def tokens(
+        self, actor: ActorReference, target: UUID, page: int, size: int
+    ) -> tuple[list[TokenMetadata], int]: ...
+    async def issue(
+        self,
+        actor: ActorReference,
+        target: UUID,
+        name: str,
+        scopes: frozenset[str],
+        days: int,
+        request_id: str,
+    ) -> IssuedToken: ...
+    async def revoke(
+        self, actor: ActorReference, target: UUID, token: UUID, request_id: str
+    ) -> None: ...
+
+
+def profile_summary(
+    user_id: UUID,
+    principal: str,
+    role: str,
+    permissions: frozenset[str],
+    *,
+    machine: bool,
+    temporary: bool = False,
+) -> dict[str, object]:
+    if temporary:
+        permissions &= frozenset({"profile.read", "profile.password.change", "session.revoke"})
+    ranges: dict[str, list[str]] = {}
+    for action in sorted(permissions):
+        scope = ["self"]
+        if not machine and not temporary:
+            if action in {"token.read", "token.issue"} and role in {"admin", "super_admin"}:
+                scope = ["self", "machine"]
+            elif action.startswith("user.") or action in {
+                "token.revoke",
+                "session.read",
+                "session.revoke",
+                "audit.read",
+            }:
+                scope = (
+                    ["all"]
+                    if role == "super_admin"
+                    else (["self", "non_privileged"] if role == "admin" else ["self"])
+                )
+                if role == "admin" and action in {
+                    "user.create",
+                    "user.status.update",
+                    "user.role.update",
+                    "user.password.reset",
+                }:
+                    scope = ["non_privileged"]
+        ranges[action] = scope
+    return {
+        "id": str(user_id),
+        "principal_type": principal,
+        "role": role,
+        "actions": sorted(permissions),
+        "ranges": ranges,
+        "must_change_password": temporary,
+    }

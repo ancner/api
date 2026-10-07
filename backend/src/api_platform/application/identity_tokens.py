@@ -94,6 +94,9 @@ class TokenIdentity:
 
 
 class TokenRepository(Protocol):
+    async def page(
+        self, user_id: UUID, page: int, page_size: int
+    ) -> tuple[list[TokenMetadata], int]: ...
     async def user(self, user_id: UUID, *, lock: bool = False) -> TokenUser | None: ...
     async def session(self, session_id: UUID, *, lock: bool = False) -> TokenSession | None: ...
     async def token(self, token_id: UUID, *, lock: bool = False) -> StoredToken | None: ...
@@ -277,3 +280,35 @@ async def authenticate_token(
 def require_token_permission(identity: TokenIdentity, action: str) -> None:
     if action not in identity.permissions:
         raise IdentityForbidden
+
+
+async def list_tokens(
+    factory: Callable[[], TokenWork],
+    *,
+    actor: ActorReference,
+    target_id: UUID,
+    page: int = 1,
+    page_size: int = 20,
+) -> tuple[list[TokenMetadata], int]:
+    if type(page) is not int or type(page_size) is not int or page < 1 or not 1 <= page_size <= 100:
+        raise ValueError("Invalid pagination")
+    async with factory() as work:
+        # Short user/session locks keep authorization and the visible list consistent.
+        owner, target, _ = await _locked(work.tokens, actor, target_id, "token.read")
+        _scope(owner, target, "token.read")
+        return await work.tokens.page(target_id, page, page_size)
+
+
+async def current_user(factory: Callable[[], TokenWork], actor: ActorReference) -> TokenUser:
+    async with factory() as work:
+        user = await work.tokens.user(actor.user_id)
+        session = await work.tokens.session(actor.session_id)
+        if (
+            user is None
+            or session is None
+            or not _valid_session(user.state, session.state, datetime.now(UTC))
+        ):
+            raise AuthenticationFailed
+        if "profile.read" not in user.permissions:
+            raise IdentityForbidden
+        return user

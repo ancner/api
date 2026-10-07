@@ -1,6 +1,7 @@
 """Login persistence shares the session repository and explicit transaction owner."""
 
 from datetime import datetime
+from uuid import UUID
 
 import sqlalchemy as sa
 
@@ -12,6 +13,22 @@ from api_platform.infrastructure.identity_sessions import SqlSessionRepository
 
 
 class SqlLoginRepository(SqlSessionRepository):
+    async def login_user(self, user_id: UUID, *, lock: bool = False) -> LoginUser | None:
+        row = await self._row(users, user_id, lock=lock)
+        state = self._user(row)
+        return (
+            None
+            if row is None or state is None
+            else LoginUser(state, row["username"], row["password_hash"])
+        )
+
+    async def reauthenticate(self, session_id: UUID, now: datetime) -> None:
+        await self._session.execute(
+            auth_sessions.update()
+            .where(auth_sessions.c.id == session_id)
+            .values(reauthenticated_at=now)
+        )
+
     async def _login(self, username: str, *, lock: bool = False) -> LoginUser | None:
         query = sa.select(users).where(users.c.username == username)
         if lock:

@@ -2,11 +2,17 @@
 
 from collections.abc import Awaitable
 from typing import TypeVar
+from uuid import UUID
 
 import jwt
 from sqlalchemy.exc import SQLAlchemyError
 
+from api_platform.application.identity_http import profile_summary
 from api_platform.application.identity_login import PreloginContext, create_prelogin_context, login
+from api_platform.application.identity_reauthentication import (
+    reauthenticate,
+    reauthentication_preflight,
+)
 from api_platform.application.identity_sessions import (
     AuthenticationFailed,
     AuthenticationLimiterUnavailable,
@@ -19,6 +25,19 @@ from api_platform.application.identity_sessions import (
     refresh_session,
     validate_access_session,
 )
+from api_platform.application.identity_tokens import (
+    ActorReference,
+    IdentityForbidden,
+    IssuedToken,
+    TokenIdentity,
+    TokenMetadata,
+    authenticate_token,
+    current_user,
+    issue_token,
+    list_tokens,
+    require_token_permission,
+    revoke_token,
+)
 from api_platform.bootstrap.resources import Resources
 from api_platform.infrastructure.access_tokens import InvalidAccessToken
 from api_platform.infrastructure.login_limiter import RedisLoginLimiter
@@ -26,6 +45,8 @@ from api_platform.infrastructure.passwords import PasswordCapacityError
 from api_platform.infrastructure.prelogin import RedisPreloginStore
 from api_platform.infrastructure.refresh_limiter import RedisRefreshLimiter
 from api_platform.infrastructure.session_security import CredentialSessionSecurity
+from api_platform.infrastructure.token_limiter import RedisTokenLimiter
+from api_platform.infrastructure.token_security import CredentialTokenSecurity
 
 T = TypeVar("T")
 
@@ -54,6 +75,136 @@ class ComposedAuthOperations:
         self._prelogin = RedisPreloginStore(resources.redis)
         self._login_limiter = RedisLoginLimiter(resources.redis)
         self._refresh_limiter = RedisRefreshLimiter(resources.redis)
+        self._token_security = CredentialTokenSecurity()
+        self._token_limiter = RedisTokenLimiter(resources.redis)
+
+    async def _machine(self, value: str) -> TokenIdentity:
+        return await _available(
+            authenticate_token(
+                self._resources.token_work, self._token_security, self._token_limiter, value=value
+            )
+        )
+
+    def _reference(self, value: str) -> ActorReference:
+        try:
+            identity = self._identity.access_tokens.verify(value)
+        except InvalidAccessToken:
+            raise AuthenticationFailed from None
+        return ActorReference(identity.user_id, identity.session_id)
+
+    async def actor(self, value: str) -> ActorReference:
+        if value.startswith("apt1."):
+            await self._machine(value)
+            raise IdentityForbidden
+        reference = self._reference(value)
+        await _available(current_user(self._resources.token_work, reference))
+        return reference
+
+    async def profile(self, value: str) -> dict[str, object]:
+        if value.startswith("apt1."):
+            identity = await self._machine(value)
+            require_token_permission(identity, "profile.read")
+            return profile_summary(
+                identity.user_id,
+                identity.principal_type,
+                identity.role,
+                identity.permissions,
+                machine=True,
+            )
+        user = await _available(current_user(self._resources.token_work, self._reference(value)))
+        return profile_summary(
+            user.state.id,
+            user.state.principal_type,
+            user.role,
+            user.permissions,
+            machine=False,
+            temporary=user.state.must_change_password,
+        )
+
+    async def reauth_preflight(
+        self, actor: ActorReference, credential: str, csrf: str, origin: str, peer: str
+    ) -> None:
+        await _available(
+            reauthentication_preflight(
+                self._resources.login_work,
+                self._security,
+                self._login_limiter,
+                actor=actor,
+                credential=credential,
+                csrf=csrf,
+                origin=origin,
+                peer=peer,
+            )
+        )
+
+    async def reauth(
+        self,
+        actor: ActorReference,
+        credential: str,
+        csrf: str,
+        origin: str,
+        peer: str,
+        password: str,
+    ) -> None:
+        await _available(
+            reauthenticate(
+                self._resources.login_work,
+                self._security,
+                self._identity.passwords,
+                self._login_limiter,
+                actor=actor,
+                credential=credential,
+                csrf=csrf,
+                origin=origin,
+                peer=peer,
+                password=password,
+                ip_limit_checked=True,
+            )
+        )
+
+    async def tokens(
+        self, actor: ActorReference, target: UUID, page: int, size: int
+    ) -> tuple[list[TokenMetadata], int]:
+        return await _available(
+            list_tokens(
+                self._resources.token_work, actor=actor, target_id=target, page=page, page_size=size
+            )
+        )
+
+    async def issue(
+        self,
+        actor: ActorReference,
+        target: UUID,
+        name: str,
+        scopes: frozenset[str],
+        days: int,
+        request_id: str,
+    ) -> IssuedToken:
+        return await _available(
+            issue_token(
+                self._resources.token_work,
+                self._token_security,
+                actor=actor,
+                target_id=target,
+                name=name,
+                scopes=scopes,
+                expires_in_days=days,
+                request_id=request_id,
+            )
+        )
+
+    async def revoke(
+        self, actor: ActorReference, target: UUID, token: UUID, request_id: str
+    ) -> None:
+        await _available(
+            revoke_token(
+                self._resources.token_work,
+                actor=actor,
+                target_id=target,
+                token_id=token,
+                request_id=request_id,
+            )
+        )
 
     async def context(self, refresh: str | None, origin: str) -> PreloginContext:
         if refresh is None:
