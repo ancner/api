@@ -219,6 +219,26 @@ async def test_machine_delegation_requires_reauthentication(identity_engine, ses
             token_id=token.metadata.id,
         )
     assert (await authenticate(case, token.token)).user_id == machine
+    async with identity_engine.begin() as conn:
+        await conn.execute(auth_sessions.update().values(reauthenticated_at=None))
+    with pytest.raises(IdentityReauthenticationRequired):
+        await revoke_token(
+            lambda: SqlTokenWork(case["factory"]),
+            actor=actor(case),
+            target_id=machine,
+            token_id=token.metadata.id,
+        )
+    assert (await authenticate(case, token.token)).user_id == machine
+    async with identity_engine.begin() as conn:
+        await conn.execute(auth_sessions.update().values(reauthenticated_at=sa.func.now()))
+    await revoke_token(
+        lambda: SqlTokenWork(case["factory"]),
+        actor=actor(case),
+        target_id=machine,
+        token_id=token.metadata.id,
+    )
+    with pytest.raises(AuthenticationFailed):
+        await authenticate(case, token.token)
 
 
 async def test_revocation_audit_failure_preserves_token(identity_engine, session_case):

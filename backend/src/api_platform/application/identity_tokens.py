@@ -160,6 +160,20 @@ def _scope(actor: TokenUser, target: TokenUser, action: str) -> None:
     raise IdentityForbidden
 
 
+def _delegation_reauthentication(
+    actor: TokenUser, target: TokenUser, session: TokenSession, now: datetime
+) -> None:
+    if (
+        actor.state.id != target.state.id
+        and target.state.principal_type == "machine"
+        and (
+            session.reauthenticated_at is None
+            or not now - timedelta(minutes=5) <= session.reauthenticated_at <= now
+        )
+    ):
+        raise IdentityReauthenticationRequired
+
+
 async def issue_token(
     factory: Callable[[], TokenWork],
     security: TokenSecurity,
@@ -182,17 +196,12 @@ async def issue_token(
     ):
         raise ValueError("Invalid token request")
     async with factory() as work:
-        now = datetime.now(UTC)
         owner, target, session = await _locked(work.tokens, actor, target_id, "token.issue")
         now = datetime.now(UTC)
         _scope(owner, target, "token.issue")
         if target.state.status != "active":
             raise IdentityForbidden
-        if owner.state.id != target.state.id and (
-            session.reauthenticated_at is None
-            or not now - timedelta(minutes=5) <= session.reauthenticated_at <= now
-        ):
-            raise IdentityReauthenticationRequired
+        _delegation_reauthentication(owner, target, session, now)
         permitted = target.permissions & target.machine_permissions & owner.permissions
         if not scopes <= permitted:
             raise IdentityForbidden
@@ -222,9 +231,9 @@ async def revoke_token(
     request_id: str | None = None,
 ) -> None:
     async with factory() as work:
-        now = datetime.now(UTC)
-        owner, target, _ = await _locked(work.tokens, actor, target_id, "token.revoke")
+        owner, target, session = await _locked(work.tokens, actor, target_id, "token.revoke")
         _scope(owner, target, "token.revoke")
+        _delegation_reauthentication(owner, target, session, datetime.now(UTC))
         token = await work.tokens.token(token_id, lock=True)
         if token is None or token.metadata.user_id != target_id:
             raise IdentityNotFound
