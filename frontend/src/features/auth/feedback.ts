@@ -1,0 +1,30 @@
+import { ApiError } from '@/lib/http';
+
+export function publicError(error: unknown): string {
+  if (!(error instanceof ApiError)) return '操作未完成，请稍后再试。';
+  const messages: Record<string, string> = {
+    AUTH_INVALID: '账号、密码或登录状态无效，请重新登录。',
+    AUTH_FORBIDDEN: '当前账号没有执行此操作的权限。',
+    AUTH_REAUTH_REQUIRED: '请先验证当前密码，再继续操作。',
+    AUTH_CSRF_INVALID: '登录状态已变化，请重新登录。',
+    AUTH_PASSWORD_CHANGE_REQUIRED: '请先修改密码。',
+    VALIDATION_FAILED: '输入未通过校验，请检查密码是否符合要求。',
+    RATE_LIMITED: '操作过于频繁，请稍后再试。',
+    AUTH_OPERATION_PENDING: '上一项操作尚未结束，请稍候。',
+    NETWORK_UNAVAILABLE: '连接中断，操作结果尚未确认。请重新登录核对。',
+    AUTH_UNAVAILABLE: '服务暂时不可用，请稍后再试。',
+    SERVICE_BUSY: '服务繁忙，请稍后再试。',
+    INVALID_RESPONSE: '未能确认服务返回的结果，请重新登录核对。',
+    REQUEST_CANCELLED: '操作已取消。',
+  };
+  return messages[error.code] ?? '操作未完成，请稍后再试。';
+}
+
+export function uncertainWrite(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    ((error.status === 0 && error.code !== 'REQUEST_CANCELLED') ||
+      error.status >= 500 ||
+      error.code === 'INVALID_RESPONSE')
+  );
+}

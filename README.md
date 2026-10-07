@@ -71,7 +71,7 @@ mise run backend:check
 mise run frontend:check
 ```
 
-后端包括 Ruff 检查与格式、mypy、Pytest；前端包括 TypeScript、ESLint、Prettier、Vitest 与构建。前端开发使用 `mise run frontend:dev`，当前空白界面是有意保留的工程入口。
+后端包括 Ruff 检查与格式、mypy、Pytest；前端包括 TypeScript、ESLint、Prettier、Vitest 与构建。前端开发使用 `mise run frontend:dev`，现已接入登录、个人资料和改密界面；只有前端时会显示服务未连接。同源接入与验证边界见 [身份界面说明](docs/frontend-identity-usage.md)。
 
 默认后端测试使用合成配置，不接触真实服务。真实集成检查需要操作者明确设置 `TEST_DATABASE_URL`、`TEST_REDIS_URL`（仅限隔离测试实例），之后在 backend 下运行：
 

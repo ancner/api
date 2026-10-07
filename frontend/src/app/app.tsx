@@ -1,0 +1,57 @@
+import { QueryClientProvider } from '@tanstack/react-query';
+import { lazy, Suspense } from 'react';
+import { Navigate, Route, Routes } from 'react-router';
+import { ProtectedArea } from '@/features/auth/protected-area';
+import { useApplication } from './context';
+import { ApplicationProvider } from './provider';
+import type { ApplicationSession } from './session';
+
+const LoginPage = lazy(async () => ({
+  default: (await import('@/features/auth/login-page')).LoginPage,
+}));
+const AccountPage = lazy(async () => ({
+  default: (await import('@/features/auth/account-page')).AccountPage,
+}));
+const PasswordPage = lazy(async () => ({
+  default: (await import('@/features/auth/password-page')).PasswordPage,
+}));
+
+function ApplicationRoutes() {
+  const { ready } = useApplication();
+  if (!ready)
+    return (
+      <main className="flex min-h-screen items-center justify-center">
+        <p role="status" className="text-sm text-muted-foreground">
+          正在恢复登录状态…
+        </p>
+      </main>
+    );
+  return (
+    <Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route element={<ProtectedArea />}>
+        <Route path="/account" element={<AccountPage />} />
+        <Route path="/password" element={<PasswordPage />} />
+        <Route path="*" element={<Navigate to="/account" replace />} />
+      </Route>
+    </Routes>
+  );
+}
+
+export function App({ application }: { application: ApplicationSession }) {
+  return (
+    <QueryClientProvider client={application.queries}>
+      <ApplicationProvider application={application}>
+        <Suspense
+          fallback={
+            <p role="status" className="p-8 text-sm text-muted-foreground">
+              正在打开页面…
+            </p>
+          }
+        >
+          <ApplicationRoutes />
+        </Suspense>
+      </ApplicationProvider>
+    </QueryClientProvider>
+  );
+}

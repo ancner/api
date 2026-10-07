@@ -3,15 +3,71 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-primary: var(--foreground);
+  --color-primary-foreground: var(--background);
+  --color-ring: var(--foreground);
+  --color-destructive: oklch(0.5 0.18 25);
 }
 
 :root {
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
+  --muted: oklch(0.965 0 0);
+  --muted-foreground: oklch(0.46 0 0);
+  --border: oklch(0.9 0 0);
 }
 
 body {
   margin: 0;
   background: var(--background);
   color: var(--foreground);
+  font-family: 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+@layer components {
+  .brand-mark {
+    @apply inline-flex size-11 items-center justify-center rounded-xl bg-primary text-xl font-semibold text-primary-foreground;
+  }
+  .brand-small {
+    @apply size-8 rounded-lg text-base;
+  }
+  .eyebrow {
+    @apply mb-3 text-xs font-medium tracking-widest text-muted-foreground;
+  }
+  .login-layout {
+    @apply grid min-h-screen lg:grid-cols-2;
+  }
+  .login-intro {
+    @apply relative hidden flex-col justify-center gap-7 border-r border-border bg-muted/50 px-12 lg:flex xl:px-24;
+  }
+  .login-intro h1 {
+    @apply text-5xl font-semibold leading-snug tracking-tight;
+  }
+  .intro-footer {
+    @apply absolute bottom-10 text-xs text-muted-foreground;
+  }
+  .login-panel {
+    @apply flex items-center justify-center px-6 py-16;
+  }
+  .workspace-header {
+    @apply flex h-18 items-center justify-between border-b border-border bg-background px-6 sm:px-10;
+  }
+  .workspace-body {
+    @apply mx-auto max-w-5xl px-5 py-7 sm:px-10;
+  }
+  .panel {
+    @apply rounded-xl border border-border bg-background p-6 shadow-xs sm:p-8;
+  }
+  .notice {
+    @apply rounded-lg border border-border bg-muted px-4 py-3 text-sm leading-6;
+  }
+  .nav-item {
+    @apply rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted aria-disabled:opacity-50;
+  }
+  .nav-item.active {
+    @apply bg-primary text-primary-foreground;
+  }
 }

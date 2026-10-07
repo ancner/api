@@ -1,9 +1,9 @@
 import { QueryClient } from '@tanstack/react-query';
-import { createApiClient } from '@/lib/http';
+import { createApiClient, type ApiClient } from '@/lib/http';
 import { createAuthTransport } from '@/features/auth/contracts';
 import { createSession } from '@/features/auth/session';
 
-export function createApplicationSession() {
+export function createApplicationSession(api: ApiClient = createApiClient()) {
   const queries = new QueryClient({
     defaultOptions: {
       queries: {
@@ -15,10 +15,11 @@ export function createApplicationSession() {
       mutations: { retry: false },
     },
   });
-  const api = createApiClient();
   const session = createSession(createAuthTransport(api), api, () => {
     void queries.cancelQueries();
     queries.clear();
   });
   return { session, queries };
 }
+
+export type ApplicationSession = ReturnType<typeof createApplicationSession>;
