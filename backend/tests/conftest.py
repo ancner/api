@@ -1,6 +1,7 @@
 import os
 
 import pytest
+from identity_support import identity_engine  # noqa: F401 - shared pytest fixture
 
 from api_platform.bootstrap.settings import Settings
 

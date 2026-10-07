@@ -46,6 +46,8 @@ class PasswordWorker:
                 raise PasswordCapacityError from None
             raise
         try:
+            if self._closed:
+                raise PasswordCapacityError
             future = asyncio.get_running_loop().run_in_executor(self._executor, operation)
         except BaseException:
             self._slots.release()

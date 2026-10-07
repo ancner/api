@@ -6,7 +6,8 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
 from fastapi import FastAPI
 
-from api_platform.bootstrap.resources import Resources, open_resources
+from api_platform.bootstrap.auth_resources import open_app_resources
+from api_platform.bootstrap.resources import Resources
 from api_platform.bootstrap.settings import Settings
 from api_platform.presentation.http import RequestContextMiddleware, register_error_handlers
 
@@ -15,7 +16,7 @@ logger = logging.getLogger("api_platform.lifecycle")
 
 
 def create_app(
-    settings: Settings | None = None, *, resource_factory: ResourceFactory = open_resources
+    settings: Settings | None = None, *, resource_factory: ResourceFactory = open_app_resources
 ) -> FastAPI:
     config = settings if settings is not None else Settings()
 

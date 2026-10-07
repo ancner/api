@@ -106,8 +106,8 @@ backend_check:
     - export TEST_REDIS_URL="redis://test-redis:6379/15"
     - cd backend
     - uv sync --locked
-    - uv run --locked ruff check . ../ci/bootstrap-uv.py
-    - uv run --locked ruff format --check . ../ci/bootstrap-uv.py
+    - uv run --locked ruff check . ../ci/bootstrap-uv.py ../ci/test-auth-environment.py
+    - uv run --locked ruff format --check . ../ci/bootstrap-uv.py ../ci/test-auth-environment.py
     - uv run --locked mypy src
     - uv run --locked pytest --require-services --tb=no
     - uv build --out-dir dist

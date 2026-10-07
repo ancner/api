@@ -58,6 +58,12 @@ mise run backend:dev
 
 ## 质量检查
 
+HTTP 生命周期现在要求完整 `API_AUTH_` 配置：私钥、公钥 JSON 映射、活动 kid、issuer/audience、独立 CSRF 密钥与 Origin JSON 列表。私钥为 PEM，公钥映射中的 PEM 换行按 JSON 编码；通过受控环境变量或本地已忽略的 .env 注入，不在命令参数、示例或镜像层中保存实际值。CSRF 密钥为至少 32 个独立随机字节的规范带填充 base64url 编码。缺项、密钥不匹配、弱 RSA 或错误 Origin 会使启动失败，应用不会生成默认密钥。
+
+生产 Origin 必须为 HTTPS，不含路径、查询、凭据或通配符；默认不接受 HTTP。仅本地 localhost/127.0.0.1/::1 开发可显式启用 `API_AUTH_DEVELOPMENT_COOKIE_INSECURE`，生产永远拒绝该开关。当前只是配置门槛，Cookie/CSRF HTTP 行为仍由后续认证入口实现。
+
+CI 容器任务在建好的应用镜像中离线生成一次性 RSA/CSRF 密钥，关闭生成容器日志及命令展开追踪，内存捕获后注入验收容器；不保存文件、提交、打印或上传密钥，也不生成生产配置。
+
 在根目录执行：
 
 ```powershell
@@ -130,6 +136,18 @@ docker compose --env-file backend/.env -f deploy/compose.yaml ps
 身份具体设计见 [docs/identity-design.md](docs/identity-design.md)，确认依据见 ADR-016。应用启动不执行迁移，也不创建默认用户。只有在获授权的隔离实例上配置 API_DATABASE_URL 后，才可在 backend 执行 `uv run --locked alembic upgrade head`；初始迁移仅创建身份结构与角色/动作种子，没有账号或秘密。已有身份/审计数据时禁止自动运行破坏性的 downgrade，生产迁移与恢复单独授权。
 
 首批密码/JWT/摘要凭据只是适配能力，尚未接入登录、刷新、初始化或管理接口；不要据此认为已能登录。离线密码清单、许可及来源随 Python 包交付，启动使用该适配时验证固定 SHA-256，不联网下载。
+
+### 显式初始化首个管理员
+
+经授权对空的已迁移隔离数据库初始化时，在 backend 的交互终端运行：
+
+```powershell
+mise exec --no-deps -- uv run --env-file .env --locked python -m api_platform.bootstrap.initialize_admin
+```
+
+该命令不接受任何命令参数，用户名/展示名通过提示输入，密码与确认通过隐藏输入读取；非交互终端或隐藏输入不可用时拒绝执行。连接配置来自环境（此命令仅使用基础数据库/Redis 配置，不需要 JWT 私钥）。应用用例先验证/哈希密码，再锁定 guard，核验没有初始化标记且没有用户，用户/审计/标记同事务提交。两个实例最多一个成功，初始化不会自动迁移，也不在 HTTP 启动执行。
+
+重复初始化、已有用户、或清空用户后仍有初始化标记均拒绝。已有系统丢失管理员密码的恢复另行审查；提交或网络错误后不得盲目重试，应核对持久化结果。此命令不会打印密码，不提供匿名 HTTP 初始化接口。当前登录路由尚未接入，初始化完成不代表已能在浏览器登录。
 
 ## 公用 runner 镜像构建能力检测
 

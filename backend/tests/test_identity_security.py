@@ -324,3 +324,29 @@ async def test_hash_queue_is_bounded_and_times_out() -> None:
     finally:
         release.set()
         await worker.aclose()
+
+
+async def test_worker_shutdown_rejects_queued_hash_without_starting_it() -> None:
+    worker = PasswordWorker(running=1, waiting=1)
+    started, release = threading.Event(), threading.Event()
+
+    def slow() -> int:
+        started.set()
+        release.wait(timeout=5)
+        return 1
+
+    active = asyncio.create_task(worker.run(slow))
+    try:
+        assert await asyncio.to_thread(started.wait, 2)
+        queued = asyncio.create_task(worker.run(lambda: 2))
+        await asyncio.sleep(0)
+        closing = asyncio.create_task(worker.aclose())
+        await asyncio.sleep(0)
+        release.set()
+        assert await active == 1
+        with pytest.raises(PasswordCapacityError):
+            await queued
+        await closing
+    finally:
+        release.set()
+        await worker.aclose()

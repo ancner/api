@@ -3,21 +3,30 @@
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from api_platform.bootstrap.settings import Settings
 from api_platform.infrastructure.database import SqlAlchemyUnitOfWork
+from api_platform.infrastructure.identity_bootstrap import SqlBootstrapWork
+
+if TYPE_CHECKING:
+    from api_platform.bootstrap.auth_resources import IdentityResources
 
 
 @dataclass(frozen=True)
 class Resources:
     sessions: async_sessionmaker[AsyncSession]
     redis: Redis
+    identity: "IdentityResources | None" = None
 
     def unit_of_work(self) -> SqlAlchemyUnitOfWork:
         return SqlAlchemyUnitOfWork(self.sessions)
+
+    def bootstrap_work(self) -> SqlBootstrapWork:
+        return SqlBootstrapWork(self.sessions)
 
 
 @asynccontextmanager

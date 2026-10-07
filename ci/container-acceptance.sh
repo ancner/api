@@ -11,6 +11,17 @@ export API_ENVIRONMENT=development
 # separately using disposable PostgreSQL/Redis services, not these addresses.
 export API_DATABASE_URL='postgresql+asyncpg://ci:ci@invalid.example/ci'
 export API_REDIS_URL='redis://invalid.example:6379/15'
+# No CI tracing: generated signing secrets must not appear in expanded command logs.
+test "${CI_DEBUG_TRACE:-false}" != true
+set +x
+# Required parser-only placeholders permit building the image; never run with them.
+export API_AUTH_JWT_PRIVATE_KEY='parser-only-invalid-key'
+export API_AUTH_JWT_PUBLIC_KEYS='{}'
+export API_AUTH_JWT_ACTIVE_KID='parser-only'
+export API_AUTH_JWT_ISSUER='parser-only'
+export API_AUTH_JWT_AUDIENCE='parser-only'
+export API_AUTH_CSRF_KEY='parser-only-invalid-key'
+export API_AUTH_ALLOWED_ORIGINS='["https://ci.invalid"]'
 
 compose() {
   docker compose --project-name "$project" -f deploy/compose.yaml "$@"
@@ -22,6 +33,11 @@ trap cleanup EXIT
 
 compose config --quiet
 compose build --pull
+# Generate actual test-only keys inside the newly built image, with no network,
+# capture in memory, and export only shell-quoted values from our fixed local script.
+auth_environment=$(docker run --rm -i --log-driver none --network none --entrypoint python "$project-backend" - < ci/test-auth-environment.py)
+eval "$auth_environment"
+unset auth_environment
 compose up --detach --wait --wait-timeout 180
 echo 'Checking container health and read-only configuration.'
 for service in backend frontend; do
