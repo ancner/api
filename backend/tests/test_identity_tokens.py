@@ -13,6 +13,7 @@ from api_platform.application.identity_sessions import (
 from api_platform.application.identity_tokens import (
     ActorReference,
     IdentityForbidden,
+    IdentityNotFound,
     TokenIdentity,
     TokenUser,
     _scope,
@@ -55,7 +56,8 @@ def test_cross_user_scope(role, target, action, allowed) -> None:
     if allowed:
         _scope(user(role), user(target), action)
     else:
-        with pytest.raises(IdentityForbidden):
+        hidden = role == "user" or (role == "admin" and target not in {"user", "api_user"})
+        with pytest.raises(IdentityNotFound if hidden else IdentityForbidden):
             _scope(user(role), user(target), action)
 
 

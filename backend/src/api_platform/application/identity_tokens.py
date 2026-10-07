@@ -151,6 +151,9 @@ async def _locked(
 def _scope(actor: TokenUser, target: TokenUser, action: str) -> None:
     if actor.state.id == target.state.id:
         return
+    # Preserve the same result as an unknown target for identities outside visibility.
+    if actor.role == "user" or (actor.role == "admin" and target.role not in {"user", "api_user"}):
+        raise IdentityNotFound
     if actor.role == "super_admin":
         if action == "token.revoke" or target.state.principal_type == "machine":
             return
