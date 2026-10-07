@@ -6,9 +6,11 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
 from fastapi import FastAPI
 
+from api_platform.bootstrap.auth_operations import ComposedAuthOperations
 from api_platform.bootstrap.auth_resources import open_app_resources
 from api_platform.bootstrap.resources import Resources
 from api_platform.bootstrap.settings import Settings
+from api_platform.presentation.auth import router as auth_router
 from api_platform.presentation.http import RequestContextMiddleware, register_error_handlers
 
 ResourceFactory = Callable[[Settings], AbstractAsyncContextManager[Resources]]
@@ -24,14 +26,19 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with resource_factory(config) as resources:
             app.state.resources = resources
+            app.state.authentication = (
+                ComposedAuthOperations(resources) if getattr(resources, "identity", None) else None
+            )
             logger.info("application_started", extra={"event": "application_started"})
             try:
                 yield
             finally:
                 del app.state.resources
+                del app.state.authentication
                 logger.info("application_stopped", extra={"event": "application_stopped"})
 
     app = FastAPI(title="API", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(RequestContextMiddleware)
     register_error_handlers(app)
+    app.include_router(auth_router)
     return app

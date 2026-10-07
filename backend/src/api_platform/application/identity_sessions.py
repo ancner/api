@@ -18,6 +18,20 @@ class AuthenticationCsrfFailed(AuthenticationFailed):
     """Publicly generic, distinct for the approved HTTP 403/CSRF mapping."""
 
 
+class AuthenticationRateLimited(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__("Authentication rate limit exceeded")
+
+
+class AuthenticationLimiterUnavailable(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__("Authentication unavailable")
+
+
+class AuthenticationServiceBusy(AuthenticationLimiterUnavailable):
+    """Bounded password work has no available capacity."""
+
+
 @dataclass(frozen=True)
 class SessionUser:
     id: UUID
@@ -280,3 +294,18 @@ async def current_session_context(
             raise AuthenticationFailed
         expiry = min(credential.expires_at, session.idle_expires_at, session.absolute_expires_at)
         return security.csrf_value(session), max(0, int((expiry - now).total_seconds()))
+
+
+async def check_session_csrf(
+    factory: Callable[[], SessionWork],
+    security: SessionSecurity,
+    *,
+    refresh_token: str,
+    csrf_token: str,
+    origin: str,
+) -> None:
+    """Read-only protocol preflight; write use cases repeat verification under locks."""
+    security.check_origin(origin)
+    secret = security.parse_refresh(refresh_token)
+    session = await _locate(factory, secret, security)
+    security.check_csrf(session, csrf_token)

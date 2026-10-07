@@ -60,7 +60,7 @@ mise run backend:dev
 
 HTTP 生命周期现在要求完整 `API_AUTH_` 配置：私钥、公钥 JSON 映射、活动 kid、issuer/audience、独立 CSRF 密钥与 Origin JSON 列表。私钥为 PEM，公钥映射中的 PEM 换行按 JSON 编码；通过受控环境变量或本地已忽略的 .env 注入，不在命令参数、示例或镜像层中保存实际值。CSRF 密钥为至少 32 个独立随机字节的规范带填充 base64url 编码。缺项、密钥不匹配、弱 RSA 或错误 Origin 会使启动失败，应用不会生成默认密钥。
 
-生产 Origin 必须为 HTTPS，不含路径、查询、凭据或通配符；默认不接受 HTTP。仅本地 localhost/127.0.0.1/::1 开发可显式启用 `API_AUTH_DEVELOPMENT_COOKIE_INSECURE`，生产永远拒绝该开关。当前只是配置门槛，Cookie/CSRF HTTP 行为仍由后续认证入口实现。
+生产 Origin 必须为 HTTPS，不含路径、查询、凭据或通配符；默认不接受 HTTP。仅本地 localhost/127.0.0.1/::1 开发可显式启用 `API_AUTH_DEVELOPMENT_COOKIE_INSECURE`，生产永远拒绝该开关。四个身份HTTP入口已接入；生产Cookie为__Host-api_prelogin/__Host-api_refresh，Secure/HttpOnly/SameSite=Strict/Path=/；显式本地开发使用api_prelogin/api_refresh。
 
 CI 容器任务在建好的应用镜像中离线生成一次性 RSA/CSRF 密钥，关闭生成容器日志及命令展开追踪，内存捕获后注入验收容器；不保存文件、提交、打印或上传密钥，也不生成生产配置。
 
@@ -147,7 +147,7 @@ mise exec --no-deps -- uv run --env-file .env --locked python -m api_platform.bo
 
 该命令不接受任何命令参数，用户名/展示名通过提示输入，密码与确认通过隐藏输入读取；非交互终端或隐藏输入不可用时拒绝执行。连接配置来自环境（此命令仅使用基础数据库/Redis 配置，不需要 JWT 私钥）。应用用例先验证/哈希密码，再锁定 guard，核验没有初始化标记且没有用户，用户/审计/标记同事务提交。两个实例最多一个成功，初始化不会自动迁移，也不在 HTTP 启动执行。
 
-重复初始化、已有用户、或清空用户后仍有初始化标记均拒绝。已有系统丢失管理员密码的恢复另行审查；提交或网络错误后不得盲目重试，应核对持久化结果。此命令不会打印密码，不提供匿名 HTTP 初始化接口。当前登录路由尚未接入，初始化完成不代表已能在浏览器登录。
+重复初始化、已有用户、或清空用户后仍有初始化标记均拒绝。已有系统丢失管理员密码的恢复另行审查；提交或网络错误后不得盲目重试，应核对持久化结果。此命令不会打印密码，不提供匿名 HTTP 初始化接口。四个身份路由已接入，浏览器登录页尚未实现；初始化不代表完整权限或上线验收。
 
 ## 公用 runner 镜像构建能力检测
 
@@ -159,3 +159,9 @@ ci/container-probe.sh 检查当前任务的 Docker 连接类型、TLS 配置存�
 container_acceptance 在引擎探测及质量任务通过后运行，沿用固定摘要 rootless DinD/TLS 配置；只针对该任务的独立引擎，项目名包含项目、流水线和任务编号。构建两个应用镜像、启动既有 Compose，验证实际用户、只读根文件系统/临时目录、健康、静态响应、代理 404、正常退出码和后端关闭事件。结束时只删除该任务 Compose 项目及其应用镜像，不进行全局 prune。
 
 应用使用合成且不可连接的配置地址，基础工程客户端按需连接，进程健康不代表数据库可用；真实 PostgreSQL/Redis 基础探测由 backend_check 隔离服务另行完成。容器基础验收不会执行身份迁移或创建账号，真实身份迁移由 backend_check 隔离 schema 验证，不发布生产。执行器准备阶段含首次服务镜像拉取，探测时限为 15 分钟；镜像网络失败不代表权限或应用代码失败，实际结果以状态中心为准。
+
+### 身份 HTTP 接入
+
+四个POST路径为 /api/v1/auth/context、/api/v1/auth/login、/api/v1/auth/refresh、/api/v1/auth/logout。均严格核验配置Origin，使用application/json；context另需X-CSRF-Bootstrap: 1及空对象，其余动作需相应HttpOnly Cookie及X-CSRF-Token。login接收username/password；refresh/logout接收空对象。身份响应统一envelope/no-store，不支持CORS。context返回csrf_token/expires_in；login返回访问JWT、有效期、稳定CSRF与临时标记；refresh返回新JWT。刷新原文仅在Cookie传输。客户端不得自动重试refresh，JWT/CSRF仅存内存。
+
+认证JSON最大16KiB，Authorization最大8KiB，重复JSON字段/歧义凭据/额外输入拒绝；401/403/429/503仅泛化error_code，429含Retry-After。尚无生产迁移、自动创建真实用户、浏览器页面、API Token入口或完整RBAC；四接口不代表P3完成。健康检查仍是进程根路径404，容器另检查缺Origin身份请求403/no-store，不能证明外部依赖或生产容量。

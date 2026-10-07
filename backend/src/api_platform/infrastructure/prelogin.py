@@ -17,7 +17,7 @@ from api_platform.infrastructure.refresh_limiter import AuthenticationLimiterUna
 _CONSUME = """
 local expected = redis.call('GET', KEYS[1])
 if expected and expected == ARGV[1] then
-    redis.call('DEL', KEYS[1])
+    if ARGV[2] == 'consume' then redis.call('DEL', KEYS[1]) end
     return 1
 end
 return 0
@@ -57,9 +57,15 @@ class RedisPreloginStore:
         return context
 
     async def consume(self, prelogin_token: str, csrf_token: str) -> None:
+        await self._verify(prelogin_token, csrf_token, "consume")
+
+    async def validate(self, prelogin_token: str, csrf_token: str) -> None:
+        await self._verify(prelogin_token, csrf_token, "validate")
+
+    async def _verify(self, prelogin_token: str, csrf_token: str, mode: str) -> None:
         key, digest = self.key(prelogin_token), _digest(csrf_token)
         try:
-            result = await cast(Awaitable[int], self._redis.eval(_CONSUME, 1, key, digest))
+            result = await cast(Awaitable[int], self._redis.eval(_CONSUME, 1, key, digest, mode))
         except RedisError:
             raise AuthenticationLimiterUnavailable from None
         if result != 1:

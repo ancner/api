@@ -28,9 +28,11 @@ async def test_no_business_or_documentation_routes_and_resources_are_released(
             calls.append("closed")
 
     app = create_app(settings, resource_factory=resources)
-    assert app.routes == []
+    assert app.openapi_url is None and app.docs_url is None and app.redoc_url is None
     async with app.router.lifespan_context(app):
         async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+            for path in ("context", "login", "refresh", "logout"):
+                assert (await client.post("/api/v1/auth/" + path, json={})).status_code == 503
             response = await client.get(
                 "/not-found?token=secret", headers={"X-Request-ID": "untrusted"}
             )

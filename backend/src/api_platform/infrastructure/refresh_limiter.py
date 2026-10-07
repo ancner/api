@@ -9,16 +9,12 @@ from uuid import UUID
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-
-class AuthenticationRateLimited(RuntimeError):
-    def __init__(self) -> None:
-        super().__init__("Authentication rate limit exceeded")
-
-
-class AuthenticationLimiterUnavailable(RuntimeError):
-    def __init__(self) -> None:
-        super().__init__("Authentication limiter unavailable")
-
+from api_platform.application.identity_sessions import (
+    AuthenticationLimiterUnavailable as AuthenticationLimiterUnavailable,
+)
+from api_platform.application.identity_sessions import (
+    AuthenticationRateLimited as AuthenticationRateLimited,
+)
 
 _CHECK = """
 local count = redis.call('INCR', KEYS[1])

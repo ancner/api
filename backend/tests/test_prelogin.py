@@ -135,6 +135,9 @@ async def test_real_prelogin_consumption_is_atomic_and_secret_free(isolated_redi
         assert 0 < await isolated_redis.ttl(key) <= 300
         saved = await isolated_redis.get(key)
         assert saved and saved != context.csrf_token and len(saved) == 64
+        await store.validate(context.prelogin_token, context.csrf_token)
+        await store.validate(context.prelogin_token, context.csrf_token)
+        assert await isolated_redis.exists(key)
         results = await asyncio.gather(
             *(store.consume(context.prelogin_token, context.csrf_token) for _ in range(10)),
             return_exceptions=True,

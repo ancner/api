@@ -71,6 +71,13 @@ response = connection.getresponse()
 assert response.status == 404
 assert json.loads(response.read())["code"] == 404
 connection.close()
+connection = http.client.HTTPConnection("127.0.0.1", 8000, timeout=5)
+connection.request("POST", "/api/v1/auth/context", "{}", {"Content-Type": "application/json"})
+response = connection.getresponse()
+assert response.status == 403
+assert response.getheader("Cache-Control") == "no-store"
+assert json.loads(response.read())["data"]["error_code"] == "AUTH_CSRF_INVALID"
+connection.close()
 '
 echo 'Checking frontend static response and API proxy.'
 compose exec -T frontend wget -q -O /dev/null http://127.0.0.1:8080/
