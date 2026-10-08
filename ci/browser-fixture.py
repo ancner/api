@@ -128,8 +128,8 @@ async def verify() -> None:
                 .mappings()
                 .all()
             )
-            if len(sessions) != 3 or any(item["revoked_at"] is None for item in sessions):
-                raise RuntimeError("Expected three revoked administrator sessions")
+            if len(sessions) != 4 or any(item["revoked_at"] is None for item in sessions):
+                raise RuntimeError("Expected four revoked administrator sessions")
             consumed = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(refresh_credentials)
@@ -288,8 +288,8 @@ async def verify() -> None:
             )
             if device_scopes != ["profile.read"]:
                 raise RuntimeError("Unexpected delegated Token scope")
-            if sum(item["reauthenticated_at"] is not None for item in sessions) != 1:
-                raise RuntimeError("Expected one reauthenticated administrator session")
+            if sum(item["reauthenticated_at"] is not None for item in sessions) != 2:
+                raise RuntimeError("Expected two reauthenticated administrator sessions")
             for target, action, expected in (
                 (device["id"], "user.create", 1),
                 (device_token["id"], "token.issue", 1),
@@ -307,6 +307,129 @@ async def verify() -> None:
                 )
                 if count != expected:
                     raise RuntimeError("Machine lifecycle audit count mismatch")
+            manager = (
+                (
+                    await connection.execute(
+                        sa.select(users, roles.c.code.label("role_code"))
+                        .join(roles, users.c.role_id == roles.c.id)
+                        .where(users.c.username == "browser_manager")
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            managed = (
+                (
+                    await connection.execute(
+                        sa.select(users, roles.c.code.label("role_code"))
+                        .join(roles, users.c.role_id == roles.c.id)
+                        .where(users.c.username == "browser_managed")
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            if (
+                manager["role_code"] != "admin"
+                or manager["principal_type"] != "human"
+                or manager["status"] != "active"
+                or manager["auth_epoch"] != 2
+                or manager["must_change_password"]
+                or manager["password_expires_at"] is not None
+                or not manager["password_hash"].startswith("$argon2id$")
+                or managed["role_code"] != "user"
+                or managed["principal_type"] != "human"
+                or managed["status"] != "active"
+                or managed["auth_epoch"] != 6
+                or not managed["must_change_password"]
+                or managed["password_expires_at"] is None
+                or not managed["password_hash"].startswith("$argon2id$")
+            ):
+                raise RuntimeError("Managed identity lifecycle not persisted")
+            for identity, expected_count in ((manager, 2), (managed, 5)):
+                identity_sessions = (
+                    (
+                        await connection.execute(
+                            sa.select(auth_sessions).where(
+                                auth_sessions.c.user_id == identity["id"]
+                            )
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+                if len(identity_sessions) != expected_count or any(
+                    item["revoked_at"] is None for item in identity_sessions
+                ):
+                    raise RuntimeError("Managed sessions not revoked")
+                reasons = [item["revocation_reason"] for item in identity_sessions]
+                expected_reasons = (
+                    ["password_change", "logout"]
+                    if identity["id"] == manager["id"]
+                    else [
+                        "password_change",
+                        "password_change",
+                        "user.password.reset",
+                        "management_revoke",
+                        "user.role.update",
+                    ]
+                )
+                if sorted(reasons) != sorted(expected_reasons):
+                    raise RuntimeError("Managed session reasons mismatch")
+            managed_token = (
+                (
+                    await connection.execute(
+                        sa.select(api_tokens).where(api_tokens.c.user_id == managed["id"])
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            if (
+                managed_token["name"] != "browser-managed-token"
+                or managed_token["created_by"] != managed["id"]
+                or managed_token["revoked_at"] is None
+                or len(managed_token["secret_digest"]) != 32
+                or managed_token["expires_at"] - managed_token["created_at"] != timedelta(days=1)
+            ):
+                raise RuntimeError("Conversion Token revocation not persisted")
+            for actor, target, action, expected in (
+                (user, manager["id"], "user.create", 1),
+                (manager["id"], managed["id"], "user.create", 1),
+                (manager["id"], managed["id"], "user.password.reset", 1),
+                (manager["id"], managed["id"], "user.role.update", 2),
+                (managed["id"], managed_token["id"], "token.issue", 1),
+            ):
+                count = await connection.scalar(
+                    sa.select(sa.func.count())
+                    .select_from(security_audit_events)
+                    .where(
+                        security_audit_events.c.actor_id == actor,
+                        security_audit_events.c.target_id == target,
+                        security_audit_events.c.action == action,
+                        security_audit_events.c.outcome == "success",
+                    )
+                )
+                if count != expected:
+                    raise RuntimeError("Managed lifecycle audit mismatch")
+            session_audit = await connection.scalar(
+                sa.select(sa.func.count())
+                .select_from(security_audit_events)
+                .where(
+                    security_audit_events.c.actor_id == manager["id"],
+                    security_audit_events.c.action == "session.revoke",
+                    security_audit_events.c.outcome == "success",
+                )
+            )
+            if session_audit != 1:
+                raise RuntimeError("Expected one other-session revocation")
+            blocked_manager = await connection.scalar(
+                sa.select(sa.func.count())
+                .select_from(users)
+                .where(users.c.username == "blocked_manager")
+            )
+            if blocked_manager != 0:
+                raise RuntimeError("Forbidden privileged grant persisted")
             blocked = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(users)
