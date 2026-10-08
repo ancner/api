@@ -84,3 +84,16 @@ npm ci --ignore-scripts
 未确认时仅维护方案/状态，不安装或执行浏览器。确认后可按A→B→C自主提交、测试和推送；首次失败如需改变包版本、放宽容器安全、跳过TLS、接入外部主机或产品安全策略，先提出新方案。回退通过聚焦提交移除新增测试任务/工具与锁文件变更，不恢复撤销凭据、不回退产品安全政策、不操作生产数据。
 
 **请求确认**：第2节一项项目开发依赖及必要传递依赖、CI镜像内系统库/指定Chromium资源下载；第3节隔离HTTPS栈和任务内CA信任、非root且chromiumSandbox=false的可信测试容器；第4节一次性迁移/主体与故障注入/清理；按第5节分批运行新增CI验收。禁止本地/宿主安装、runner权限修改、生产操作和浏览器TLS校验绕过。
+
+## 7. 确认后的实现与操作入口
+
+本节说明实现方式，不记录独立完成状态；实际验收仍只见PROJECT_STATUS.md。
+
+- GitLab任务为`identity_browser_acceptance`，复用现有rootless模板，在containers阶段执行`ci/browser-acceptance.sh`；工作流推送main会触发全部七项任务。45分钟任务时限仅提供首次构建窗口，不放宽应用请求超时。
+- 测试Compose为`ci/browser-compose.yaml`，所有镜像名由任务编号生成，检查Docker端点/TLS/rootless后才执行。应用基础镜像使用原Dockerfile，测试后端仅增加fixture包装，HTTPS代理使用测试配置；产品Compose及Nginx配置不改变。
+- fixture的prepare在任务内以root分配新卷文件所有权，initialize/serve/verify以原应用用户10001执行。数据库初始化镜像保留既有入口所需默认能力；浏览器和应用运行使用非特权、只读根、cap_drop ALL与no-new-privileges，不添加额外能力。服务器密钥、CA证书、数据库秘密、应用秘密和测试主体分别放入任务命名卷，浏览器不挂载服务器或应用私钥卷。
+- 信任准备容器只更新命名卷中的OS证书集合；浏览器挂载该集合，并以1000用户在临时HOME建立NSS信任。任务CA不导入宿主，不使用忽略证书参数。Chromium内部sandbox采用批准的false边界，默认Docker隔离保持。
+- `frontend/e2e/identity.spec.ts`首批用例覆盖B01/B03/B04/B12的基础成功路径子集：首次登录、HTTPS Cookie属性/脚本不可读、存储为空、重载时一次刷新及Cookie轮换、退出清Cookie/重载不恢复。fixture另核对唯一会话已撤销及一次刷新消费。它不代表这四项完整覆盖，更不代表B01–B16通过。
+- `safe-reporter.ts`只输出固定用例编号、状态和白名单步骤；配置关闭原始trace/视频/截图/storageState/HAR。普通浏览器结果目录在临时文件系统，Git也忽略常见测试产物；没有CI敏感产物上传。
+- 本地只可使用已安装npm进行质量检查与`npm exec -- playwright test --list --reporter=list`收集；该命令不执行测试或下载浏览器，输出“1 test”不等于真实验收成功。实际浏览器执行依赖任务内CA/主体/服务，不向本机增加设施。
+- 成功路径显式销毁并核对任务容器/卷/网络，失败/中断通过trap尝试清理；rootless服务结束后任务引擎销毁。只清本任务project和镜像，不执行全局prune。下载失败根据日志报告具体缺失资源，不修改镜像源/代理/runner权限。
