@@ -15,6 +15,12 @@ const AccountPage = lazy(async () => ({
 const PasswordPage = lazy(async () => ({
   default: (await import('@/features/auth/password-page')).PasswordPage,
 }));
+const UsersPage = lazy(async () => ({
+  default: (await import('@/features/identity/users-page')).UsersPage,
+}));
+const UserPage = lazy(async () => ({
+  default: (await import('@/features/identity/user-page')).UserPage,
+}));
 
 function ApplicationRoutes() {
   const { ready } = useApplication();
@@ -32,6 +38,8 @@ function ApplicationRoutes() {
       <Route element={<ProtectedArea />}>
         <Route path="/account" element={<AccountPage />} />
         <Route path="/password" element={<PasswordPage />} />
+        <Route path="/users" element={<UsersPage />} />
+        <Route path="/users/:id" element={<UserPage />} />
         <Route path="*" element={<Navigate to="/account" replace />} />
       </Route>
     </Routes>

@@ -12,6 +12,11 @@ export const profileSchema = z.object({
   must_change_password: z.boolean(),
 });
 export type Profile = z.infer<typeof profileSchema>;
+export function hasScope(profile: Profile, action: string) {
+  return (
+    profile.actions.includes(action) && Boolean(profile.ranges[action]?.length)
+  );
+}
 export function permits(profile: Profile, action: string) {
   return (
     profile.actions.includes(action) &&

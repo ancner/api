@@ -3,7 +3,7 @@ import { Navigate, NavLink, Outlet, useLocation } from 'react-router';
 import { useStore } from 'zustand';
 import { useApplication } from '@/app/context';
 import { Button } from '@/components/ui/button';
-import { permits, profileSchema } from './profile';
+import { hasScope, permits, profileSchema } from './profile';
 import { publicError } from './feedback';
 
 export function ProtectedArea() {
@@ -62,7 +62,7 @@ export function ProtectedArea() {
       <div className="workspace-body">
         <nav
           aria-label="账号导航"
-          className="flex gap-2 border-b border-border pb-5"
+          className="flex flex-wrap gap-2 border-b border-border pb-5"
         >
           <NavLink
             to="/account"
@@ -74,6 +74,20 @@ export function ProtectedArea() {
           >
             个人资料
           </NavLink>
+          {!required &&
+            profile.data?.principal_type === 'human' &&
+            hasScope(profile.data, 'user.read') && (
+              <NavLink
+                to="/users"
+                className="nav-item"
+                aria-disabled={busy || ending}
+                onClick={(event) => {
+                  if (busy || ending) event.preventDefault();
+                }}
+              >
+                用户管理
+              </NavLink>
+            )}
           {profile.data?.principal_type === 'human' &&
             permits(profile.data, 'profile.password.change') && (
               <NavLink

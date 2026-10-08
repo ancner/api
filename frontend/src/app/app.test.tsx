@@ -10,11 +10,12 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ApiError, createApiClient } from '@/lib/http';
+import type { Profile } from '@/features/auth/profile';
 import { App } from './app';
 import { createApplicationSession, type ApplicationSession } from './session';
 
 const id = '00000000-0000-4000-8000-000000000001';
-const baseProfile = {
+const baseProfile: Profile = {
   id,
   principal_type: 'human',
   role: 'user',
@@ -115,6 +116,340 @@ async function fillPassword(
     'Long-New-Password-Fixture',
   );
 }
+
+const memberId = '00000000-0000-4000-8000-000000000002';
+const member = {
+  id: memberId,
+  username: 'member.fixture',
+  display_name: '测试成员',
+  principal_type: 'human',
+  role_code: 'user',
+  status: 'active',
+  must_change_password: true,
+  created_at: '2026-10-08T00:00:00+00:00',
+  updated_at: '2026-10-08T00:00:00+00:00',
+};
+const adminProfile: Profile = {
+  ...baseProfile,
+  role: 'admin',
+  actions: [...baseProfile.actions, 'user.read', 'user.create'],
+  ranges: {
+    ...baseProfile.ranges,
+    'user.read': ['self', 'non_privileged'],
+    'user.create': ['non_privileged'],
+  },
+};
+const roleSummaries = [
+  {
+    code: 'admin',
+    principal_type: 'human',
+    assignable: false,
+    requires_reauthentication: true,
+  },
+  {
+    code: 'user',
+    principal_type: 'human',
+    assignable: true,
+    requires_reauthentication: false,
+  },
+  {
+    code: 'api_user',
+    principal_type: 'machine',
+    assignable: true,
+    requires_reauthentication: false,
+  },
+];
+function usersFixture(profile = adminProfile, path = '/users') {
+  const value = fixture({ restored: true, path, profile });
+  value.handlers.set('get /roles', () => ok({ items: roleSummaries }));
+  value.handlers.set('get /users', () =>
+    ok({ items: [member], total: 1, page: 1, page_size: 20 }),
+  );
+  value.handlers.set(`get /users/${memberId}`, () => ok(member));
+  return value;
+}
+async function fillCreate(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('button', { name: '创建用户' }));
+  await user.type(screen.getByLabelText('新账号'), ' New.Member ');
+  await user.type(screen.getByLabelText('显示名称'), '新成员');
+}
+
+describe('user management interactions', () => {
+  it('validates creation fields before submitting', async () => {
+    const { user, calls } = usersFixture();
+    await user.click(await screen.findByRole('button', { name: '创建用户' }));
+    await user.click(screen.getByRole('button', { name: '确认创建' }));
+    await screen.findByText('请输入有效账号（3–64位字母、数字或_.-）');
+    expect(
+      calls.some((call) => call.method === 'post' && call.url === '/users'),
+    ).toBe(false);
+  });
+  it('redirects temporary sessions away from direct management routes', async () => {
+    const { calls } = fixture({
+      restored: true,
+      temporary: true,
+      path: '/users',
+      profile: adminProfile,
+    });
+    await screen.findByRole('heading', { name: '设置你的新密码' });
+    expect(
+      calls.some((call) => ['/roles', '/users'].includes(call.url ?? '')),
+    ).toBe(false);
+  });
+  it('treats missing one-time human credentials as an unknown result', async () => {
+    const { handlers, user, calls } = usersFixture();
+    handlers.set('post /users', () => ({ status: 201, data: member }));
+    await fillCreate(user);
+    await user.click(screen.getByRole('button', { name: '确认创建' }));
+    await screen.findByRole('heading', { name: '开户结果尚未确认' });
+    expect(screen.queryByLabelText('临时密码')).toBeNull();
+    expect(
+      calls.filter((call) => call.method === 'post' && call.url === '/users'),
+    ).toHaveLength(1);
+  });
+  it('hides creation when the role contract cannot be loaded', async () => {
+    const { handlers } = usersFixture();
+    handlers.set('get /roles', () => denied(403, 'AUTH_FORBIDDEN'));
+    await screen.findByText('当前账号没有执行此操作的权限。');
+    expect(screen.queryByRole('button', { name: '创建用户' })).toBeNull();
+  });
+  it('denies missing action or scope before any user/role query', async () => {
+    const { calls } = fixture({
+      restored: true,
+      path: '/users',
+      profile: {
+        ...baseProfile,
+        actions: [...baseProfile.actions, 'user.read'],
+        ranges: { ...baseProfile.ranges, 'user.read': [] },
+      },
+    });
+    await screen.findByText('当前账号没有用户查看权限。');
+    expect(
+      calls.some((call) => ['/roles', '/users'].includes(call.url ?? '')),
+    ).toBe(false);
+    expect(screen.queryByRole('link', { name: '用户管理' })).toBeNull();
+  });
+  it('shows only own data and no creation control for a regular user', async () => {
+    const profile: Profile = {
+      ...adminProfile,
+      role: 'user',
+      actions: [...baseProfile.actions, 'user.read'],
+      ranges: {
+        ...baseProfile.ranges,
+        'user.read': ['self'],
+        'user.create': [],
+      },
+    };
+    const { handlers } = usersFixture(profile);
+    handlers.set('get /users', () =>
+      ok({
+        items: [{ ...member, id }, member],
+        total: 1,
+        page: 1,
+        page_size: 20,
+      }),
+    );
+    await screen.findByRole('link', { name: '测试成员' });
+    expect(screen.getAllByRole('link', { name: '测试成员' })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: '创建用户' })).toBeNull();
+  });
+  it('uses server pagination and exposes scoped metadata/detail without secrets', async () => {
+    const { calls, handlers, user, application } = usersFixture();
+    handlers.set('get /users', () => {
+      const page = Number(calls.at(-1)?.params?.page ?? 1);
+      return ok({
+        items:
+          page === 1
+            ? [{ ...member, temporary_password: 'never-cache-this' }]
+            : [],
+        total: 21,
+        page,
+        page_size: 20,
+      });
+    });
+    await screen.findByRole('link', { name: '测试成员' });
+    expect(
+      JSON.stringify(
+        application.queries.getQueryData(['identity', 'users', 1]),
+      ),
+    ).not.toContain('never-cache-this');
+    await user.click(screen.getByRole('button', { name: '下一页' }));
+    await screen.findByText('第2页 · 共21位用户');
+    expect(
+      screen.getByRole('button', { name: '下一页' }).hasAttribute('disabled'),
+    ).toBe(true);
+    await user.click(screen.getByRole('button', { name: '上一页' }));
+    await user.click(await screen.findByRole('link', { name: '测试成员' }));
+    await screen.findByRole('heading', { name: '测试成员' });
+    expect(calls.some((call) => call.url === `/users/${memberId}`)).toBe(true);
+  });
+  it('rejects invalid UUID locally and hides an out-of-scope detail', async () => {
+    const { calls } = usersFixture(adminProfile, '/users/not-a-uuid');
+    await screen.findByText('用户编号无效。');
+    expect(calls.some((call) => call.url === '/users/not-a-uuid')).toBe(false);
+  });
+  it('does not render privileged target metadata outside admin scope', async () => {
+    const { handlers } = usersFixture(adminProfile, `/users/${memberId}`);
+    handlers.set(`get /users/${memberId}`, () =>
+      ok({
+        ...member,
+        role_code: 'super_admin',
+        display_name: 'must-not-render',
+      }),
+    );
+    await screen.findByText('该用户不在可见范围内。');
+    expect(screen.queryByText('must-not-render')).toBeNull();
+  });
+  it('limits admin role choices even if a stale response marks admin assignable', async () => {
+    const { handlers, user } = usersFixture();
+    handlers.set('get /roles', () =>
+      ok({
+        items: roleSummaries.map((role) => ({ ...role, assignable: true })),
+      }),
+    );
+    await fillCreate(user);
+    expect(
+      screen.getAllByRole('option').map((option) => option.textContent),
+    ).toEqual(['普通用户', 'API用户']);
+  });
+  it('creates once, normalizes username only, clears one-time delivery and never caches secrets', async () => {
+    const { handlers, user, application, calls } = usersFixture();
+    handlers.set('post /users', () => ({
+      status: 201,
+      data: {
+        ...member,
+        username: 'new.member',
+        display_name: '新成员',
+        temporary_password: 'temporary-password-fixture',
+        password_expires_at: '2026-10-09T00:00:00+00:00',
+      },
+    }));
+    await fillCreate(user);
+    await user.click(screen.getByRole('button', { name: '确认创建' }));
+    await screen.findByRole('heading', { name: '用户已创建' });
+    const password = screen.getByLabelText('临时密码') as HTMLInputElement;
+    expect(password.type).toBe('password');
+    await user.click(screen.getByRole('button', { name: '显示密码' }));
+    expect(password.type).toBe('text');
+    expect(password.value).toBe('temporary-password-fixture');
+    const post = calls.find(
+      (call) => call.method === 'post' && call.url === '/users',
+    );
+    expect(JSON.parse(post?.data as string)).toEqual({
+      username: 'new.member',
+      display_name: '新成员',
+      role_code: 'user',
+    });
+    expect(post?.headers.get('Authorization')).toBe('Bearer jwt-test-fixture');
+    expect(
+      JSON.stringify(
+        application.queries
+          .getQueryCache()
+          .getAll()
+          .map((query) => query.state.data),
+      ),
+    ).not.toContain('temporary-password-fixture');
+    expect(application.queries.getMutationCache().getAll()).toHaveLength(0);
+    await user.click(
+      screen.getByRole('button', { name: '完成并清除交付信息' }),
+    );
+    await screen.findByRole('heading', { name: '用户列表' });
+    expect(screen.queryByLabelText('临时密码')).toBeNull();
+    expect(
+      calls.filter((call) => call.method === 'post' && call.url === '/users'),
+    ).toHaveLength(1);
+  });
+  it('handles machine creation without a password delivery field', async () => {
+    const { handlers, user } = usersFixture();
+    handlers.set('post /users', () => ({
+      status: 201,
+      data: {
+        ...member,
+        principal_type: 'machine',
+        role_code: 'api_user',
+        must_change_password: false,
+      },
+    }));
+    await fillCreate(user);
+    await user.selectOptions(screen.getByLabelText('角色'), 'api_user');
+    await user.click(screen.getByRole('button', { name: '确认创建' }));
+    await screen.findByRole('heading', { name: '用户已创建' });
+    expect(screen.queryByLabelText('临时密码')).toBeNull();
+    await screen.findByText(
+      'API用户没有登录密码，后续由受控Token管理流程提供访问凭据。',
+    );
+  });
+  it('stops unknown creation results and only reloads metadata on explicit verification', async () => {
+    const { handlers, user, calls } = usersFixture();
+    handlers.set('post /users', () => denied(503, 'AUTH_UNAVAILABLE'));
+    await fillCreate(user);
+    await user.click(screen.getByRole('button', { name: '确认创建' }));
+    await screen.findByRole('heading', { name: '开户结果尚未确认' });
+    expect(screen.queryByRole('button', { name: '确认创建' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '核对用户列表' }));
+    await screen.findByRole('heading', { name: '用户列表' });
+    expect(
+      calls.filter((call) => call.method === 'post' && call.url === '/users'),
+    ).toHaveLength(1);
+  });
+  it('presents conflicts and password reauthentication without retrying writes', async () => {
+    const { handlers, user, calls } = usersFixture();
+    handlers.set('post /users', () => denied(409, 'IDENTITY_CONFLICT'));
+    await fillCreate(user);
+    await user.click(screen.getByRole('button', { name: '确认创建' }));
+    await screen.findByText('账号已存在或状态发生冲突，请先刷新资料核对。');
+    handlers.set('post /users', () => denied(403, 'AUTH_REAUTH_REQUIRED'));
+    await user.click(screen.getByRole('button', { name: '确认创建' }));
+    await screen.findByText('请先验证当前密码，再继续操作。');
+    expect(
+      calls.filter((call) => call.method === 'post' && call.url === '/users'),
+    ).toHaveLength(2);
+  });
+  it('disables duplicate creation and discards a response after session termination', async () => {
+    const { handlers, user, calls, application } = usersFixture();
+    let resolve!: (reply: Reply) => void;
+    handlers.set(
+      'post /users',
+      () =>
+        new Promise<Reply>((done) => {
+          resolve = done;
+        }),
+    );
+    await fillCreate(user);
+    await user.click(screen.getByRole('button', { name: '确认创建' }));
+    await user.click(screen.getByRole('button', { name: '正在创建…' }));
+    await act(async () => {
+      application.session.clear();
+      resolve({
+        status: 201,
+        data: {
+          ...member,
+          temporary_password: 'late-secret-fixture',
+          password_expires_at: '2026-10-09T00:00:00+00:00',
+        },
+      });
+    });
+    await screen.findByRole('heading', { name: '登录工作空间' });
+    expect(screen.queryByLabelText('临时密码')).toBeNull();
+    expect(
+      calls.filter((call) => call.method === 'post' && call.url === '/users'),
+    ).toHaveLength(1);
+  });
+  it('recovers a failed list only through an explicit read', async () => {
+    const { handlers, user, calls } = usersFixture();
+    handlers.set('get /users', () => denied(503, 'AUTH_UNAVAILABLE'));
+    await screen.findByText('服务暂时不可用，请稍后再试。');
+    const attempts = calls.filter((call) => call.url === '/users').length;
+    handlers.set('get /users', () =>
+      ok({ items: [], total: 0, page: 1, page_size: 20 }),
+    );
+    await user.click(screen.getByRole('button', { name: '刷新列表' }));
+    await screen.findByText('当前页没有可见用户。');
+    expect(calls.filter((call) => call.url === '/users')).toHaveLength(
+      attempts + 1,
+    );
+  });
+});
 
 describe('identity pages with protocol adapter', () => {
   it('initializes once under StrictMode and redirects an anonymous protected URL', async () => {
