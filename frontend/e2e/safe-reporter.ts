@@ -24,6 +24,13 @@ export default class SafeReporter implements Reporter {
     )?.description;
     const phase = [
       'startup',
+      'create-user',
+      'temporary-scope',
+      'change-password',
+      'user-scope',
+      'issue-token',
+      'revoke-token',
+      'revoke-session',
       'login',
       'cookie',
       'refresh',

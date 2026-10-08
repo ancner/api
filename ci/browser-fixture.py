@@ -19,7 +19,16 @@ from cryptography.x509.oid import NameOID
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from api_platform.bootstrap.initialize_admin import initialize
-from api_platform.infrastructure.identity_schema import auth_sessions, refresh_credentials, users
+from api_platform.infrastructure.identity_schema import (
+    api_token_permissions,
+    api_tokens,
+    auth_sessions,
+    permissions,
+    refresh_credentials,
+    roles,
+    security_audit_events,
+    users,
+)
 
 
 def write(path: str, value: str, *, owner: int | None = None) -> None:
@@ -116,18 +125,112 @@ async def verify() -> None:
                 .mappings()
                 .all()
             )
-            if len(sessions) != 1 or sessions[0]["revoked_at"] is None:
-                raise RuntimeError("Expected one revoked browser session")
+            if len(sessions) != 2 or any(item["revoked_at"] is None for item in sessions):
+                raise RuntimeError("Expected two revoked administrator sessions")
             consumed = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(refresh_credentials)
                 .where(
-                    refresh_credentials.c.session_id == sessions[0]["id"],
+                    refresh_credentials.c.session_id.in_([item["id"] for item in sessions]),
                     refresh_credentials.c.consumed_at.is_not(None),
                 )
             )
             if consumed != 1:
                 raise RuntimeError("Expected one consumed refresh credential")
+            member = (
+                (
+                    await connection.execute(
+                        sa.select(users, roles.c.code.label("role_code"))
+                        .join(roles, users.c.role_id == roles.c.id)
+                        .where(users.c.username == "browser_member")
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            if (
+                member["role_code"] != "user"
+                or member["principal_type"] != "human"
+                or member["status"] != "active"
+                or member["must_change_password"]
+                or member["password_expires_at"] is not None
+                or member["auth_epoch"] != 2
+                or not member["password_hash"].startswith("$argon2id$")
+            ):
+                raise RuntimeError("Member password transition not persisted")
+            member_sessions = (
+                (
+                    await connection.execute(
+                        sa.select(auth_sessions).where(auth_sessions.c.user_id == member["id"])
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            if (
+                len(member_sessions) != 2
+                or any(item["revoked_at"] is None for item in member_sessions)
+                or {item["revocation_reason"] for item in member_sessions}
+                != {"password_change", "self_revoke"}
+            ):
+                raise RuntimeError("Member session revocations not persisted")
+            token = (
+                (
+                    await connection.execute(
+                        sa.select(api_tokens).where(api_tokens.c.user_id == member["id"])
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            if (
+                token["name"] != "browser-self-token"
+                or token["created_by"] != member["id"]
+                or token["revoked_at"] is None
+                or len(token["secret_digest"]) != 32
+                or token["expires_at"] - token["created_at"] != timedelta(days=1)
+            ):
+                raise RuntimeError("Member Token lifecycle not persisted")
+            scopes = (
+                (
+                    await connection.execute(
+                        sa.select(permissions.c.code)
+                        .join(
+                            api_token_permissions,
+                            permissions.c.id == api_token_permissions.c.permission_id,
+                        )
+                        .where(api_token_permissions.c.token_id == token["id"])
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if scopes != ["profile.read"]:
+                raise RuntimeError("Unexpected Token scope")
+            for actor, target, action in (
+                (user, member["id"], "user.create"),
+                (member["id"], token["id"], "token.issue"),
+                (member["id"], token["id"], "token.revoke"),
+            ):
+                count = await connection.scalar(
+                    sa.select(sa.func.count())
+                    .select_from(security_audit_events)
+                    .where(
+                        security_audit_events.c.actor_id == actor,
+                        security_audit_events.c.target_id == target,
+                        security_audit_events.c.action == action,
+                        security_audit_events.c.outcome == "success",
+                    )
+                )
+                if count != 1:
+                    raise RuntimeError("Expected one lifecycle audit")
+            blocked = await connection.scalar(
+                sa.select(sa.func.count())
+                .select_from(users)
+                .where(users.c.username == "blocked_member")
+            )
+            if blocked != 0:
+                raise RuntimeError("Forbidden creation persisted")
     finally:
         await engine.dispose()
 

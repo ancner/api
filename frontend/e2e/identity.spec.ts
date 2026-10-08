@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { test, expect } from '@playwright/test';
 
 test('B01-BASE real HTTPS login refresh and logout', async ({
@@ -74,4 +75,240 @@ test('B01-BASE real HTTPS login refresh and logout', async ({
     page.getByRole('button', { name: '登录', exact: true }),
   ).toBeEnabled();
   expect(refreshes).toBe(1);
+});
+
+test('B02-TEMP creation password scope token and current session', async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(120_000);
+  const phase = (value: string) => {
+    test.info().annotations.length = 0;
+    test.info().annotations.push({ type: 'phase', description: value });
+  };
+  const admin: { username: string; password: string } = JSON.parse(
+    readFileSync('/credentials/admin.json', 'utf8'),
+  );
+  const username = 'browser_member';
+  let password = randomBytes(36).toString('base64url');
+  while (password.toLowerCase().includes('api'))
+    password = randomBytes(36).toString('base64url');
+  // Secrets stay only in process/browser memory. Reporter never prints assertions or DOM.
+  let bearer = '';
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/v1/me'))
+      bearer = request.headers().authorization ?? '';
+  });
+  const login = async (name: string, secret: string) => {
+    await expect(
+      page.getByRole('button', { name: '登录', exact: true }),
+    ).toBeEnabled();
+    await page.getByLabel('账号', { exact: true }).fill(name);
+    await page.getByLabel('密码', { exact: true }).fill(secret);
+    await page.getByRole('button', { name: '登录', exact: true }).click();
+  };
+  phase('create-user');
+  await page.goto('/login');
+  await login(admin.username, admin.password);
+  await expect(
+    page.getByRole('heading', { name: '个人资料', exact: true }),
+  ).toBeVisible();
+  await page.getByRole('link', { name: '用户管理', exact: true }).click();
+  await page.getByRole('button', { name: '创建用户', exact: true }).click();
+  await page.getByLabel('新账号', { exact: true }).fill(username);
+  await page.getByLabel('显示名称', { exact: true }).fill('Browser member');
+  await page.getByLabel('角色', { exact: true }).selectOption('user');
+  const created = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/api/v1/users') &&
+      response.request().method() === 'POST',
+  );
+  await page.getByRole('button', { name: '确认创建', exact: true }).click();
+  expect((await created).status()).toBe(201);
+  await expect(
+    page.getByRole('heading', { name: '用户已创建', exact: true }),
+  ).toBeVisible();
+  const field = page.getByLabel('临时密码', { exact: true });
+  await expect(field).toHaveAttribute('type', 'password');
+  const temporary = await field.inputValue();
+  expect(Boolean(temporary && temporary.length >= 15)).toBe(true);
+  await page.getByRole('button', { name: '显示密码', exact: true }).click();
+  await expect(field).toHaveAttribute('type', 'text');
+  await page
+    .getByRole('button', { name: '完成并清除交付信息', exact: true })
+    .click();
+  await expect(field).toHaveCount(0);
+  await expect(
+    page.getByRole('link', { name: 'Browser member', exact: true }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: '退出登录', exact: true }).click();
+  await login(username, temporary);
+  phase('temporary-scope');
+  await expect(
+    page.getByRole('heading', { name: '设置你的新密码', exact: true }),
+  ).toBeVisible();
+  let forbiddenReads = 0;
+  const watch = (request: import('@playwright/test').Request) => {
+    const path = new URL(request.url()).pathname;
+    if (
+      [
+        '/api/v1/users',
+        '/api/v1/roles',
+        '/api/v1/me/sessions',
+        '/api/v1/security/audit-events',
+      ].includes(path) ||
+      /^\/api\/v1\/users\/[^/]+\/tokens/.test(path)
+    )
+      forbiddenReads += 1;
+  };
+  page.on('request', watch);
+  for (const path of ['/users', '/sessions', '/tokens', '/audit']) {
+    await page.goto(path);
+    await expect(
+      page.getByRole('heading', { name: '设置你的新密码', exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('link', { name: '登录会话', exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole('link', { name: 'API Token', exact: true }),
+    ).toHaveCount(0);
+  }
+  expect(forbiddenReads).toBe(0);
+  page.off('request', watch);
+  const temporaryBearer = bearer;
+  phase('change-password');
+  await page.getByLabel('临时密码', { exact: true }).fill(temporary);
+  await page.getByLabel('新密码', { exact: true }).fill(password);
+  await page.getByLabel('确认新密码', { exact: true }).fill(password);
+  const changed = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/api/v1/me/password') &&
+      response.request().method() === 'PUT',
+  );
+  await page.getByRole('button', { name: '保存新密码', exact: true }).click();
+  expect((await changed).status()).toBe(200);
+  expect(
+    await page.evaluate(
+      async (authorization) =>
+        (
+          await fetch('/api/v1/me', {
+            headers: { Authorization: authorization },
+          })
+        ).status,
+      temporaryBearer,
+    ),
+  ).toBe(401);
+  await expect(
+    page.getByRole('button', { name: '登录', exact: true }),
+  ).toBeEnabled();
+  expect(
+    (await context.cookies()).some((cookie) => cookie.name.includes('refresh')),
+  ).toBe(false);
+  await login(username, password);
+  phase('user-scope');
+  await expect(
+    page.getByRole('heading', { name: '个人资料', exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText('普通用户', { exact: true })).toBeVisible();
+  const ordinaryBearer = bearer;
+  expect(ordinaryBearer.startsWith('Bearer ')).toBe(true);
+  // Real authenticated requests independently prove rejection, not merely hidden buttons.
+  const denied = await page.evaluate(async (authorization) => {
+    const headers = {
+      Authorization: authorization,
+      'Content-Type': 'application/json',
+    };
+    const audit = await fetch('/api/v1/security/audit-events', { headers });
+    const create = await fetch('/api/v1/users', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        username: 'blocked_member',
+        display_name: 'Blocked member',
+        role_code: 'user',
+      }),
+    });
+    return [audit.status, create.status];
+  }, ordinaryBearer);
+  expect(denied).toEqual([403, 403]);
+  await page.getByRole('link', { name: '用户管理', exact: true }).click();
+  await expect(
+    page.getByRole('link', { name: 'Browser member', exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: '创建用户', exact: true }),
+  ).toHaveCount(0);
+  await expect(page.getByText('browser_admin', { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole('link', { name: '安全审计', exact: true }),
+  ).toHaveCount(0);
+  phase('issue-token');
+  await page.getByRole('link', { name: 'API Token', exact: true }).click();
+  await page.getByRole('button', { name: '签发 Token', exact: true }).click();
+  await page
+    .getByLabel('Token 名称', { exact: true })
+    .fill('browser-self-token');
+  await page.getByLabel('有效期（天）', { exact: true }).fill('1');
+  await page.getByLabel('读取自身资料', { exact: true }).check();
+  await page.getByRole('button', { name: '确认签发', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Token 已签发', exact: true }),
+  ).toBeVisible();
+  const tokenField = page.getByLabel('API Token 原文', { exact: true });
+  await expect(tokenField).toHaveAttribute('type', 'password');
+  const token = await tokenField.inputValue();
+  expect(Boolean(token)).toBe(true);
+  const access = await page.evaluate(async (secret) => {
+    const headers = { Authorization: `Bearer ${secret}` };
+    const profile = await fetch('/api/v1/me', { headers });
+    const data = await profile.json();
+    const users = await fetch('/api/v1/users', { headers });
+    return {
+      profile: profile.status,
+      machine: data.data.principal_type === 'machine',
+      users: users.status,
+    };
+  }, token);
+  expect(access).toEqual({ profile: 200, machine: true, users: 403 });
+  await page.getByRole('button', { name: '显示 Token', exact: true }).click();
+  await expect(tokenField).toHaveAttribute('type', 'text');
+  await page
+    .getByRole('button', { name: '完成并清除 Token 原文', exact: true })
+    .click();
+  await expect(tokenField).toHaveCount(0);
+  phase('revoke-token');
+  await page.getByRole('button', { name: '撤销此 Token', exact: true }).click();
+  await page
+    .getByRole('button', { name: '确认撤销 Token', exact: true })
+    .click();
+  await expect(
+    page.getByText('browser-self-token · 已撤销', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: '我的 API Token', exact: true }),
+  ).toBeVisible();
+  const revokedAccess = await page.evaluate(
+    async (secret) =>
+      (
+        await fetch('/api/v1/me', {
+          headers: { Authorization: `Bearer ${secret}` },
+        })
+      ).status,
+    token,
+  );
+  expect(revokedAccess).toBe(401);
+  phase('revoke-session');
+  await page.getByRole('link', { name: '登录会话', exact: true }).click();
+  await page.getByRole('button', { name: '撤销当前登录', exact: true }).click();
+  await page.getByRole('button', { name: '确认撤销', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: '登录', exact: true }),
+  ).toBeEnabled();
+  expect(
+    (await context.cookies()).some((cookie) => cookie.name.includes('refresh')),
+  ).toBe(false);
+  expect(
+    await page.evaluate(() => localStorage.length + sessionStorage.length),
+  ).toBe(0);
 });
