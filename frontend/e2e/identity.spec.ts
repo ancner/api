@@ -266,11 +266,15 @@ test('B02-TEMP creation password scope token and current session', async ({
     const users = await fetch('/api/v1/users', { headers });
     return {
       profile: profile.status,
-      machine: data.data.principal_type === 'machine',
+      restricted:
+        data.data.principal_type === 'human' &&
+        data.data.actions.length === 1 &&
+        data.data.actions[0] === 'profile.read' &&
+        data.data.ranges['profile.read'].join(',') === 'self',
       users: users.status,
     };
   }, token);
-  expect(access).toEqual({ profile: 200, machine: true, users: 403 });
+  expect(access).toEqual({ profile: 200, restricted: true, users: 403 });
   await page.getByRole('button', { name: '显示 Token', exact: true }).click();
   await expect(tokenField).toHaveAttribute('type', 'text');
   await page
