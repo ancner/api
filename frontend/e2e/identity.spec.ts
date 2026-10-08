@@ -150,7 +150,10 @@ test('B10-MACHINE delegated token status and audit lifecycle', async ({
   );
   await page.getByRole('button', { name: '取消签发', exact: true }).click();
   phase('reauthenticate');
-  await page.getByRole('link', { name: '个人资料', exact: true }).click();
+  await page
+    .getByRole('navigation')
+    .getByRole('link', { name: '个人资料', exact: true })
+    .click();
   await page.getByLabel('当前密码', { exact: true }).fill(admin.password);
   await page.getByRole('button', { name: '验证密码', exact: true }).click();
   await expect(
