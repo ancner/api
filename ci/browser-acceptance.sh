@@ -40,7 +40,10 @@ compose run --rm --no-deps --user 0:0 fixture prepare
 compose up --detach --wait --wait-timeout 120 postgres redis
 compose run --rm --no-deps fixture initialize
 compose run --rm --no-deps trust
-compose up --detach --wait --wait-timeout 180 backend frontend entry
+compose up --detach --wait --wait-timeout 180 backend frontend
+# Test startup configuration before serving requests; no native request logs enabled.
+compose run --rm --no-deps entry nginx -t
+compose up --detach --wait --wait-timeout 60 entry
 compose run --rm --no-deps browser
 compose run --rm --no-deps fixture verify
 echo 'B01 baseline: trusted HTTPS/browser login, refresh, logout and persistent revocation passed.'

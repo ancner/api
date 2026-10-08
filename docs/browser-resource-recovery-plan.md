@@ -44,3 +44,11 @@
 **请求批准**：允许Agent把日志实际失败的ADR-019固定Linux资源下载为本机传输文件（不安装/运行），校验后上传本项目私有包仓库，并实施同项目CI只读校验缓存消费；ffmpeg仅在其后确有失败日志时按相同固定来源/版本/摘要处理。不授权更换版本、第三方源、代理、runner权限、生产操作或TLS绕过。
 
 参考：[GitLab官方Generic Package API与认证/摘要说明](https://docs.gitlab.com/user/packages/generic_packages/)、本项目安装包`playwright-core1.64.0`的cftUrl及下载路径、#85/#232实际日志。文档支持方案能力，不代替本项目实际上传/运行验收。
+
+## 5. 确认后的实现入口
+
+固定清单见`ci/browser-resources.json`，只包含非敏感版本、来源、尺寸和实测摘要，ZIP不进Git。`ci/browser-resource-download.py`在任务内受限应用镜像中运行，仅接受项目4固定HTTPS包路径，从环境读取CI_JOB_TOKEN并以请求头传输；拒绝重定向，避免认证头被带到对象存储或其他域。完整响应先在任务临时存储校验，匹配后才向任务文件输出二进制；错误只记录公开HTTP状态或验证失败类别。
+
+`ci/browser-acceptance.sh`使用带提交短SHA的任务镜像名，把已校验文件以BuildKit命名只读输入提供给测试镜像。`ci/browser-resource-cache.mjs`再次检查文件/尺寸/摘要和配套工具描述符，绑定127.0.0.1随机端口，仅固定GET/HEAD路径可读；原版Playwright安装器临时指向该入口，其他资源沿用批准的默认路径。入口不带认证、不接受任意文件或转发任意域，构建后关闭；下载临时容器/文件与任务资源均限本任务范围清理。
+
+边界回归见`ci/browser-resource-cache.test.mjs`及`ci/test_browser_resource_download.py`；前者用Node内置测试器验证正确内容/HEAD与路径/方法/摘要/尺寸拒绝，后者用Python标准库验证固定认证目的地、拒绝重定向以及不完整/错误内容不输出。无新项目依赖。浏览器报告禁止only与空/跳过/不完整通过，仍不输出原始错误、秘密DOM或认证网络数据。上述测试验证缓存边界，实际CI读取和浏览器结果只见状态中心。
