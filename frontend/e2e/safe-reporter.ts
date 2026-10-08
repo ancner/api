@@ -1,13 +1,23 @@
 import type {
   FullResult,
+  FullConfig,
   Reporter,
   TestCase,
   TestResult,
+  Suite,
 } from '@playwright/test/reporter';
 
 // Never print failure errors, DOM, locators, request bodies or credentials.
 export default class SafeReporter implements Reporter {
+  private expected = 0;
+  private completed = 0;
+  private incomplete = false;
+  onBegin(_config: FullConfig, suite: Suite) {
+    this.expected = suite.allTests().length;
+  }
   onTestEnd(test: TestCase, result: TestResult) {
+    this.completed += 1;
+    if (result.status !== 'passed') this.incomplete = true;
     const id = /^B\d{2}-[A-Z]+/.exec(test.title)?.[0] ?? 'UNCLASSIFIED';
     const stage = test.annotations.find(
       (item) => item.type === 'phase',
@@ -27,7 +37,14 @@ export default class SafeReporter implements Reporter {
   onError() {
     console.log('Browser execution error; sensitive details suppressed.');
   }
-  onEnd(result: FullResult) {
-    console.log(JSON.stringify({ browser_acceptance: result.status }));
+  async onEnd(result: FullResult) {
+    const status =
+      this.expected === 0 || this.completed !== this.expected || this.incomplete
+        ? 'failed'
+        : result.status;
+    console.log(
+      JSON.stringify({ browser_acceptance: status, executed: this.completed }),
+    );
+    return { status };
   }
 }

@@ -1,0 +1,14 @@
+{
+  "playwright_version": "1.64.0",
+  "project_id": "4",
+  "package_name": "playwright-browser-resources",
+  "package_version": "1.64.0-r1248",
+  "resource": {
+    "browser_version": "156.0.8078.4",
+    "revision": "1248",
+    "file_name": "chrome-headless-shell-linux64.zip",
+    "source_url": "https://cdn.playwright.dev/builds/cft/156.0.8078.4/linux64/chrome-headless-shell-linux64.zip",
+    "bytes": 125797539,
+    "sha256": "c3e50596aef52c58f8fda3c6b3411c33d34c88b177b3ed1c2243359fd3b8ba20"
+  }
+}

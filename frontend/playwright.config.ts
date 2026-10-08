@@ -4,6 +4,7 @@ export default defineConfig({
   testDir: './e2e',
   workers: 1,
   retries: 0,
+  forbidOnly: true,
   timeout: 60_000,
   globalTimeout: 180_000,
   outputDir: '/tmp/browser-results',
