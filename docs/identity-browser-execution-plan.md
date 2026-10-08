@@ -1,6 +1,6 @@
 # P3-06 浏览器验收执行与安装方案
 
-日期：2026-10-08。状态：**待确认，尚未安装或执行**。决策索引：ADR-019。真实验收矩阵见[identity-browser-acceptance.md](identity-browser-acceptance.md)，唯一实际状态见PROJECT_STATUS.md。
+日期：2026-10-08。方案已按cf06500确认请求后的用户继续指示批准，按ADR-019分批实施；以下保留审查时的安装命令、候选证据与授权范围，实际执行结果仅见PROJECT_STATUS.md。真实验收矩阵见[identity-browser-acceptance.md](identity-browser-acceptance.md)。
 
 ## 1. 缺口和推荐方案
 

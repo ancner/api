@@ -1,0 +1,176 @@
+"""Disposable browser-job setup; never emits secrets or raw exceptions."""
+
+import asyncio
+import base64
+import json
+import os
+import secrets
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import sqlalchemy as sa
+from alembic import command
+from alembic.config import Config
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from api_platform.bootstrap.initialize_admin import initialize
+from api_platform.infrastructure.identity_schema import auth_sessions, refresh_credentials, users
+
+
+def write(path: str, value: str, *, owner: int | None = None) -> None:
+    target = Path(path)
+    target.write_text(value, encoding="utf-8")
+    target.chmod(0o444 if owner is None else 0o400)
+    if owner is not None:
+        os.chown(target, owner, owner)
+
+
+def prepare() -> None:
+    if Path("/auth/environment.json").exists():
+        raise RuntimeError("Refuse to reuse a fixture")
+    password = secrets.token_urlsafe(36)
+    signing = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = serialization.Encoding.PEM
+    private_format = serialization.PrivateFormat.PKCS8
+    encryption = serialization.NoEncryption()
+    public = signing.public_key().public_bytes(pem, serialization.PublicFormat.SubjectPublicKeyInfo)
+    environment = {
+        "API_ENVIRONMENT": "test",
+        "API_DATABASE_URL": f"postgresql+asyncpg://browser_job:{password}@postgres/browser_job",
+        "API_REDIS_URL": "redis://redis:6379/15",
+        "API_AUTH_JWT_PRIVATE_KEY": signing.private_bytes(pem, private_format, encryption).decode(),
+        "API_AUTH_JWT_PUBLIC_KEYS": json.dumps({"browser-job": public.decode()}),
+        "API_AUTH_JWT_ACTIVE_KID": "browser-job",
+        "API_AUTH_JWT_ISSUER": "browser-job",
+        "API_AUTH_JWT_AUDIENCE": "browser-job",
+        "API_AUTH_CSRF_KEY": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
+        "API_AUTH_ALLOWED_ORIGINS": '["https://api.test:8443"]',
+        "API_AUTH_DEVELOPMENT_COOKIE_INSECURE": "false",
+    }
+    write("/auth/environment.json", json.dumps(environment), owner=10001)
+    write("/pg/password", password)
+    admin_password = secrets.token_urlsafe(36)
+    while "api" in admin_password.casefold():
+        admin_password = secrets.token_urlsafe(36)
+    write(
+        "/credentials/admin.json",
+        json.dumps({"username": "browser_admin", "password": admin_password}),
+    )
+    ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    server_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Disposable browser job CA")])
+    now = datetime.now(UTC)
+    ca = (
+        x509.CertificateBuilder()
+        .subject_name(ca_name)
+        .issuer_name(ca_name)
+        .public_key(ca_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=5))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+        .sign(ca_key, hashes.SHA256())
+    )
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "api.test")]))
+        .issuer_name(ca_name)
+        .public_key(server_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=5))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("api.test")]), critical=False)
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .sign(ca_key, hashes.SHA256())
+    )
+    write("/ca/browser-job.crt", ca.public_bytes(pem).decode())
+    write("/tls/server.crt", certificate.public_bytes(pem).decode())
+    write("/tls/server.key", server_key.private_bytes(pem, private_format, encryption).decode())
+    # CA private key stays in process memory, never persisted.
+
+
+def configure() -> None:
+    os.environ.update(json.loads(Path("/auth/environment.json").read_text()))
+    if os.environ["API_DATABASE_URL"].split("@", 1)[-1] != "postgres/browser_job":
+        raise RuntimeError("Refuse non-job database")
+
+
+async def verify() -> None:
+    engine = create_async_engine(os.environ["API_DATABASE_URL"], hide_parameters=True)
+    try:
+        async with engine.connect() as connection:
+            user = await connection.scalar(
+                sa.select(users.c.id).where(users.c.username == "browser_admin")
+            )
+            sessions = (
+                (
+                    await connection.execute(
+                        sa.select(auth_sessions).where(auth_sessions.c.user_id == user)
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            if len(sessions) != 1 or sessions[0]["revoked_at"] is None:
+                raise RuntimeError("Expected one revoked browser session")
+            consumed = await connection.scalar(
+                sa.select(sa.func.count())
+                .select_from(refresh_credentials)
+                .where(
+                    refresh_credentials.c.session_id == sessions[0]["id"],
+                    refresh_credentials.c.consumed_at.is_not(None),
+                )
+            )
+            if consumed != 1:
+                raise RuntimeError("Expected one consumed refresh credential")
+    finally:
+        await engine.dispose()
+
+
+def main() -> None:
+    mode = sys.argv[1]
+    if mode == "prepare":
+        prepare()
+    else:
+        configure()
+        if mode == "initialize":
+            command.upgrade(Config("alembic.ini"), "head")
+            admin = json.loads(Path("/credentials/admin.json").read_text())
+            asyncio.run(
+                initialize(admin["username"], "Browser job administrator", admin["password"])
+            )
+        elif mode == "serve":
+            os.execvp(
+                "uvicorn",
+                [
+                    "uvicorn",
+                    "api_platform.bootstrap.app:create_app",
+                    "--factory",
+                    "--host",
+                    "0.0.0.0",
+                    "--port",
+                    "8000",
+                    "--no-access-log",
+                    "--log-config",
+                    "logging.json",
+                ],
+            )
+        elif mode == "verify":
+            asyncio.run(verify())
+        else:
+            raise RuntimeError("Unknown fixture mode")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        print(
+            "Browser fixture step failed; sensitive diagnostic details suppressed.", file=sys.stderr
+        )
+        raise SystemExit(1) from None

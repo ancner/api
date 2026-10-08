@@ -4,7 +4,7 @@
 
 ## 1. 进入条件与授权边界
 
-具体工具、下载、隔离HTTPS栈与分批执行提案见[identity-browser-execution-plan.md](identity-browser-execution-plan.md)及ADR-019；当前待确认，不表示环境已经建立或清单已经执行。
+具体工具、下载、隔离HTTPS栈与分批执行方案见[identity-browser-execution-plan.md](identity-browser-execution-plan.md)及已确认ADR-019；批准不表示环境已经建立或清单已经执行，实际结果以状态中心为准。
 
 P3-03/04真实PostgreSQL/Redis后端验收与P3-05A–D前端验收完成后，才能开始P3-06闭环；D的最终CI证据见状态中心。现有协议适配器/jsdom测试、静态SPA回退和镜像启动不证明浏览器Cookie、TLS、跨标签页或真实账号操作。
 

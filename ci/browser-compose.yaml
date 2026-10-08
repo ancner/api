@@ -1,0 +1,96 @@
+x-isolation: &isolation
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging: { driver: none }
+  mem_limit: 512m
+  cpus: 1.0
+
+services:
+  fixture:
+    <<: *isolation
+    image: ${BROWSER_BACKEND_IMAGE:?Set the job test backend image}
+    # Only preparation runs as root to assign ownership of ephemeral secrets.
+    cap_drop: []
+    volumes:
+      - auth:/auth
+      - pg-secret:/pg
+      - tls:/tls
+      - ca:/ca
+      - credentials:/credentials
+  postgres:
+    image: postgres:17.11-bookworm
+    environment:
+      POSTGRES_DB: browser_job
+      POSTGRES_USER: browser_job
+      POSTGRES_PASSWORD_FILE: /pg/password
+    volumes: [pg-secret:/pg:ro, database:/var/lib/postgresql/data]
+    logging: { driver: none }
+    mem_limit: 512m
+    cpus: 1.0
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U browser_job -d browser_job]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  redis:
+    <<: *isolation
+    image: redis:7.4.7-alpine
+    user: "999:999"
+    command: [redis-server, --save, "", --appendonly, "no"]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  backend:
+    <<: *isolation
+    image: ${BROWSER_BACKEND_IMAGE:?Set the job test backend image}
+    volumes: [auth:/auth:ro]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+  frontend:
+    <<: *isolation
+    image: ${BROWSER_FRONTEND_IMAGE:?Set the job frontend image}
+    depends_on:
+      backend: { condition: service_healthy }
+  entry:
+    <<: *isolation
+    image: ${BROWSER_PROXY_IMAGE:?Set the job HTTPS proxy image}
+    volumes: [tls:/tls:ro]
+    networks:
+      default:
+        aliases: [api.test]
+    depends_on:
+      frontend: { condition: service_healthy }
+  trust:
+    <<: *isolation
+    image: ${BROWSER_TEST_IMAGE:?Set the job browser image}
+    user: "0:0"
+    command:
+      [
+        sh,
+        -c,
+        "cp -R /etc/ssl/certs/. /trust/ && update-ca-certificates --etccertsdir /trust --localcertsdir /ca",
+      ]
+    volumes: [ca:/ca:ro, trust:/trust]
+  browser:
+    <<: *isolation
+    image: ${BROWSER_TEST_IMAGE:?Set the job browser image}
+    tmpfs: [/tmp, "/home/node:uid=1000,gid=1000,mode=0700"]
+    shm_size: 512m
+    mem_limit: 2g
+    volumes: [ca:/ca:ro, trust:/etc/ssl/certs:ro, credentials:/credentials:ro]
+    depends_on: [entry]
+
+volumes:
+  auth:
+  pg-secret:
+  tls:
+  ca:
+  credentials:
+  trust:
+  database:

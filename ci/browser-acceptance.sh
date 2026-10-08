@@ -1,0 +1,41 @@
+#!/bin/sh
+set -eu
+test "${DOCKER_HOST:-}" = tcp://docker:2376
+test "${DOCKER_TLS_VERIFY:-}" = 1
+test "${CI_DEBUG_TRACE:-false}" != true
+set +x
+docker info --format '{{json .SecurityOptions}}' | grep -q rootless
+project="api-browser-${CI_PROJECT_ID:?}-${CI_PIPELINE_ID:?}-${CI_JOB_ID:?}"
+export BROWSER_BACKEND_IMAGE="$project-backend"
+export BROWSER_FRONTEND_IMAGE="$project-frontend"
+export BROWSER_PROXY_IMAGE="$project-proxy"
+export BROWSER_TEST_IMAGE="$project-tests"
+base_image="$project-base-backend"
+compose() { docker compose -p "$project" -f ci/browser-compose.yaml "$@"; }
+cleanup() {
+  compose down --volumes --remove-orphans --timeout 30 >/dev/null 2>&1 || true
+  docker image rm "$BROWSER_BACKEND_IMAGE" "$BROWSER_FRONTEND_IMAGE" "$BROWSER_PROXY_IMAGE" "$BROWSER_TEST_IMAGE" "$base_image" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+compose config --quiet
+docker build --pull -t "$base_image" -f deploy/backend.Dockerfile backend
+docker build --build-arg "BACKEND_IMAGE=$base_image" -t "$BROWSER_BACKEND_IMAGE" -f deploy/test-browser-backend.Dockerfile .
+docker build --pull -t "$BROWSER_FRONTEND_IMAGE" -f deploy/frontend.Dockerfile .
+docker build --pull -t "$BROWSER_PROXY_IMAGE" -f deploy/test-browser-proxy.Dockerfile .
+docker build --pull -t "$BROWSER_TEST_IMAGE" -f deploy/test-browser.Dockerfile .
+compose run --rm --no-deps --user 0:0 fixture prepare
+compose up --detach --wait --wait-timeout 120 postgres redis
+compose run --rm --no-deps fixture initialize
+compose run --rm --no-deps trust
+compose up --detach --wait --wait-timeout 180 backend frontend entry
+compose run --rm --no-deps browser
+compose run --rm --no-deps fixture verify
+echo 'B01 baseline: trusted HTTPS/browser login, refresh, logout and persistent revocation passed.'
+# Cleanup is also an explicit success-path assertion, not just a best-effort trap.
+compose down --volumes --remove-orphans --timeout 30
+test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")"
+test -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$project")"
+test -z "$(docker network ls -q --filter "label=com.docker.compose.project=$project")"
+echo 'Disposable browser containers, volumes and network removed.'
