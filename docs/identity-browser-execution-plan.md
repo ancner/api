@@ -1,0 +1,86 @@
+# P3-06 浏览器验收执行与安装方案
+
+日期：2026-10-08。状态：**待确认，尚未安装或执行**。决策索引：ADR-019。真实验收矩阵见[identity-browser-acceptance.md](identity-browser-acceptance.md)，唯一实际状态见PROJECT_STATUS.md。
+
+## 1. 缺口和推荐方案
+
+P3-05A–D已通过#81，前端149项/后端370项及容器基线具备。当前进程没有TEST_DATABASE_URL/TEST_REDIS_URL，本机没有已验证的隔离Redis/Docker；现有CI容器验收使用不可连接的依赖占位地址，只检查启动/静态/拒绝行为，不能拿来直接做登录。现有frontend也没有真实浏览器测试依赖。
+
+推荐沿用公用Linux runner及已批准的rootless DinD/TLS，在任务内启动一次性完整测试栈，新增Playwright Chromium浏览器验收。所有下载和Linux系统依赖安装都发生在测试镜像构建中，不安装本机Docker、浏览器、Redis或更改mise/Python/Node。现有应用镜像与产品协议不变；新增测试专用Compose、TLS配置、fixture及验收任务。
+
+备选一：用户提供隔离PostgreSQL/Redis和HTTPS后台，复用桌面已有浏览器手工验收；需要提供环境和管理测试数据，故障/竞争复现及自动回归成本较高。备选二：独立runner或长期测试主机；隔离/资源控制更灵活，但当前没有必要新增维护成本。备选三：直接使用官方Playwright镜像；其内置运行时未核验为指定Node20.20.2/npm10.8.2，因此推荐从已使用的固定Node镜像构建，不用镜像内的其他Node运行工程。
+
+## 2. 精确新增依赖和安装授权
+
+本次只读核验官方元数据，未执行npm安装、依赖树解算或浏览器下载。曾检查1.58.2候选，最终推荐官方当前文档对应的**1.64.0精确版本**；固定版本可兼容Node20要求，并使用其配套浏览器，不引入旧候选或latest浮动安装。
+
+| 范围 | 固定候选 | 用途与当前只读证据 |
+| --- | --- | --- |
+| frontend开发依赖 | @playwright/test 1.64.0 | 真浏览器测试、断言、上下文/多标签页；官方engines >=20，Apache-2.0 |
+| 必要传递依赖 | playwright 1.64.0、playwright-core 1.64.0 | 上述包声明的精确依赖；均engines >=20、Apache-2.0，本版本无optionalDependencies声明 |
+| CI浏览器资源 | chromium-headless-shell revision 1248，版本156.0.8078.4；ffmpeg revision 1013 | 由1.64.0官方browsers.json与`--only-shell chromium`选择，限制Chromium，不下载Firefox/WebKit或本地浏览器；禁止录像 |
+| CI基础镜像 | node:20.20.2-bookworm-slim | 现有固定Node/npm组合；不采用包含其他Node的测试镜像运行工程 |
+| CI镜像系统依赖 | Playwright1.64.0 Debian12-x64 tools/chromium清单及必要Debian传递库；ca-certificates、libnss3-tools | 浏览器运行、字体及任务内测试CA信任；仅镜像内apt安装，不在宿主/Windows安装，不执行apt upgrade |
+
+官方Debian12 tools清单为xvfb、fonts-noto-color-emoji、fonts-unifont、libfontconfig1、libfreetype6、xfonts-scalable、fonts-liberation、fonts-ipafont-gothic、fonts-wqy-zenhei、fonts-tlwg-loma-otf、fonts-freefont-ttf；Chromium清单为libasound2、libatk-bridge2.0-0、libatk1.0-0、libatspi2.0-0、libcairo2、libcups2、libdbus-1-3、libdrm2、libgbm1、libglib2.0-0、libnspr4、libnss3、libpango-1.0-0、libx11-6、libxcb1、libxcomposite1、libxdamage1、libxext6、libxfixes3、libxkbcommon0、libxrandr2。实际安装版本和传递库通过构建记录核对；固定Playwright版本不保证Debian仓库内容永久不变。
+
+请求确认后，在frontend用既有npm进行**项目内**安装并更新package.json/package-lock.json：
+
+```powershell
+$env:PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = '1'
+npm install --save-dev --save-exact --ignore-scripts @playwright/test@1.64.0
+```
+
+安装只新增这一直接开发依赖及必要传递项，不升级现有直接依赖；核对完整树、许可、高危审计、engine-strict和指定运行时。环境变量仅用于该安装过程，结束恢复原值。与ADR-018不同，本次请求明确包含下列**CI镜像内**安装和浏览器资源下载：
+
+```sh
+npm ci --ignore-scripts
+./node_modules/.bin/playwright install --with-deps --only-shell chromium
+```
+
+另在同一测试镜像安装ca-certificates/libnss3-tools，镜像构建完成后核验Node/npm/Playwright和浏览器版本。上述命令当前仅为审查材料，未执行。完整兼容、漏洞和浏览器启动尚待实际验收，不能由engines声明替代。
+
+来源：[test包元数据](https://registry.npmjs.org/@playwright%2ftest/1.64.0)、[playwright元数据](https://registry.npmjs.org/playwright/1.64.0)、[core元数据](https://registry.npmjs.org/playwright-core/1.64.0)、[固定浏览器资源](https://github.com/microsoft/playwright/blob/v1.64.0/packages/playwright-core/browsers.json)、[固定Linux系统依赖](https://github.com/microsoft/playwright/blob/v1.64.0/packages/playwright-core/src/server/registry/nativeDeps.ts)、[官方CI说明](https://playwright.dev/docs/ci)、[官方Docker说明](https://playwright.dev/docs/docker)。网页示例不是本项目授权：不照搬浮动Node、host IPC或SYS_ADMIN建议。
+
+## 3. 一次性拓扑与安全边界
+
+新增任务拟为identity_browser_acceptance，复用.rootless_docker配置与ancner标签。仅使用任务独立引擎/网络，唯一Compose project含项目/流水线/任务编号；普通任务和测试容器非特权，不改runner服务允许列表、宿主socket、全局privileged或TLS配置。现有六项CI保持，新增第七项作为P3-06分批验收门槛。
+
+栈包含：PostgreSQL17.11-bookworm、Redis7.4.7-alpine、现有backend/frontend应用镜像、测试专用HTTPS入口及浏览器测试镜像。数据库/Redis与浏览器只加入该任务网络，无宿主或公网端口，无真实环境连接。每任务全新数据库/Redis和测试主体，迁移由单一步骤执行已有revision，应用启动不建表。
+
+测试HTTPS入口拟使用`https://api.test:8443`，Compose网络别名仅任务内解析，签发SAN匹配的任务专用服务器证书。复用已安装cryptography生成一次性CA/服务器证书，私钥在任务临时目录/受控容器内生成，通过临时文件/卷注入，禁止进入镜像层、日志、仓库或CI产物。浏览器测试容器的OS/NSS信任库导入该CA；任务结束销毁，不导入宿主或用户浏览器。禁止ignoreHTTPSErrors、忽略证书错误参数或关闭产品TLS校验；若信任无法生效，先修复测试链路，不把HTTPS项改为通过。
+
+保持精确允许Origin、生产式Secure/HttpOnly/SameSite/Path Cookie属性，开发不安全Cookie开关为false。TLS仅终止在测试Nginx入口，内部反代沿用HTTP应用端口与同源/api；不放宽产品CORS/代理信任/CSRF/刷新宽限，不修改生产部署配置。
+
+浏览器以镜像内非root用户运行，只访问本任务可信应用。为兼容rootless容器，方案包含**测试浏览器沿用Playwright默认chromiumSandbox=false**，这是明确的测试执行边界，未批准前不实施；不是产品认证/TLS降级，也不允许访问外部/不可信页面。Docker非特权、默认seccomp、no-new-privileges、无额外capability和私有共享内存作为容器隔离，不使用host IPC或SYS_ADMIN。若要求启用Chromium内部sandbox，作为备选验证现有内核支持，不自行放宽容器安全配置。
+
+仅一个测试worker、测试重试为0、设置单例/全局及任务超时，浏览器拟限制2GB内存、1CPU、512MB私有shm；实际runner容量未测量，不承诺能同时满足所有资源。如启动/内存/网络不足，记录失败再调整项目内测试资源或提出方案，不改变宿主配置。仍按已有“哪个镜像/下载失败就处理哪个”方式报告准确缺失资源，不预先下载整套镜像到本地。
+
+## 4. 测试主体、证据与故障注入
+
+初始化步骤限定新建CI数据库，使用已审查迁移及应用初始化用例建立一次性超级管理员，再通过实际认证/管理契约建立其他角色、临时密码与机器主体。密码/Token/签名材料随机生成，不通过聊天提供；fixture不能将原文写入pytest/Playwright通用断言错误、命令行参数或日志。fixture记录只供同任务受控进程/临时卷读取。
+
+成功路径必须由真实浏览器对真实HTTP服务执行；禁止用路由mock成功响应替代身份闭环。故障项可在隔离代理或浏览器网络控制层丢弃真实服务已提交的响应，之后用受控查询核对最终持久化。数据库/Redis故障只操作本任务服务；审计和撤销以持久化断言与浏览器行为共同验收。
+
+关闭trace、录像、截图、storageState落盘、HAR和默认HTML报告。采用自定义脱敏报告只输出用例编号、通过/失败、公开错误类别、版本/非敏感断言；禁止原始失败DOM、定位器输入值、网络响应体/认证头或完整异常输出到公共日志。需要详细诊断时先做脱敏，不把凭据留在CI artifact。
+
+任务EXIT清理自身Compose容器/网络/卷和临时凭据目录；正常/失败/取消均考虑清理，保留明确脱敏结果。公用runner中断可能导致任务内残留，必须核对本任务资源并在受控范围清理；不触及其他流水线或生产资源。
+
+## 5. 分批实施与验收
+
+| 批次 | 交付 | 验收/退出条件 |
+| --- | --- | --- |
+| P3-06A | 获准后锁定依赖、测试镜像/Compose/CA/隔离fixture、首个真实登录/刷新/退出闭环 | 指定运行时和锁树兼容/审计、可信HTTPS及真实Cookie、隔离迁移与浏览器启动成功；现有六项CI回归；尚不宣称完整P3-06 |
+| P3-06B | 角色/目标/临时会话、生命周期、会话/Token及只读审计 | 对应B02/B06–B10/B15真实交互及持久化，秘密仅一次交付；所有角色越权由后端独立拒绝 |
+| P3-06C | Cookie/Origin/CSRF、过期/禁用、跨标签竞争、响应丢失、依赖故障及布局 | B01–B16未覆盖项补齐，实际故障/恢复与请求计数/最终状态核对；脱敏与清理验证 |
+| P3-06退出 | 汇总实际用例、环境/版本、失败修复和遗留项 | 必测项全部真实通过，不能用清单/静态/模拟替代；同步状态/路线图/决策后才进入P4规则与契约审查 |
+
+拟新增文件：frontend/playwright.config.ts、frontend/e2e身份测试及脱敏reporter、deploy/test-browser.Dockerfile、ci/browser-compose.yaml、ci/browser-nginx.conf、ci/browser-acceptance.sh、ci/browser-fixture.py。命名可随最小实现调整；这些文件当前未生成，不让待批准工具进入现有类型/CI检查。既有backend/frontend产品结构、应用接口和数据库revision不改变。
+
+## 6. 风险、回退与本次确认范围
+
+主要风险是CI浏览器/apt下载可达性、公用runner资源、Chromium/NSS测试CA链、敏感失败报告、故障注入可靠性和所选浏览器维护状态。首批先验证这些可执行性，再扩大用例；发布前运行时生命周期与生产TLS/备份/容量仍属P8门槛，不因测试通过豁免。
+
+未确认时仅维护方案/状态，不安装或执行浏览器。确认后可按A→B→C自主提交、测试和推送；首次失败如需改变包版本、放宽容器安全、跳过TLS、接入外部主机或产品安全策略，先提出新方案。回退通过聚焦提交移除新增测试任务/工具与锁文件变更，不恢复撤销凭据、不回退产品安全政策、不操作生产数据。
+
+**请求确认**：第2节一项项目开发依赖及必要传递依赖、CI镜像内系统库/指定Chromium资源下载；第3节隔离HTTPS栈和任务内CA信任、非root且chromiumSandbox=false的可信测试容器；第4节一次性迁移/主体与故障注入/清理；按第5节分批运行新增CI验收。禁止本地/宿主安装、runner权限修改、生产操作和浏览器TLS校验绕过。

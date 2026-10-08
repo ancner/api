@@ -4,6 +4,8 @@
 
 ## 1. 进入条件与授权边界
 
+具体工具、下载、隔离HTTPS栈与分批执行提案见[identity-browser-execution-plan.md](identity-browser-execution-plan.md)及ADR-019；当前待确认，不表示环境已经建立或清单已经执行。
+
 P3-03/04真实PostgreSQL/Redis后端验收与P3-05A–D前端验收完成后，才能开始P3-06闭环；D的最终CI证据见状态中心。现有协议适配器/jsdom测试、静态SPA回退和镜像启动不证明浏览器Cookie、TLS、跨标签页或真实账号操作。
 
 只使用隔离测试数据库、Redis和一次性测试主体，不访问开发者现有业务数据或生产环境。需要真实服务初始化/迁移/受控开户时，先明确隔离实例和测试数据生命周期，再执行已有迁移及初始化工具；不能对未知连接运行迁移或清空数据库。连接、私钥、CSRF密钥、测试密码和Token通过受控环境/任务内生成提供，不记录原文。`TEST_DATABASE_URL`、`TEST_REDIS_URL`缺失时，不借用生产连接。
