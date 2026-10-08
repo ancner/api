@@ -81,7 +81,7 @@ connection.close()
 '
 echo 'Checking frontend static response and API proxy.'
 compose exec -T frontend wget -q -O /dev/null http://127.0.0.1:8080/
-for page in login account password users sessions users/00000000-0000-4000-8000-000000000001/sessions; do
+for page in login account password users sessions tokens audit users/00000000-0000-4000-8000-000000000001/sessions users/00000000-0000-4000-8000-000000000001/tokens; do
   compose exec -T frontend wget -q -O - "http://127.0.0.1:8080/$page" | grep -q 'id="root"'
 done
 response=$(compose exec -T frontend wget -S -O /dev/null http://127.0.0.1:8080/api/ci-missing 2>&1) && {

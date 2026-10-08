@@ -106,6 +106,14 @@ export function UserPage() {
               查看用户会话
             </Link>
           )}
+          {visibleTarget(profile, target.data, 'token.read') && (
+            <Link
+              to={`/users/${target.data.id}/tokens`}
+              className="inline-block text-sm underline"
+            >
+              查看用户 Token
+            </Link>
+          )}
           {(visibleTarget(profile, target.data, 'user.status.update') ||
             visibleTarget(profile, target.data, 'user.role.update') ||
             (target.data.id !== profile.id &&

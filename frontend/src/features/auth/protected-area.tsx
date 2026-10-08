@@ -118,6 +118,35 @@ export function ProtectedArea() {
                 修改密码
               </NavLink>
             )}
+          {!required &&
+            profile.data?.principal_type === 'human' &&
+            permits(profile.data, 'token.read') && (
+              <NavLink
+                to="/tokens"
+                className="nav-item"
+                aria-disabled={busy || ending}
+                onClick={(event) => {
+                  if (busy || ending) event.preventDefault();
+                }}
+              >
+                API Token
+              </NavLink>
+            )}
+          {!required &&
+            profile.data?.role === 'super_admin' &&
+            hasScope(profile.data, 'audit.read') &&
+            profile.data.ranges['audit.read']?.includes('all') && (
+              <NavLink
+                to="/audit"
+                className="nav-item"
+                aria-disabled={busy || ending}
+                onClick={(event) => {
+                  if (busy || ending) event.preventDefault();
+                }}
+              >
+                安全审计
+              </NavLink>
+            )}
         </nav>
         {notice && (
           <p role="status" className="notice mt-6">

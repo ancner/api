@@ -41,6 +41,73 @@ const denied = (status: number, error_code: string): Reply => ({
 });
 const applications: ApplicationSession[] = [];
 
+const tokenId = '00000000-0000-4000-8000-000000000004';
+const apiToken = `apt1.${tokenId}.${'A'.repeat(43)}`;
+const tokenMetadata = {
+  id: tokenId,
+  user_id: id,
+  name: 'client.fixture',
+  created_at: '2026-10-08T00:00:00+00:00',
+  expires_at: '2026-11-07T00:00:00+00:00',
+  created_by: id,
+  revoked_at: null,
+  scopes: ['profile.read'],
+};
+const tokenProfile: Profile = {
+  ...baseProfile,
+  actions: [
+    ...baseProfile.actions,
+    'token.read',
+    'token.issue',
+    'token.revoke',
+  ],
+  ranges: {
+    ...baseProfile.ranges,
+    'token.read': ['self'],
+    'token.issue': ['self'],
+    'token.revoke': ['self'],
+  },
+};
+const tokenBase = `/users/${id}/tokens`;
+function tokenFixture(profile = tokenProfile, path = '/tokens', owner = id) {
+  const result = fixture({ restored: true, path, profile });
+  const base = `/users/${owner}/tokens`;
+  result.handlers.set(`get ${base}`, () =>
+    ok({
+      items: [{ ...tokenMetadata, user_id: owner }],
+      total: 1,
+      page: 1,
+      page_size: 20,
+    }),
+  );
+  result.handlers.set(`post ${base}`, () => ({
+    status: 201,
+    data: { ...tokenMetadata, user_id: owner, token: apiToken },
+  }));
+  return { ...result, base };
+}
+async function fillToken(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('button', { name: '签发 Token' }));
+  await user.type(screen.getByLabelText('Token 名称'), 'client.fixture');
+  await user.click(screen.getByLabelText('读取自身资料'));
+}
+const auditProfile: Profile = {
+  ...baseProfile,
+  role: 'super_admin',
+  actions: [...baseProfile.actions, 'audit.read'],
+  ranges: { ...baseProfile.ranges, 'audit.read': ['all'] },
+};
+const auditEvent = {
+  id: tokenId,
+  actor_id: id,
+  actor_type: 'human',
+  action: 'token.issue',
+  target_id: tokenId,
+  outcome: 'success',
+  occurred_at: '2026-10-08T00:00:00+00:00',
+  request_id: null,
+};
+
 function fixture({
   restored = false,
   temporary = false,
@@ -96,6 +163,401 @@ afterEach(() => {
     app.session.clear();
     app.queries.clear();
   }
+});
+
+describe('API Token and read-only audit workspace', () => {
+  it('denies the direct token route without action/range and does not query', async () => {
+    const { calls } = tokenFixture(baseProfile);
+    await screen.findByText('当前账号没有 Token 查看权限。');
+    expect(calls.some((call) => call.url === tokenBase)).toBe(false);
+    expect(screen.queryByRole('link', { name: 'API Token' })).toBeNull();
+  });
+  it('strips secret extras from list data and refuses read-only writes', async () => {
+    const profile = {
+      ...tokenProfile,
+      actions: [...baseProfile.actions, 'token.read'],
+    };
+    const { handlers, application } = tokenFixture(profile);
+    handlers.set(`get ${tokenBase}`, () =>
+      ok({
+        items: [{ ...tokenMetadata, token: 'list-secret-fixture' }],
+        total: 1,
+        page: 1,
+        page_size: 20,
+      }),
+    );
+    await screen.findByText('client.fixture · 未撤销');
+    expect(screen.queryByRole('button', { name: '签发 Token' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '撤销此 Token' })).toBeNull();
+    expect(
+      JSON.stringify(
+        application.queries.getQueryData(['identity', 'tokens', id, 1]),
+      ),
+    ).not.toContain('list-secret-fixture');
+  });
+  it('requires explicit minimal scope and bounded expiry before issuing', async () => {
+    const { user, calls } = tokenFixture();
+    await user.click(await screen.findByRole('button', { name: '签发 Token' }));
+    await user.type(screen.getByLabelText('Token 名称'), 'client.fixture');
+    await user.click(screen.getByRole('button', { name: '确认签发' }));
+    await screen.findByText('请明确选择最小访问权限');
+    await user.click(screen.getByLabelText('读取自身资料'));
+    await user.clear(screen.getByLabelText('有效期（天）'));
+    await user.type(screen.getByLabelText('有效期（天）'), '91');
+    await user.click(screen.getByRole('button', { name: '确认签发' }));
+    await screen.findByText('有效期最多90天');
+    expect(
+      calls.filter((call) => call.method === 'post' && call.url === tokenBase),
+    ).toHaveLength(0);
+  });
+  it('delivers a masked token once without query/mutation or browser storage', async () => {
+    const { user, calls, application } = tokenFixture();
+    await fillToken(user);
+    await user.click(screen.getByRole('button', { name: '确认签发' }));
+    const input = (await screen.findByLabelText(
+      'API Token 原文',
+    )) as HTMLInputElement;
+    expect(input.type).toBe('password');
+    expect(input.value).toBe(apiToken);
+    const request = calls.find(
+      (call) => call.method === 'post' && call.url === tokenBase,
+    );
+    expect(JSON.parse(request?.data as string)).toEqual({
+      name: 'client.fixture',
+      expires_in_days: 30,
+      scopes: ['profile.read'],
+    });
+    expect(request?.headers.get('Authorization')).toBe(
+      'Bearer jwt-test-fixture',
+    );
+    expect(application.queries.getMutationCache().getAll()).toHaveLength(0);
+    expect(
+      JSON.stringify(
+        application.queries
+          .getQueryCache()
+          .getAll()
+          .map((q) => q.state.data),
+      ),
+    ).not.toContain(apiToken);
+    expect(JSON.stringify(localStorage)).not.toContain(apiToken);
+    expect(JSON.stringify(sessionStorage)).not.toContain(apiToken);
+    await user.click(screen.getByRole('button', { name: '显示 Token' }));
+    expect(input.type).toBe('text');
+    await user.click(
+      screen.getByRole('button', { name: '完成并清除 Token 原文' }),
+    );
+    await screen.findByRole('heading', { name: 'Token 列表' });
+    expect(screen.queryByLabelText('API Token 原文')).toBeNull();
+  });
+  it('clears one-time delivery when navigating away and does not recover it', async () => {
+    const { user } = tokenFixture();
+    await fillToken(user);
+    await user.click(screen.getByRole('button', { name: '确认签发' }));
+    await screen.findByLabelText('API Token 原文');
+    await user.click(screen.getByRole('link', { name: '个人资料' }));
+    await screen.findByRole('heading', { name: '个人资料' });
+    await user.click(screen.getByRole('link', { name: 'API Token' }));
+    await screen.findByRole('heading', { name: 'Token 列表' });
+    expect(screen.queryByLabelText('API Token 原文')).toBeNull();
+  });
+  it.each(['missing', 'foreign', 'extra-scope', 'network'])(
+    'stops unknown %s issuance without automatic resend',
+    async (kind) => {
+      const { user, handlers, calls } = tokenFixture();
+      handlers.set(`post ${tokenBase}`, () => {
+        if (kind === 'network') throw new ApiError(0, 'NETWORK_UNAVAILABLE');
+        return {
+          status: 201,
+          data: {
+            ...tokenMetadata,
+            token: kind === 'missing' ? undefined : apiToken,
+            user_id: kind === 'foreign' ? memberId : id,
+            scopes:
+              kind === 'extra-scope'
+                ? ['profile.read', 'user.create']
+                : ['profile.read'],
+          },
+        };
+      });
+      await fillToken(user);
+      await user.click(screen.getByRole('button', { name: '确认签发' }));
+      await screen.findByRole('heading', { name: '签发结果尚未确认' });
+      expect(screen.queryByLabelText('API Token 原文')).toBeNull();
+      expect(screen.queryByRole('button', { name: '确认签发' })).toBeNull();
+      expect(
+        calls.filter(
+          (call) => call.method === 'post' && call.url === tokenBase,
+        ),
+      ).toHaveLength(1);
+      await user.click(screen.getByRole('button', { name: '核对 Token 列表' }));
+      await screen.findByRole('heading', { name: 'Token 列表' });
+    },
+  );
+  it('allows only one pending issuance and ignores its response after local logout', async () => {
+    const { handlers, user, calls, application } = tokenFixture();
+    let resolve!: (reply: Reply) => void;
+    handlers.set(
+      `post ${tokenBase}`,
+      () =>
+        new Promise<Reply>((done) => {
+          resolve = done;
+        }),
+    );
+    await fillToken(user);
+    await user.dblClick(screen.getByRole('button', { name: '确认签发' }));
+    await waitFor(() =>
+      expect(
+        calls.filter(
+          (call) => call.method === 'post' && call.url === tokenBase,
+        ),
+      ).toHaveLength(1),
+    );
+    act(() => {
+      application.session.clear();
+    });
+    await screen.findByRole('heading', { name: '登录工作空间' });
+    await act(async () => {
+      resolve({ status: 201, data: { ...tokenMetadata, token: apiToken } });
+    });
+    expect(screen.queryByLabelText('API Token 原文')).toBeNull();
+    expect(application.queries.getMutationCache().getAll()).toHaveLength(0);
+  });
+  it('requires confirmation and revokes the exact owner token without ending the JWT session', async () => {
+    const { user, handlers, calls, application } = tokenFixture();
+    await user.click(
+      await screen.findByRole('button', { name: '撤销此 Token' }),
+    );
+    expect(calls.filter((call) => call.method === 'delete')).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: '取消撤销 Token' }));
+    await user.click(screen.getByRole('button', { name: '撤销此 Token' }));
+    handlers.set(`delete ${tokenBase}/${tokenId}`, () => {
+      handlers.set(`get ${tokenBase}`, () =>
+        ok({
+          items: [{ ...tokenMetadata, revoked_at: tokenMetadata.created_at }],
+          total: 1,
+          page: 1,
+          page_size: 20,
+        }),
+      );
+      return ok({});
+    });
+    await user.click(screen.getByRole('button', { name: '确认撤销 Token' }));
+    await screen.findByText('client.fixture · 已撤销');
+    expect(calls.filter((call) => call.method === 'delete')[0]?.url).toBe(
+      `${tokenBase}/${tokenId}`,
+    );
+    expect(application.session.store.getState().status).toBe('authenticated');
+    expect(screen.queryByRole('button', { name: '撤销此 Token' })).toBeNull();
+  });
+  it('stops uncertain revocation until explicitly checking metadata', async () => {
+    const { user, handlers, calls } = tokenFixture();
+    handlers.set(`delete ${tokenBase}/${tokenId}`, () =>
+      denied(503, 'AUTH_UNAVAILABLE'),
+    );
+    await user.click(
+      await screen.findByRole('button', { name: '撤销此 Token' }),
+    );
+    await user.click(screen.getByRole('button', { name: '确认撤销 Token' }));
+    await screen.findByText(
+      '撤销结果尚未确认，请先刷新 Token 核对，不要重复提交。',
+    );
+    expect(screen.queryByRole('button', { name: '确认撤销 Token' })).toBeNull();
+    expect(calls.filter((call) => call.method === 'delete')).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: '刷新 Token 核对' }));
+    await screen.findByRole('button', { name: '撤销此 Token' });
+  });
+  it('rejects a list containing another owner rather than offering their token', async () => {
+    const { handlers } = tokenFixture();
+    handlers.set(`get ${tokenBase}`, () =>
+      ok({
+        items: [{ ...tokenMetadata, user_id: memberId }],
+        total: 1,
+        page: 1,
+        page_size: 20,
+      }),
+    );
+    await screen.findByText('未能确认服务返回的结果，请重新登录核对。');
+    expect(screen.queryByRole('button', { name: '撤销此 Token' })).toBeNull();
+  });
+  it('blocks other human tokens despite user visibility', async () => {
+    const profile: Profile = {
+      ...adminProfile,
+      actions: [...adminProfile.actions, 'token.read'],
+      ranges: { ...adminProfile.ranges, 'token.read': ['self', 'machine'] },
+    };
+    const { handlers, calls } = tokenFixture(
+      profile,
+      `/users/${memberId}/tokens`,
+      memberId,
+    );
+    handlers.set(`get /users/${memberId}`, () => ok(member));
+    await screen.findByText('该用户不在 Token 可见范围内。');
+    expect(calls.some((call) => call.url === `/users/${memberId}/tokens`)).toBe(
+      false,
+    );
+  });
+  it('delegates only to a machine and surfaces required server reauthentication', async () => {
+    const profile: Profile = {
+      ...adminProfile,
+      actions: [
+        ...adminProfile.actions,
+        'token.read',
+        'token.issue',
+        'token.revoke',
+      ],
+      ranges: {
+        ...adminProfile.ranges,
+        'token.read': ['self', 'machine'],
+        'token.issue': ['self', 'machine'],
+        'token.revoke': ['self', 'non_privileged'],
+      },
+    };
+    const { handlers, user, base, calls } = tokenFixture(
+      profile,
+      `/users/${memberId}/tokens`,
+      memberId,
+    );
+    handlers.set(`get /users/${memberId}`, () =>
+      ok({
+        ...member,
+        principal_type: 'machine',
+        role_code: 'api_user',
+        must_change_password: false,
+      }),
+    );
+    handlers.set(`post ${base}`, () => denied(403, 'AUTH_REAUTH_REQUIRED'));
+    await fillToken(user);
+    await user.click(screen.getByRole('button', { name: '确认签发' }));
+    await screen.findByText('请先验证当前密码，再继续操作。');
+    expect(
+      screen
+        .getAllByRole('link', { name: '个人资料' })
+        .every((link) => link.getAttribute('href') === '/account'),
+    ).toBe(true);
+    expect(
+      calls.filter((call) => call.method === 'post' && call.url === base),
+    ).toHaveLength(1);
+    expect(screen.queryByLabelText('API Token 原文')).toBeNull();
+  });
+  it('does not issue for a disabled machine', async () => {
+    const profile: Profile = {
+      ...adminProfile,
+      actions: [...adminProfile.actions, 'token.read', 'token.issue'],
+      ranges: {
+        ...adminProfile.ranges,
+        'token.read': ['self', 'machine'],
+        'token.issue': ['self', 'machine'],
+      },
+    };
+    const { handlers } = tokenFixture(
+      profile,
+      `/users/${memberId}/tokens`,
+      memberId,
+    );
+    handlers.set(`get /users/${memberId}`, () =>
+      ok({
+        ...member,
+        principal_type: 'machine',
+        role_code: 'api_user',
+        status: 'disabled',
+      }),
+    );
+    await screen.findByRole('heading', { name: 'Token 列表' });
+    expect(screen.queryByRole('button', { name: '签发 Token' })).toBeNull();
+  });
+  it('paginates token metadata with explicit bounded reads', async () => {
+    const { handlers, calls, user } = tokenFixture();
+    let page = 1;
+    handlers.set(`get ${tokenBase}`, () =>
+      ok({ items: [], total: 21, page, page_size: 20 }),
+    );
+    await screen.findByText('第1页 · 共21项');
+    page = 2;
+    await user.click(screen.getByRole('button', { name: '下一页' }));
+    await screen.findByText('第2页 · 共21项');
+    expect(
+      calls.filter((call) => call.url === tokenBase).at(-1)?.params,
+    ).toEqual({ page: 2, page_size: 20 });
+    expect(
+      (screen.getByRole('button', { name: '下一页' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+  it.each([
+    { ...auditProfile, role: 'admin' as const },
+    { ...auditProfile, actions: baseProfile.actions },
+    {
+      ...auditProfile,
+      ranges: { ...auditProfile.ranges, 'audit.read': ['self' as const] },
+    },
+  ])(
+    'denies audit without the complete privileged action/range contract',
+    async (profile) => {
+      const { calls } = fixture({ restored: true, path: '/audit', profile });
+      await screen.findByText(
+        '仅有全局审计查看权限的超级管理员可查看安全审计。',
+      );
+      expect(calls.some((call) => call.url === '/security/audit-events')).toBe(
+        false,
+      );
+      expect(screen.queryByRole('link', { name: '安全审计' })).toBeNull();
+    },
+  );
+  it('renders only audit metadata, strips details and performs no audit writes', async () => {
+    const { handlers, application, calls } = fixture({
+      restored: true,
+      path: '/audit',
+      profile: auditProfile,
+    });
+    handlers.set('get /security/audit-events', () =>
+      ok({
+        items: [{ ...auditEvent, details: { token: 'audit-secret-fixture' } }],
+        total: 1,
+        page: 1,
+        page_size: 20,
+      }),
+    );
+    await screen.findByText('token.issue · success');
+    expect(
+      JSON.stringify(
+        application.queries.getQueryData(['identity', 'audit', 1]),
+      ),
+    ).not.toContain('audit-secret-fixture');
+    expect(
+      calls
+        .filter((call) => call.url === '/security/audit-events')
+        .every((call) => call.method === 'get'),
+    ).toBe(true);
+    expect(screen.queryByRole('button', { name: /删除|修改|导出/ })).toBeNull();
+  });
+  it('hides stale audit records on a failed refresh and recovers only explicitly', async () => {
+    const { handlers, user, calls } = fixture({
+      restored: true,
+      path: '/audit',
+      profile: auditProfile,
+    });
+    handlers.set('get /security/audit-events', () =>
+      ok({ items: [auditEvent], total: 1, page: 1, page_size: 20 }),
+    );
+    await screen.findByText('token.issue · success');
+    handlers.set('get /security/audit-events', () =>
+      denied(403, 'AUTH_FORBIDDEN'),
+    );
+    await user.click(screen.getByRole('button', { name: '刷新审计' }));
+    await screen.findByText('当前账号没有执行此操作的权限。');
+    expect(screen.queryByText('token.issue · success')).toBeNull();
+    const attempts = calls.filter(
+      (call) => call.url === '/security/audit-events',
+    ).length;
+    handlers.set('get /security/audit-events', () =>
+      ok({ items: [], total: 0, page: 1, page_size: 20 }),
+    );
+    await user.click(screen.getByRole('button', { name: '刷新审计' }));
+    await screen.findByText('当前页没有审计记录。');
+    expect(
+      calls.filter((call) => call.url === '/security/audit-events'),
+    ).toHaveLength(attempts + 1);
+  });
 });
 
 async function fillLogin(user: ReturnType<typeof userEvent.setup>) {
