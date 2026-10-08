@@ -57,9 +57,13 @@ export const createUserForm = z.object({
     ),
   role_code: roleCode,
 });
-export function visibleTarget(profile: Profile, target: UserMetadata) {
-  if (!hasScope(profile, 'user.read')) return false;
-  const scopes = profile.ranges['user.read'] ?? [];
+export function visibleTarget(
+  profile: Profile,
+  target: Pick<UserMetadata, 'id' | 'principal_type' | 'role_code'>,
+  action = 'user.read',
+) {
+  if (!hasScope(profile, action)) return false;
+  const scopes = profile.ranges[action] ?? [];
   return (
     scopes.includes('all') ||
     (scopes.includes('self') && profile.id === target.id) ||
@@ -68,9 +72,13 @@ export function visibleTarget(profile: Profile, target: UserMetadata) {
     (scopes.includes('machine') && target.principal_type === 'machine')
   );
 }
-export function assignableRoles(profile: Profile, roles: RoleSummary[]) {
-  if (!hasScope(profile, 'user.create')) return [];
-  const scopes = profile.ranges['user.create'] ?? [];
+export function assignableRoles(
+  profile: Profile,
+  roles: RoleSummary[],
+  action = 'user.create',
+) {
+  if (!hasScope(profile, action)) return [];
+  const scopes = profile.ranges[action] ?? [];
   return roles.filter(
     (role) =>
       role.assignable &&
@@ -82,3 +90,31 @@ export function assignableRoles(profile: Profile, roles: RoleSummary[]) {
           ['user', 'api_user'].includes(role.code))),
   );
 }
+
+export const changedUserSchema = userSchema
+  .extend({
+    temporary_password: z.string().min(15).max(128).optional(),
+    password_expires_at: instant.optional(),
+  })
+  .refine(
+    (value) =>
+      Boolean(value.temporary_password) === Boolean(value.password_expires_at),
+  );
+export const sessionPageSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        created_at: instant,
+        last_refreshed_at: instant,
+        idle_expires_at: instant,
+        absolute_expires_at: instant,
+        revoked_at: instant.nullable(),
+        is_current: z.boolean(),
+      }),
+    )
+    .max(100),
+  total: z.number().int().nonnegative(),
+  page: z.number().int().positive(),
+  page_size: z.number().int().min(1).max(100),
+});

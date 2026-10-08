@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { publicError } from '@/features/auth/feedback';
 import { roleLabels, type Profile } from '@/features/auth/profile';
 import { hasScope, userSchema, visibleTarget } from './contracts';
+import { UserActions } from './user-actions';
 
 export function UserPage() {
   const profile = useOutletContext<Profile>();
@@ -63,37 +64,60 @@ export function UserPage() {
           该用户不在可见范围内。
         </p>
       ) : (
-        <section className="panel">
-          <p className="eyebrow">用户详情</p>
-          <h1 className="break-all text-3xl font-semibold">
-            {target.data.display_name}
-          </h1>
-          <dl className="mt-6 grid gap-6 text-sm sm:grid-cols-2">
-            {[
-              ['账号', target.data.username],
-              ['角色', roleLabels[target.data.role_code]],
-              [
-                '主体类型',
-                target.data.principal_type === 'human' ? '团队成员' : 'API用户',
-              ],
-              ['状态', target.data.status === 'active' ? '正常' : '已禁用'],
-              [
-                '密码状态',
-                target.data.principal_type === 'machine'
-                  ? '不使用登录密码'
-                  : target.data.must_change_password
-                    ? '临时密码，待修改'
-                    : '已设置',
-              ],
-              ['创建时间（UTC）', target.data.created_at],
-            ].map(([label, value]) => (
-              <div key={label}>
-                <dt className="text-xs text-muted-foreground">{label}</dt>
-                <dd className="mt-2 break-all">{value}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
+        <>
+          <section className="panel">
+            <p className="eyebrow">用户详情</p>
+            <h1 className="break-all text-3xl font-semibold">
+              {target.data.display_name}
+            </h1>
+            <dl className="mt-6 grid gap-6 text-sm sm:grid-cols-2">
+              {[
+                ['账号', target.data.username],
+                ['角色', roleLabels[target.data.role_code]],
+                [
+                  '主体类型',
+                  target.data.principal_type === 'human'
+                    ? '团队成员'
+                    : 'API用户',
+                ],
+                ['状态', target.data.status === 'active' ? '正常' : '已禁用'],
+                [
+                  '密码状态',
+                  target.data.principal_type === 'machine'
+                    ? '不使用登录密码'
+                    : target.data.must_change_password
+                      ? '临时密码，待修改'
+                      : '已设置',
+                ],
+                ['创建时间（UTC）', target.data.created_at],
+              ].map(([label, value]) => (
+                <div key={label}>
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd className="mt-2 break-all">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+          {visibleTarget(profile, target.data, 'session.read') && (
+            <Link
+              to={`/users/${target.data.id}/sessions`}
+              className="inline-block text-sm underline"
+            >
+              查看用户会话
+            </Link>
+          )}
+          {(visibleTarget(profile, target.data, 'user.status.update') ||
+            visibleTarget(profile, target.data, 'user.role.update') ||
+            (target.data.id !== profile.id &&
+              target.data.principal_type === 'human' &&
+              visibleTarget(profile, target.data, 'user.password.reset'))) && (
+            <UserActions
+              key={target.data.id}
+              profile={profile}
+              target={target.data}
+            />
+          )}
+        </>
       )}
     </main>
   );

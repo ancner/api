@@ -174,6 +174,518 @@ async function fillCreate(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText('显示名称'), '新成员');
 }
 
+const lifecycleProfile: Profile = {
+  ...adminProfile,
+  actions: [
+    ...adminProfile.actions,
+    'user.status.update',
+    'user.role.update',
+    'user.password.reset',
+    'session.read',
+  ],
+  ranges: {
+    ...adminProfile.ranges,
+    'user.status.update': ['non_privileged'],
+    'user.role.update': ['non_privileged'],
+    'user.password.reset': ['non_privileged'],
+    'session.read': ['self', 'non_privileged'],
+    'session.revoke': ['self', 'non_privileged'],
+  },
+};
+function lifecycleFixture(profile = lifecycleProfile, initial = member) {
+  const value = usersFixture(profile, `/users/${initial.id}`);
+  let metadata = initial;
+  value.handlers.set(`get /users/${initial.id}`, () => ok(metadata));
+  return {
+    ...value,
+    update: (next: typeof member) => {
+      metadata = next;
+    },
+  };
+}
+const sid = '00000000-0000-4000-8000-000000000003';
+const sessionItem = {
+  id: sid,
+  created_at: '2026-10-08T00:00:00+00:00',
+  last_refreshed_at: '2026-10-08T00:00:00+00:00',
+  idle_expires_at: '2026-10-09T00:00:00+00:00',
+  absolute_expires_at: '2026-10-15T00:00:00+00:00',
+  revoked_at: null,
+  is_current: false,
+};
+const ownSessionsProfile: Profile = {
+  ...baseProfile,
+  actions: [...baseProfile.actions, 'session.read'],
+  ranges: { ...baseProfile.ranges, 'session.read': ['self'] },
+};
+function sessionsFixture(current = false, managed = false) {
+  const value = managed
+    ? usersFixture(lifecycleProfile, `/users/${memberId}/sessions`)
+    : fixture({
+        restored: true,
+        path: '/sessions',
+        profile: ownSessionsProfile,
+      });
+  const base = managed ? `/users/${memberId}/sessions` : '/me/sessions';
+  value.handlers.set(`get ${base}`, () =>
+    ok({
+      items: [{ ...sessionItem, is_current: current }],
+      total: 1,
+      page: 1,
+      page_size: 20,
+    }),
+  );
+  return { ...value, base };
+}
+
+describe('user lifecycle and login sessions', () => {
+  it('does not let a canceled self mutation clear a newly established login', async () => {
+    const profile: Profile = {
+      ...lifecycleProfile,
+      role: 'super_admin',
+      ranges: {
+        ...lifecycleProfile.ranges,
+        'user.read': ['all'],
+        'user.role.update': ['all'],
+      },
+    };
+    const { handlers, user, application } = lifecycleFixture(profile, {
+      ...member,
+      id,
+      role_code: 'super_admin',
+    });
+    let resolve!: (reply: Reply) => void;
+    handlers.set(
+      `put /users/${id}/role`,
+      () =>
+        new Promise<Reply>((done) => {
+          resolve = done;
+        }),
+    );
+    await user.click(await screen.findByRole('button', { name: '调整角色' }));
+    await user.click(screen.getByRole('button', { name: '确认执行' }));
+    await act(async () => {
+      application.session.clear();
+      await application.session.login(
+        'fresh.fixture',
+        'fresh-password-fixture',
+      );
+      resolve(ok({ ...member, id, role_code: 'user' }));
+    });
+    await waitFor(() =>
+      expect(application.session.store.getState().status).toBe('authenticated'),
+    );
+    expect(
+      screen.queryByText(
+        '账号修改结果尚未确认，请重新登录核对，不要重复提交。',
+      ),
+    ).toBeNull();
+  });
+  it('keeps session pagination explicit and uses bounded page parameters', async () => {
+    const { handlers, user, calls, base } = sessionsFixture();
+    handlers.set(`get ${base}`, () => {
+      const page = Number(calls.at(-1)?.params?.page ?? 1);
+      return ok({
+        items: page === 1 ? [sessionItem] : [],
+        total: 21,
+        page,
+        page_size: 20,
+      });
+    });
+    await screen.findByText('第1页 · 共21项');
+    await user.click(screen.getByRole('button', { name: '下一页' }));
+    await screen.findByText('第2页 · 共21项');
+    expect(
+      screen.getByRole('button', { name: '下一页' }).hasAttribute('disabled'),
+    ).toBe(true);
+    expect(calls.filter((call) => call.url === base).at(-1)?.params).toEqual({
+      page: 2,
+      page_size: 20,
+    });
+  });
+  it('enables a disabled account without claiming old credentials are restored', async () => {
+    const { handlers, user, calls, update } = lifecycleFixture(
+      lifecycleProfile,
+      { ...member, status: 'disabled' },
+    );
+    handlers.set(`put /users/${memberId}/status`, () => {
+      update(member);
+      return ok(member);
+    });
+    await user.click(await screen.findByRole('button', { name: '启用用户' }));
+    await user.click(screen.getByRole('button', { name: '确认执行' }));
+    await screen.findByRole('button', { name: '禁用用户' });
+    expect(
+      JSON.parse(calls.find((call) => call.method === 'put')?.data as string),
+    ).toEqual({ status: 'active' });
+  });
+  it('treats a reset response missing its secret as uncertain without resubmitting', async () => {
+    const { handlers, user, calls } = lifecycleFixture();
+    handlers.set(`post /users/${memberId}/password-reset`, () => ok(member));
+    await user.click(await screen.findByRole('button', { name: '重置密码' }));
+    await user.click(screen.getByRole('button', { name: '确认执行' }));
+    await screen.findByRole('heading', { name: '修改结果尚未确认' });
+    expect(
+      calls.filter((call) => call.url?.endsWith('/password-reset')),
+    ).toHaveLength(1);
+    expect(screen.queryByLabelText('新临时密码')).toBeNull();
+  });
+  it('discards a pending reset response after local identity has ended', async () => {
+    const { handlers, user, calls, application } = lifecycleFixture();
+    let resolve!: (reply: Reply) => void;
+    handlers.set(
+      `post /users/${memberId}/password-reset`,
+      () =>
+        new Promise<Reply>((done) => {
+          resolve = done;
+        }),
+    );
+    await user.click(await screen.findByRole('button', { name: '重置密码' }));
+    await user.click(screen.getByRole('button', { name: '确认执行' }));
+    await user.click(screen.getByRole('button', { name: '正在处理…' }));
+    await act(async () => {
+      application.session.clear();
+      resolve(
+        ok({
+          ...member,
+          temporary_password: 'late-reset-fixture',
+          password_expires_at: '2026-10-09T00:00:00+00:00',
+        }),
+      );
+    });
+    await screen.findByRole('heading', { name: '登录工作空间' });
+    expect(screen.queryByLabelText('新临时密码')).toBeNull();
+    expect(
+      calls.filter((call) => call.url?.endsWith('/password-reset')),
+    ).toHaveLength(1);
+  });
+  it('uses the managed current-session path with CSRF and clears local identity', async () => {
+    const profile: Profile = {
+      ...ownSessionsProfile,
+      actions: [...ownSessionsProfile.actions, 'user.read'],
+      ranges: { ...ownSessionsProfile.ranges, 'user.read': ['self'] },
+    };
+    const { handlers, user, calls, application } = usersFixture(
+      profile,
+      `/users/${id}/sessions`,
+    );
+    handlers.set(`get /users/${id}`, () => ok({ ...member, id }));
+    handlers.set(`get /users/${id}/sessions`, () =>
+      ok({
+        items: [{ ...sessionItem, is_current: true }],
+        total: 1,
+        page: 1,
+        page_size: 20,
+      }),
+    );
+    await user.click(
+      await screen.findByRole('button', { name: '撤销当前登录' }),
+    );
+    await user.click(screen.getByRole('button', { name: '确认撤销' }));
+    await screen.findByRole('heading', { name: '登录工作空间' });
+    const write = calls.find((call) => call.method === 'delete');
+    expect(write?.url).toBe(`/users/${id}/sessions/${sid}`);
+    expect(write?.headers.get('X-CSRF-Token')).toBe('csrf-test');
+    expect(application.session.store.getState().status).toBe('anonymous');
+  });
+  it('requires explicit confirmation and sends only the status field', async () => {
+    const value = lifecycleFixture();
+    const { user, calls, handlers, update } = value;
+    handlers.set(`put /users/${memberId}/status`, () => {
+      const next = { ...member, status: 'disabled' };
+      update(next);
+      return ok(next);
+    });
+    await user.click(await screen.findByRole('button', { name: '禁用用户' }));
+    expect(calls.some((call) => call.method === 'put')).toBe(false);
+    await user.click(screen.getByRole('button', { name: '确认执行' }));
+    await screen.findByRole('button', { name: '启用用户' });
+    const write = calls.find((call) => call.method === 'put');
+    expect(JSON.parse(write?.data as string)).toEqual({ status: 'disabled' });
+  });
+  it('lets users cancel a dangerous operation without writing', async () => {
+    const { user, calls } = lifecycleFixture();
+    await user.click(await screen.findByRole('button', { name: '禁用用户' }));
+    await user.click(screen.getByRole('button', { name: '取消操作' }));
+    expect(calls.some((call) => call.method === 'put')).toBe(false);
+  });
+  it('does not expose administrator self mutation outside nonprivileged scope', async () => {
+    const { calls } = lifecycleFixture(lifecycleProfile, {
+      ...member,
+      id,
+      role_code: 'admin',
+    });
+    await screen.findByRole('heading', { name: '测试成员' });
+    expect(screen.queryByRole('button', { name: '禁用用户' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '调整角色' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '重置密码' })).toBeNull();
+    expect(calls.some((call) => call.method === 'put')).toBe(false);
+  });
+  it('handles last administrator conflicts without changing metadata or retrying', async () => {
+    const profile: Profile = {
+      ...lifecycleProfile,
+      role: 'super_admin',
+      ranges: Object.fromEntries(
+        lifecycleProfile.actions.map((action) => [
+          action,
+          action.startsWith('user.') || action.startsWith('session.')
+            ? ['all']
+            : (lifecycleProfile.ranges[action] ?? []),
+        ]),
+      ),
+    };
+    const { handlers, user, calls } = lifecycleFixture(profile, {
+      ...member,
+      role_code: 'super_admin',
+      must_change_password: false,
+    });
+    handlers.set(`put /users/${memberId}/status`, () =>
+      denied(409, 'LAST_ADMIN_REQUIRED'),
+    );
+    await user.click(await screen.findByRole('button', { name: '禁用用户' }));
+    await user.click(screen.getByRole('button', { name: '确认执行' }));
+    await screen.findByText('必须保留至少一位可用超级管理员。');
+    expect(calls.filter((call) => call.method === 'put')).toHaveLength(1);
+  });
+  it('shows recent password verification rejection for reset and does not cache a password', async () => {
+    const { handlers, user, calls, application } = lifecycleFixture();
+    handlers.set(`post /users/${memberId}/password-reset`, () =>
+      denied(403, 'AUTH_REAUTH_REQUIRED'),
+    );
+    await user.click(await screen.findByRole('button', { name: '重置密码' }));
+    await user.click(screen.getByRole('button', { name: '确认执行' }));
+    await screen.findByText('请先验证当前密码，再继续操作。');
+    expect(
+      calls.filter((call) => call.url?.endsWith('/password-reset')),
+    ).toHaveLength(1);
+    expect(application.queries.getMutationCache().getAll()).toHaveLength(0);
+  });
+  it('delivers a reset password only locally and clears it before metadata reload', async () => {
+    const { handlers, user, calls, application } = lifecycleFixture();
+    handlers.set(`post /users/${memberId}/password-reset`, () =>
+      ok({
+        ...member,
+        temporary_password: 'reset-secret-fixture',
+        password_expires_at: '2026-10-09T00:00:00+00:00',
+      }),
+    );
+    await user.click(await screen.findByRole('button', { name: '重置密码' }));
+    await user.click(screen.getByRole('button', { name: '确认执行' }));
+    await screen.findByRole('heading', { name: '临时密码已生成' });
+    expect((screen.getByLabelText('新临时密码') as HTMLInputElement).type).toBe(
+      'password',
+    );
+    expect(
+      JSON.stringify(
+        application.queries
+          .getQueryCache()
+          .getAll()
+          .map((item) => item.state.data),
+      ),
+    ).not.toContain('reset-secret-fixture');
+    expect(
+      JSON.parse(
+        calls.find((call) => call.url?.endsWith('/password-reset'))
+          ?.data as string,
+      ),
+    ).toEqual({});
+    await user.click(screen.getByRole('button', { name: '完成并清除新密码' }));
+    await waitFor(() =>
+      expect(screen.queryByLabelText('新临时密码')).toBeNull(),
+    );
+  });
+  it('converts a human to a machine with a controlled role and no password', async () => {
+    const { handlers, user, calls, update } = lifecycleFixture();
+    handlers.set(`put /users/${memberId}/role`, () => {
+      const next = {
+        ...member,
+        role_code: 'api_user',
+        principal_type: 'machine',
+        must_change_password: false,
+      };
+      update(next);
+      return ok(next);
+    });
+    await user.click(await screen.findByRole('button', { name: '调整角色' }));
+    expect(
+      screen.getAllByRole('option').map((option) => option.textContent),
+    ).toEqual(['API用户']);
+    await user.click(screen.getByRole('button', { name: '确认执行' }));
+    await screen.findByText('不使用登录密码');
+    expect(
+      JSON.parse(calls.find((call) => call.method === 'put')?.data as string),
+    ).toEqual({ role_code: 'api_user' });
+    expect(screen.queryByRole('button', { name: '重置密码' })).toBeNull();
+  });
+  it('requires a one-time password when converting a machine to a human', async () => {
+    const { handlers, user } = lifecycleFixture(lifecycleProfile, {
+      ...member,
+      role_code: 'api_user',
+      principal_type: 'machine',
+      must_change_password: false,
+    });
+    handlers.set(`put /users/${memberId}/role`, () =>
+      ok({
+        ...member,
+        temporary_password: 'converted-secret-fixture',
+        password_expires_at: '2026-10-09T00:00:00+00:00',
+      }),
+    );
+    await user.click(await screen.findByRole('button', { name: '调整角色' }));
+    await user.click(screen.getByRole('button', { name: '确认执行' }));
+    await screen.findByRole('heading', { name: '临时密码已生成' });
+  });
+  it('stops an unknown reset and verifies only metadata without resending', async () => {
+    const { handlers, user, calls } = lifecycleFixture();
+    handlers.set(`post /users/${memberId}/password-reset`, () =>
+      denied(503, 'AUTH_UNAVAILABLE'),
+    );
+    await user.click(await screen.findByRole('button', { name: '重置密码' }));
+    await user.click(screen.getByRole('button', { name: '确认执行' }));
+    await screen.findByRole('heading', { name: '修改结果尚未确认' });
+    expect(screen.queryByRole('button', { name: '确认执行' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '刷新资料核对' }));
+    await screen.findByRole('button', { name: '重置密码' });
+    expect(
+      calls.filter((call) => call.url?.endsWith('/password-reset')),
+    ).toHaveLength(1);
+  });
+  it('clears local identity after a successful self role change', async () => {
+    const profile: Profile = {
+      ...lifecycleProfile,
+      role: 'super_admin',
+      ranges: Object.fromEntries(
+        lifecycleProfile.actions.map((action) => [
+          action,
+          action.startsWith('user.') || action.startsWith('session.')
+            ? ['all']
+            : (lifecycleProfile.ranges[action] ?? []),
+        ]),
+      ),
+    };
+    const { handlers, user, application } = lifecycleFixture(profile, {
+      ...member,
+      id,
+      role_code: 'super_admin',
+    });
+    handlers.set(`put /users/${id}/role`, () =>
+      ok({ ...member, id, role_code: 'user' }),
+    );
+    await user.click(await screen.findByRole('button', { name: '调整角色' }));
+    await user.click(screen.getByRole('button', { name: '确认执行' }));
+    await screen.findByRole('heading', { name: '登录工作空间' });
+    expect(application.session.store.getState().status).toBe('anonymous');
+    await screen.findByText('当前账号资料已变更，请重新登录核对权限。');
+  });
+  it('rejects session reading before a request when scope is absent', async () => {
+    const { calls } = fixture({
+      restored: true,
+      path: '/sessions',
+      profile: baseProfile,
+    });
+    await screen.findByText('当前账号没有会话查看权限。');
+    expect(calls.some((call) => call.url === '/me/sessions')).toBe(false);
+  });
+  it('revokes current login with CSRF and clears all local identity', async () => {
+    const { user, calls, application } = sessionsFixture(true);
+    await user.click(
+      await screen.findByRole('button', { name: '撤销当前登录' }),
+    );
+    await user.click(screen.getByRole('button', { name: '确认撤销' }));
+    await screen.findByRole('heading', { name: '登录工作空间' });
+    const write = calls.find((call) => call.method === 'delete');
+    expect(write?.url).toBe(`/me/sessions/${sid}`);
+    expect(write?.headers.get('X-CSRF-Token')).toBe('csrf-test');
+    expect(application.session.store.getState().status).toBe('anonymous');
+    expect(
+      application.queries.getQueryData(['identity', 'me']),
+    ).toBeUndefined();
+  });
+  it('clears current login on an unknown revocation result without automatic retry', async () => {
+    const { user, handlers, calls, application } = sessionsFixture(true);
+    handlers.set(`delete /me/sessions/${sid}`, () =>
+      denied(503, 'AUTH_UNAVAILABLE'),
+    );
+    await user.click(
+      await screen.findByRole('button', { name: '撤销当前登录' }),
+    );
+    await user.click(screen.getByRole('button', { name: '确认撤销' }));
+    await screen.findByRole('heading', { name: '登录工作空间' });
+    await screen.findByText(
+      '当前会话撤销结果尚未确认，本机登录已清除，请重新登录核对。',
+    );
+    expect(application.session.store.getState().status).toBe('anonymous');
+    expect(calls.filter((call) => call.method === 'delete')).toHaveLength(1);
+  });
+  it('revokes another login without CSRF or logging out the actor', async () => {
+    const { user, calls, handlers, application, base } = sessionsFixture(
+      false,
+      true,
+    );
+    handlers.set(`delete ${base}/${sid}`, () => {
+      handlers.set(`get ${base}`, () =>
+        ok({
+          items: [{ ...sessionItem, revoked_at: '2026-10-08T01:00:00+00:00' }],
+          total: 1,
+          page: 1,
+          page_size: 20,
+        }),
+      );
+      return ok({});
+    });
+    await user.click(await screen.findByRole('button', { name: '撤销此登录' }));
+    await user.click(screen.getByRole('button', { name: '确认撤销' }));
+    await screen.findByText('其他登录 · 已撤销');
+    const write = calls.find((call) => call.method === 'delete');
+    expect(write?.url).toBe(`${base}/${sid}`);
+    expect(write?.headers.get('X-CSRF-Token')).toBeUndefined();
+    expect(application.session.store.getState().status).toBe('authenticated');
+  });
+  it('stops uncertain other-session revocation until explicit read verification', async () => {
+    const { user, handlers, calls, base } = sessionsFixture();
+    handlers.set(`delete ${base}/${sid}`, () =>
+      denied(503, 'AUTH_UNAVAILABLE'),
+    );
+    await user.click(await screen.findByRole('button', { name: '撤销此登录' }));
+    await user.click(screen.getByRole('button', { name: '确认撤销' }));
+    await screen.findByText(
+      '撤销结果尚未确认，请先刷新会话核对，不要重复提交。',
+    );
+    expect(screen.queryByRole('button', { name: '确认撤销' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '刷新会话核对' }));
+    expect(calls.filter((call) => call.method === 'delete')).toHaveLength(1);
+  });
+  it('never offers revoke for already-revoked entries', async () => {
+    const { handlers, base } = sessionsFixture();
+    handlers.set(`get ${base}`, () =>
+      ok({
+        items: [{ ...sessionItem, revoked_at: '2026-10-08T01:00:00+00:00' }],
+        total: 1,
+        page: 1,
+        page_size: 20,
+      }),
+    );
+    await screen.findByText('其他登录 · 已撤销');
+    expect(screen.queryByRole('button', { name: '撤销此登录' })).toBeNull();
+  });
+  it('denies metadata outside managed session range without fetching sessions', async () => {
+    const { handlers, calls } = sessionsFixture(false, true);
+    handlers.set(`get /users/${memberId}`, () =>
+      ok({ ...member, role_code: 'super_admin' }),
+    );
+    await screen.findByText('该用户不在会话可见范围内。');
+    expect(
+      calls.some((call) => call.url === `/users/${memberId}/sessions`),
+    ).toBe(false);
+  });
+  it('rejects a foreign current-session marker rather than clearing actor credentials', async () => {
+    const { application } = sessionsFixture(true, true);
+    await screen.findByText('未能确认服务返回的结果，请重新登录核对。');
+    expect(application.session.store.getState().status).toBe('authenticated');
+    expect(screen.queryByRole('button', { name: '撤销当前登录' })).toBeNull();
+  });
+});
+
 describe('user management interactions', () => {
   it('validates creation fields before submitting', async () => {
     const { user, calls } = usersFixture();

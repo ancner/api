@@ -21,6 +21,12 @@ const UsersPage = lazy(async () => ({
 const UserPage = lazy(async () => ({
   default: (await import('@/features/identity/user-page')).UserPage,
 }));
+const SessionsPage = lazy(async () => ({
+  default: (await import('@/features/identity/sessions-page')).SessionsPage,
+}));
+const UserSessionsPage = lazy(async () => ({
+  default: (await import('@/features/identity/sessions-page')).UserSessionsPage,
+}));
 
 function ApplicationRoutes() {
   const { ready } = useApplication();
@@ -40,6 +46,8 @@ function ApplicationRoutes() {
         <Route path="/password" element={<PasswordPage />} />
         <Route path="/users" element={<UsersPage />} />
         <Route path="/users/:id" element={<UserPage />} />
+        <Route path="/sessions" element={<SessionsPage />} />
+        <Route path="/users/:id/sessions" element={<UserSessionsPage />} />
         <Route path="*" element={<Navigate to="/account" replace />} />
       </Route>
     </Routes>

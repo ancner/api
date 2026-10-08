@@ -76,6 +76,23 @@ export function ProtectedArea() {
           </NavLink>
           {!required &&
             profile.data?.principal_type === 'human' &&
+            hasScope(profile.data, 'session.read') &&
+            profile.data.ranges['session.read']?.some((scope) =>
+              ['self', 'all'].includes(scope),
+            ) && (
+              <NavLink
+                to="/sessions"
+                className="nav-item"
+                aria-disabled={busy || ending}
+                onClick={(event) => {
+                  if (busy || ending) event.preventDefault();
+                }}
+              >
+                登录会话
+              </NavLink>
+            )}
+          {!required &&
+            profile.data?.principal_type === 'human' &&
             hasScope(profile.data, 'user.read') && (
               <NavLink
                 to="/users"
