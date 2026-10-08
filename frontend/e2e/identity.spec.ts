@@ -77,6 +77,195 @@ test('B01-BASE real HTTPS login refresh and logout', async ({
   expect(refreshes).toBe(1);
 });
 
+test('B10-MACHINE delegated token status and audit lifecycle', async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(120_000);
+  const phase = (value: string) => {
+    test.info().annotations.length = 0;
+    test.info().annotations.push({ type: 'phase', description: value });
+  };
+  const admin: { username: string; password: string } = JSON.parse(
+    readFileSync('/credentials/admin.json', 'utf8'),
+  );
+  phase('create-machine');
+  await page.goto('/login');
+  await expect(
+    page.getByRole('button', { name: '登录', exact: true }),
+  ).toBeEnabled();
+  await page.getByLabel('账号', { exact: true }).fill(admin.username);
+  await page.getByLabel('密码', { exact: true }).fill(admin.password);
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: '个人资料', exact: true }),
+  ).toBeVisible();
+  await page.getByRole('link', { name: '用户管理', exact: true }).click();
+  await page.getByRole('button', { name: '创建用户', exact: true }).click();
+  await page.getByLabel('新账号', { exact: true }).fill('browser_device');
+  await page.getByLabel('显示名称', { exact: true }).fill('Browser device');
+  await page.getByLabel('角色', { exact: true }).selectOption('api_user');
+  await page.getByRole('button', { name: '确认创建', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: '用户已创建', exact: true }),
+  ).toBeVisible();
+  await expect(page.getByLabel('临时密码', { exact: true })).toHaveCount(0);
+  await page
+    .getByRole('button', { name: '完成并清除交付信息', exact: true })
+    .click();
+  const openTokens = async () => {
+    await page
+      .getByRole('link', { name: 'Browser device', exact: true })
+      .click();
+    await expect(
+      page.getByRole('button', { name: '重置密码', exact: true }),
+    ).toHaveCount(0);
+    await page
+      .getByRole('link', { name: '查看用户 Token', exact: true })
+      .click();
+  };
+  const issue = async () => {
+    await page.getByRole('button', { name: '签发 Token', exact: true }).click();
+    await page
+      .getByLabel('Token 名称', { exact: true })
+      .fill('browser-device-token');
+    await page.getByLabel('有效期（天）', { exact: true }).fill('1');
+    await page.getByLabel('读取自身资料', { exact: true }).check();
+    const response = page.waitForResponse(
+      (item) =>
+        new URL(item.url()).pathname.endsWith('/tokens') &&
+        item.request().method() === 'POST',
+    );
+    await page.getByRole('button', { name: '确认签发', exact: true }).click();
+    return (await response).status();
+  };
+  await openTokens();
+  phase('delegated-denial');
+  expect(await issue()).toBe(403);
+  await expect(
+    page.getByText('请先验证当前密码，再继续操作。', { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByLabel('API Token 原文', { exact: true })).toHaveCount(
+    0,
+  );
+  await page.getByRole('button', { name: '取消签发', exact: true }).click();
+  phase('reauthenticate');
+  await page.getByRole('link', { name: '个人资料', exact: true }).click();
+  await page.getByLabel('当前密码', { exact: true }).fill(admin.password);
+  await page.getByRole('button', { name: '验证密码', exact: true }).click();
+  await expect(
+    page.getByText('密码验证完成，可以继续操作。', { exact: true }),
+  ).toBeVisible();
+  await page.getByRole('link', { name: '用户管理', exact: true }).click();
+  await openTokens();
+  phase('machine-token');
+  expect(await issue()).toBe(201);
+  const field = page.getByLabel('API Token 原文', { exact: true });
+  await expect(field).toHaveAttribute('type', 'password');
+  const token = await field.inputValue();
+  const access = await page.evaluate(async (secret) => {
+    const headers = { Authorization: `Bearer ${secret}` };
+    const profile = await fetch('/api/v1/me', { headers });
+    const body = await profile.json();
+    const users = await fetch('/api/v1/users', { headers });
+    const audit = await fetch('/api/v1/security/audit-events', { headers });
+    return {
+      profile: profile.status,
+      restricted:
+        body.data.principal_type === 'machine' &&
+        body.data.actions.length === 1 &&
+        body.data.actions[0] === 'profile.read' &&
+        body.data.ranges['profile.read'].join(',') === 'self',
+      users: users.status,
+      audit: audit.status,
+    };
+  }, token);
+  expect(access).toEqual({
+    profile: 200,
+    restricted: true,
+    users: 403,
+    audit: 403,
+  });
+  await page.getByRole('button', { name: '显示 Token', exact: true }).click();
+  await expect(field).toHaveAttribute('type', 'text');
+  await page
+    .getByRole('button', { name: '完成并清除 Token 原文', exact: true })
+    .click();
+  await expect(field).toHaveCount(0);
+  await page.getByRole('link', { name: '返回用户详情', exact: true }).click();
+  const tokenStatus = () =>
+    page.evaluate(
+      async (secret) =>
+        (
+          await fetch('/api/v1/me', {
+            headers: { Authorization: `Bearer ${secret}` },
+          })
+        ).status,
+      token,
+    );
+  phase('disable-machine');
+  await page.getByRole('button', { name: '禁用用户', exact: true }).click();
+  await page.getByRole('button', { name: '确认执行', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: '启用用户', exact: true }),
+  ).toBeVisible();
+  expect(await tokenStatus()).toBe(401);
+  phase('enable-machine');
+  await page.getByRole('button', { name: '启用用户', exact: true }).click();
+  await page.getByRole('button', { name: '确认执行', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: '禁用用户', exact: true }),
+  ).toBeVisible();
+  expect(await tokenStatus()).toBe(401);
+  await page.getByRole('link', { name: '查看用户 Token', exact: true }).click();
+  await expect(
+    page.getByText('browser-device-token · 已撤销', { exact: true }),
+  ).toBeVisible();
+  phase('audit-read');
+  const auditResponse = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === '/api/v1/security/audit-events' &&
+      response.status() === 200,
+  );
+  await page.getByRole('link', { name: '安全审计', exact: true }).click();
+  const audit = (await (await auditResponse).json()).data;
+  expect(audit.page).toBe(1);
+  expect(audit.page_size).toBe(20);
+  expect(audit.items.length > 0).toBe(true);
+  const keys = [
+    'id',
+    'actor_id',
+    'actor_type',
+    'action',
+    'target_id',
+    'outcome',
+    'occurred_at',
+    'request_id',
+  ];
+  expect(
+    audit.items.every(
+      (item: Record<string, unknown>) =>
+        Object.keys(item).length === keys.length &&
+        Object.keys(item).every((key) => keys.includes(key)),
+    ),
+  ).toBe(true);
+  await expect(
+    page.getByText('只读查看最小审计元数据，不提供修改、删除或原始敏感详情。', {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: '退出登录', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: '登录', exact: true }),
+  ).toBeEnabled();
+  expect(
+    (await context.cookies()).some((cookie) => cookie.name.includes('refresh')),
+  ).toBe(false);
+  expect(
+    await page.evaluate(() => localStorage.length + sessionStorage.length),
+  ).toBe(0);
+});
+
 test('B02-TEMP creation password scope token and current session', async ({
   page,
   context,

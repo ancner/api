@@ -99,7 +99,10 @@ def prepare() -> None:
     )
     write("/ca/browser-job.crt", ca.public_bytes(pem).decode())
     write("/tls/server.crt", certificate.public_bytes(pem).decode())
-    write("/tls/server.key", server_key.private_bytes(pem, private_format, encryption).decode())
+    write(
+        "/tls/server.key",
+        server_key.private_bytes(pem, private_format, encryption).decode(),
+    )
     # CA private key stays in process memory, never persisted.
 
 
@@ -125,8 +128,8 @@ async def verify() -> None:
                 .mappings()
                 .all()
             )
-            if len(sessions) != 2 or any(item["revoked_at"] is None for item in sessions):
-                raise RuntimeError("Expected two revoked administrator sessions")
+            if len(sessions) != 3 or any(item["revoked_at"] is None for item in sessions):
+                raise RuntimeError("Expected three revoked administrator sessions")
             consumed = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(refresh_credentials)
@@ -224,6 +227,86 @@ async def verify() -> None:
                 )
                 if count != 1:
                     raise RuntimeError("Expected one lifecycle audit")
+            device = (
+                (
+                    await connection.execute(
+                        sa.select(users, roles.c.code.label("role_code"))
+                        .join(roles, users.c.role_id == roles.c.id)
+                        .where(users.c.username == "browser_device")
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            if (
+                device["role_code"] != "api_user"
+                or device["principal_type"] != "machine"
+                or device["status"] != "active"
+                or device["password_hash"] is not None
+                or device["must_change_password"]
+                or device["password_expires_at"] is not None
+                or device["auth_epoch"] != 3
+            ):
+                raise RuntimeError("Machine lifecycle not persisted")
+            device_sessions = await connection.scalar(
+                sa.select(sa.func.count())
+                .select_from(auth_sessions)
+                .where(auth_sessions.c.user_id == device["id"])
+            )
+            if device_sessions != 0:
+                raise RuntimeError("Machine unexpectedly has browser sessions")
+            device_token = (
+                (
+                    await connection.execute(
+                        sa.select(api_tokens).where(api_tokens.c.user_id == device["id"])
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            if (
+                device_token["name"] != "browser-device-token"
+                or device_token["created_by"] != user
+                or device_token["revoked_at"] is None
+                or len(device_token["secret_digest"]) != 32
+                or device_token["expires_at"] - device_token["created_at"] != timedelta(days=1)
+            ):
+                raise RuntimeError("Delegated Token lifecycle not persisted")
+            device_scopes = (
+                (
+                    await connection.execute(
+                        sa.select(permissions.c.code)
+                        .join(
+                            api_token_permissions,
+                            permissions.c.id == api_token_permissions.c.permission_id,
+                        )
+                        .where(api_token_permissions.c.token_id == device_token["id"])
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if device_scopes != ["profile.read"]:
+                raise RuntimeError("Unexpected delegated Token scope")
+            if sum(item["reauthenticated_at"] is not None for item in sessions) != 1:
+                raise RuntimeError("Expected one reauthenticated administrator session")
+            for target, action, expected in (
+                (device["id"], "user.create", 1),
+                (device_token["id"], "token.issue", 1),
+                (device["id"], "user.status.update", 2),
+            ):
+                count = await connection.scalar(
+                    sa.select(sa.func.count())
+                    .select_from(security_audit_events)
+                    .where(
+                        security_audit_events.c.actor_id == user,
+                        security_audit_events.c.target_id == target,
+                        security_audit_events.c.action == action,
+                        security_audit_events.c.outcome == "success",
+                    )
+                )
+                if count != expected:
+                    raise RuntimeError("Machine lifecycle audit count mismatch")
             blocked = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(users)
@@ -274,6 +357,7 @@ if __name__ == "__main__":
         main()
     except Exception:
         print(
-            "Browser fixture step failed; sensitive diagnostic details suppressed.", file=sys.stderr
+            "Browser fixture step failed; sensitive diagnostic details suppressed.",
+            file=sys.stderr,
         )
         raise SystemExit(1) from None
