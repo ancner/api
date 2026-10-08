@@ -700,7 +700,259 @@ function sessionsFixture(current = false, managed = false) {
   return { ...value, base };
 }
 
+async function rereadProfile(
+  value: ReturnType<typeof fixture>,
+  profile: Profile,
+) {
+  value.handlers.set('get /me', () => ok(profile));
+  await act(async () => {
+    await value.application.queries.invalidateQueries({
+      queryKey: ['identity', 'me'],
+    });
+  });
+}
+describe('identity workspace cross-page regression', () => {
+  it('clears a created password when creation permission is reduced but reads remain', async () => {
+    const value = usersFixture();
+    value.handlers.set('post /users', () => ({
+      status: 201,
+      data: {
+        ...member,
+        temporary_password: 'created-password-fixture',
+        password_expires_at: member.created_at,
+      },
+    }));
+    await fillCreate(value.user);
+    await value.user.click(screen.getByRole('button', { name: '确认创建' }));
+    await screen.findByLabelText('临时密码');
+    await rereadProfile(value, {
+      ...adminProfile,
+      actions: adminProfile.actions.filter(
+        (action) => action !== 'user.create',
+      ),
+    });
+    await screen.findByRole('heading', { name: '用户列表' });
+    expect(screen.queryByLabelText('临时密码')).toBeNull();
+    expect(screen.queryByRole('button', { name: '创建用户' })).toBeNull();
+    expect(
+      JSON.stringify(
+        value.application.queries
+          .getQueryCache()
+          .getAll()
+          .map((q) => q.state.data),
+      ),
+    ).not.toContain('created-password-fixture');
+  });
+  it('discards a status confirmation after only that action is removed', async () => {
+    const value = lifecycleFixture();
+    await value.user.click(
+      await screen.findByRole('button', { name: '禁用用户' }),
+    );
+    await screen.findByRole('button', { name: '确认执行' });
+    await rereadProfile(value, {
+      ...lifecycleProfile,
+      actions: lifecycleProfile.actions.filter(
+        (action) => action !== 'user.status.update',
+      ),
+    });
+    await screen.findByRole('button', { name: '调整角色' });
+    expect(screen.queryByRole('button', { name: '确认执行' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '禁用用户' })).toBeNull();
+    expect(value.calls.filter((call) => call.method === 'put')).toHaveLength(0);
+  });
+  it('clears token delivery when issue permission changes while read remains', async () => {
+    const value = tokenFixture();
+    await fillToken(value.user);
+    await value.user.click(screen.getByRole('button', { name: '确认签发' }));
+    await screen.findByLabelText('API Token 原文');
+    await rereadProfile(value, {
+      ...tokenProfile,
+      actions: tokenProfile.actions.filter(
+        (action) => action !== 'token.issue',
+      ),
+    });
+    await screen.findByRole('heading', { name: 'Token 列表' });
+    expect(screen.queryByLabelText('API Token 原文')).toBeNull();
+    expect(screen.queryByRole('button', { name: '签发 Token' })).toBeNull();
+  });
+  it('does not lose delivery when a reread only changes permission ordering', async () => {
+    const value = tokenFixture();
+    await fillToken(value.user);
+    await value.user.click(screen.getByRole('button', { name: '确认签发' }));
+    await screen.findByLabelText('API Token 原文');
+    await rereadProfile(value, {
+      ...tokenProfile,
+      actions: [...tokenProfile.actions].reverse(),
+      ranges: Object.fromEntries(Object.entries(tokenProfile.ranges).reverse()),
+    });
+    expect(
+      (screen.getByLabelText('API Token 原文') as HTMLInputElement).value,
+    ).toBe(apiToken);
+    expect(
+      value.calls.filter(
+        (call) => call.method === 'post' && call.url === tokenBase,
+      ),
+    ).toHaveLength(1);
+  });
+  it('hides cached audit data and menu after global scope is removed', async () => {
+    const value = fixture({
+      restored: true,
+      path: '/audit',
+      profile: auditProfile,
+    });
+    value.handlers.set('get /security/audit-events', () =>
+      ok({ items: [auditEvent], total: 1, page: 1, page_size: 20 }),
+    );
+    await screen.findByText('token.issue · success');
+    const attempts = value.calls.filter(
+      (call) => call.url === '/security/audit-events',
+    ).length;
+    await rereadProfile(value, {
+      ...auditProfile,
+      ranges: { ...auditProfile.ranges, 'audit.read': ['self'] },
+    });
+    await screen.findByText('仅有全局审计查看权限的超级管理员可查看安全审计。');
+    expect(screen.queryByText('token.issue · success')).toBeNull();
+    expect(screen.queryByRole('link', { name: '安全审计' })).toBeNull();
+    expect(
+      value.calls.filter((call) => call.url === '/security/audit-events'),
+    ).toHaveLength(attempts);
+  });
+  it('does not use stale profile permissions for navigation after a failed reread', async () => {
+    const value = tokenFixture();
+    await screen.findByRole('heading', { name: 'Token 列表' });
+    value.handlers.set('get /me', () => denied(503, 'AUTH_UNAVAILABLE'));
+    await act(async () => {
+      await value.application.queries.invalidateQueries({
+        queryKey: ['identity', 'me'],
+      });
+    });
+    await screen.findByRole('heading', { name: '暂时无法读取资料' });
+    expect(screen.queryByRole('link', { name: 'API Token' })).toBeNull();
+    expect(screen.queryByRole('link', { name: '修改密码' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '签发 Token' })).toBeNull();
+  });
+  it.each([
+    '/users',
+    `/users/${memberId}`,
+    '/sessions',
+    `/users/${memberId}/sessions`,
+    '/tokens',
+    '/audit',
+  ])(
+    'redirects a temporary session before querying protected page %s',
+    async (path) => {
+      const value = fixture({
+        restored: true,
+        temporary: true,
+        path,
+        profile: lifecycleProfile,
+      });
+      await screen.findByLabelText('临时密码');
+      expect(
+        value.calls.some(
+          (call) =>
+            call.url === '/users' ||
+            call.url?.startsWith('/users/') ||
+            call.url === '/me/sessions' ||
+            call.url === '/security/audit-events',
+        ),
+      ).toBe(false);
+      expect(screen.queryByRole('link', { name: '用户管理' })).toBeNull();
+    },
+  );
+  it.each([
+    '/users',
+    '/sessions',
+    '/tokens',
+    '/audit',
+    `/users/${memberId}/tokens`,
+  ])('rejects a machine at the workspace boundary for %s', async (path) => {
+    const value = fixture({
+      restored: true,
+      path,
+      profile: { ...auditProfile, principal_type: 'machine', role: 'api_user' },
+    });
+    await screen.findByRole('heading', { name: '此账号不能使用团队后台' });
+    expect(
+      value.calls.some(
+        (call) =>
+          call.url === '/users' ||
+          call.url?.startsWith('/users/') ||
+          call.url === '/me/sessions' ||
+          call.url === '/security/audit-events',
+      ),
+    ).toBe(false);
+  });
+  it('clears metadata and delivery on API 401 without refreshing or replaying writes', async () => {
+    const value = tokenFixture();
+    await screen.findByText('client.fixture · 未撤销');
+    const refreshes = value.calls.filter(
+      (call) => call.url === '/auth/refresh',
+    ).length;
+    value.handlers.set(`post ${tokenBase}`, () => denied(401, 'AUTH_INVALID'));
+    await fillToken(value.user);
+    await value.user.click(screen.getByRole('button', { name: '确认签发' }));
+    await screen.findByRole('heading', { name: '登录工作空间' });
+    expect(value.application.session.store.getState().status).toBe('anonymous');
+    expect(
+      value.application.queries.getQueryData(['identity', 'tokens', id, 1]),
+    ).toBeUndefined();
+    expect(screen.queryByLabelText('API Token 原文')).toBeNull();
+    expect(
+      value.calls.filter((call) => call.url === '/auth/refresh'),
+    ).toHaveLength(refreshes);
+    expect(
+      value.calls.filter(
+        (call) => call.method === 'post' && call.url === tokenBase,
+      ),
+    ).toHaveLength(1);
+  });
+});
+
 describe('user lifecycle and login sessions', () => {
+  it('does not let a late self-write service failure log out a new identity', async () => {
+    const profile: Profile = {
+      ...lifecycleProfile,
+      role: 'super_admin',
+      ranges: {
+        ...lifecycleProfile.ranges,
+        'user.read': ['all'],
+        'user.role.update': ['all'],
+      },
+    };
+    const { handlers, user, application } = lifecycleFixture(profile, {
+      ...member,
+      id,
+      role_code: 'super_admin',
+    });
+    let resolve!: (reply: Reply) => void;
+    handlers.set(
+      `put /users/${id}/role`,
+      () =>
+        new Promise<Reply>((done) => {
+          resolve = done;
+        }),
+    );
+    await user.click(await screen.findByRole('button', { name: '调整角色' }));
+    await user.click(screen.getByRole('button', { name: '确认执行' }));
+    await act(async () => {
+      application.session.clear();
+      await application.session.login(
+        'fresh.fixture',
+        'fresh-password-fixture',
+      );
+      resolve(denied(503, 'AUTH_UNAVAILABLE'));
+    });
+    await waitFor(() =>
+      expect(application.session.store.getState().status).toBe('authenticated'),
+    );
+    expect(
+      screen.queryByText(
+        '账号修改结果尚未确认，请重新登录核对，不要重复提交。',
+      ),
+    ).toBeNull();
+  });
   it('does not let a canceled self mutation clear a newly established login', async () => {
     const profile: Profile = {
       ...lifecycleProfile,

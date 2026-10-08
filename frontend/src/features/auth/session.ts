@@ -246,6 +246,8 @@ export function createSession(
       };
       return await (cookie ? exclusive(perform) : perform());
     } catch (error: unknown) {
+      // An old failure must not reach a view's unknown-write recovery for a new login.
+      assertCurrent(version);
       if (
         version === generation &&
         error instanceof ApiError &&

@@ -257,6 +257,33 @@ describe('memory session coordinator', () => {
     expect(session.store.getState().status).toBe('authenticated');
   });
 
+  it.each([
+    new ApiError(503, 'AUTH_UNAVAILABLE'),
+    new ApiError(403, 'AUTH_PASSWORD_CHANGE_REQUIRED'),
+    new ApiError(0, 'NETWORK_UNAVAILABLE'),
+  ])(
+    'turns an old identity failure into cancellation before view recovery',
+    async (failure) => {
+      const { session, request } = fixture();
+      await session.login('first', 'password');
+      const pending = deferred<unknown>();
+      request.mockReturnValueOnce(pending.promise);
+      const result = session
+        .request({
+          method: 'PUT',
+          path: '/users/fixture/role',
+          schema: z.unknown(),
+        })
+        .catch((error: unknown) => error);
+      await session.login('second', 'password');
+      pending.reject(failure);
+      await expect(result).resolves.toMatchObject({
+        code: 'REQUEST_CANCELLED',
+      });
+      expect(session.store.getState().status).toBe('authenticated');
+    },
+  );
+
   it('does not pretend that failed server logout revoked the session', async () => {
     const { session, transport, request } = fixture();
     await session.login('fixture', 'password');

@@ -3,7 +3,7 @@ import { Navigate, NavLink, Outlet, useLocation } from 'react-router';
 import { useStore } from 'zustand';
 import { useApplication } from '@/app/context';
 import { Button } from '@/components/ui/button';
-import { hasScope, permits, profileSchema } from './profile';
+import { hasScope, permits, profileBoundary, profileSchema } from './profile';
 import { publicError } from './feedback';
 
 export function ProtectedArea() {
@@ -23,9 +23,10 @@ export function ProtectedArea() {
         signal,
       }),
   });
+  const authority = profile.isSuccess ? profile.data : undefined;
   if (!authenticated) return <Navigate to="/login" replace />;
   const required =
-    status === 'password_change_required' || profile.data?.must_change_password;
+    status === 'password_change_required' || authority?.must_change_password;
   if (
     required &&
     location.pathname !== '/password' &&
@@ -75,9 +76,9 @@ export function ProtectedArea() {
             个人资料
           </NavLink>
           {!required &&
-            profile.data?.principal_type === 'human' &&
-            hasScope(profile.data, 'session.read') &&
-            profile.data.ranges['session.read']?.some((scope) =>
+            authority?.principal_type === 'human' &&
+            hasScope(authority, 'session.read') &&
+            authority.ranges['session.read']?.some((scope) =>
               ['self', 'all'].includes(scope),
             ) && (
               <NavLink
@@ -92,8 +93,8 @@ export function ProtectedArea() {
               </NavLink>
             )}
           {!required &&
-            profile.data?.principal_type === 'human' &&
-            hasScope(profile.data, 'user.read') && (
+            authority?.principal_type === 'human' &&
+            hasScope(authority, 'user.read') && (
               <NavLink
                 to="/users"
                 className="nav-item"
@@ -105,8 +106,8 @@ export function ProtectedArea() {
                 用户管理
               </NavLink>
             )}
-          {profile.data?.principal_type === 'human' &&
-            permits(profile.data, 'profile.password.change') && (
+          {authority?.principal_type === 'human' &&
+            permits(authority, 'profile.password.change') && (
               <NavLink
                 to="/password"
                 className="nav-item"
@@ -119,8 +120,8 @@ export function ProtectedArea() {
               </NavLink>
             )}
           {!required &&
-            profile.data?.principal_type === 'human' &&
-            permits(profile.data, 'token.read') && (
+            authority?.principal_type === 'human' &&
+            permits(authority, 'token.read') && (
               <NavLink
                 to="/tokens"
                 className="nav-item"
@@ -133,9 +134,9 @@ export function ProtectedArea() {
               </NavLink>
             )}
           {!required &&
-            profile.data?.role === 'super_admin' &&
-            hasScope(profile.data, 'audit.read') &&
-            profile.data.ranges['audit.read']?.includes('all') && (
+            authority?.role === 'super_admin' &&
+            hasScope(authority, 'audit.read') &&
+            authority.ranges['audit.read']?.includes('all') && (
               <NavLink
                 to="/audit"
                 className="nav-item"
@@ -185,7 +186,7 @@ export function ProtectedArea() {
             当前账号没有个人资料访问权限。
           </p>
         ) : (
-          <Outlet context={profile.data} />
+          <Outlet key={profileBoundary(profile.data)} context={profile.data} />
         )}
       </div>
     </div>

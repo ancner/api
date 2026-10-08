@@ -12,6 +12,20 @@ export const profileSchema = z.object({
   must_change_password: z.boolean(),
 });
 export type Profile = z.infer<typeof profileSchema>;
+// A changed authority discards local confirmations and one-time delivery views.
+// Canonical ordering keeps a read of unchanged permissions from discarding them.
+export function profileBoundary(profile: Profile) {
+  return JSON.stringify([
+    profile.id,
+    profile.principal_type,
+    profile.role,
+    profile.must_change_password,
+    [...profile.actions].sort(),
+    Object.entries(profile.ranges)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([action, ranges]) => [action, [...ranges].sort()]),
+  ]);
+}
 export function hasScope(profile: Profile, action: string) {
   return (
     profile.actions.includes(action) && Boolean(profile.ranges[action]?.length)
