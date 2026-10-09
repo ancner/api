@@ -132,8 +132,8 @@ async def verify() -> None:
                 .mappings()
                 .all()
             )
-            if len(sessions) != 4 or any(item["revoked_at"] is None for item in sessions):
-                raise VerificationFailure("Expected four revoked administrator sessions")
+            if len(sessions) != 5 or any(item["revoked_at"] is None for item in sessions):
+                raise VerificationFailure("Expected five revoked administrator sessions")
             consumed = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(refresh_credentials)
@@ -144,6 +144,40 @@ async def verify() -> None:
             )
             if consumed != 1:
                 raise VerificationFailure("Expected one consumed refresh credential")
+            security_session = max(sessions, key=lambda item: item["created_at"])
+            if (
+                security_session["revocation_reason"] != "logout"
+                or security_session["reauthenticated_at"] is not None
+                or security_session["last_refreshed_at"] != security_session["created_at"]
+            ):
+                raise VerificationFailure("Rejected security operation changed session")
+            security_refresh = (
+                (
+                    await connection.execute(
+                        sa.select(refresh_credentials).where(
+                            refresh_credentials.c.session_id == security_session["id"]
+                        )
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            if len(security_refresh) != 1 or security_refresh[0]["consumed_at"] is not None:
+                raise VerificationFailure("Rejected refresh consumed or issued credential")
+            security_events = (
+                (
+                    await connection.execute(
+                        sa.select(security_audit_events.c.action).where(
+                            security_audit_events.c.target_id == security_session["id"],
+                            security_audit_events.c.outcome == "success",
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if sorted(security_events) != ["session.login", "session.logout"]:
+                raise VerificationFailure("Rejected security operation wrote success audit")
             member = (
                 (
                     await connection.execute(
@@ -517,7 +551,10 @@ if __name__ == "__main__":
     except VerificationFailure as error:
         # Only fixed identifiers are emitted; no exception, row, SQL or credential values.
         checks = {
-            "Expected four revoked administrator sessions": "F01",
+            "Rejected security operation changed session": "F24",
+            "Rejected refresh consumed or issued credential": "F25",
+            "Rejected security operation wrote success audit": "F26",
+            "Expected five revoked administrator sessions": "F01",
             "Expected one consumed refresh credential": "F02",
             "Member password transition not persisted": "F03",
             "Member session revocations not persisted": "F04",

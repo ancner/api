@@ -1,0 +1,245 @@
+import { readFileSync } from 'node:fs';
+import { test, expect } from '@playwright/test';
+
+test('B05-HEADERS HTTPS cookies no-store and denied CSRF persistence', async ({
+  page,
+  context,
+}) => {
+  const phase = (value: string) => {
+    test.info().annotations.length = 0;
+    test.info().annotations.push({ type: 'phase', description: value });
+  };
+  const admin: { username: string; password: string } = JSON.parse(
+    readFileSync('/credentials/admin.json', 'utf8'),
+  );
+  phase('prelogin-cookie');
+  const bootstrap = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/api/v1/auth/context') &&
+      response.status() === 200,
+  );
+  await page.goto('/login');
+  const initialized = await bootstrap;
+  const initializedHeaders = await initialized.allHeaders();
+  expect(initialized.headers()['cache-control']).toBe('no-store');
+  const preloginCsrf: string = (await initialized.json()).data.csrf_token;
+  const before = (await context.cookies()).find((cookie) =>
+    cookie.name.includes('prelogin'),
+  );
+  const safeCookie = (cookie: typeof before) =>
+    Boolean(
+      cookie &&
+      cookie.name.startsWith('__Host-') &&
+      cookie.secure &&
+      cookie.httpOnly &&
+      cookie.sameSite === 'Strict' &&
+      cookie.path === '/' &&
+      cookie.domain === 'api.test' &&
+      cookie.expires > Date.now() / 1000,
+    );
+  expect(safeCookie(before)).toBe(true);
+  expect(
+    Boolean(initializedHeaders['set-cookie']) &&
+      !initializedHeaders['set-cookie']?.toLowerCase().includes('domain='),
+  ).toBe(true);
+  expect(await page.evaluate(() => document.cookie.includes('prelogin'))).toBe(
+    false,
+  );
+  await expect(
+    page.getByRole('button', { name: '登录', exact: true }),
+  ).toBeEnabled();
+  await page.getByLabel('账号', { exact: true }).fill(admin.username);
+  await page.getByLabel('密码', { exact: true }).fill(admin.password);
+  const login = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/api/v1/auth/login') &&
+      response.status() === 200,
+  );
+  const profile = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/api/v1/me') && response.status() === 200,
+  );
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  const loggedIn = await login;
+  const loginHeaders = await loggedIn.allHeaders();
+  const me = await profile;
+  const csrf: string = (await loggedIn.json()).data.csrf_token;
+  const authorization = me.request().headers().authorization ?? '';
+  expect(authorization.startsWith('Bearer ')).toBe(true);
+  expect(loggedIn.headers()['cache-control']).toBe('no-store');
+  expect(me.headers()['cache-control']).toBe('no-store');
+  expect(
+    Boolean(loginHeaders['set-cookie']) &&
+      !loginHeaders['set-cookie']?.toLowerCase().includes('domain='),
+  ).toBe(true);
+  await expect(
+    page.getByRole('heading', { name: '个人资料', exact: true }),
+  ).toBeVisible();
+  phase('refresh-cookie');
+  const refresh = (await context.cookies()).find((cookie) =>
+    cookie.name.includes('refresh'),
+  );
+  expect(safeCookie(refresh)).toBe(true);
+  expect(
+    (await context.cookies()).some((cookie) =>
+      cookie.name.includes('prelogin'),
+    ),
+  ).toBe(false);
+  expect(await page.evaluate(() => document.cookie.includes('refresh'))).toBe(
+    false,
+  );
+  // Only adversarial headers are changed, on real browser requests to the task's HTTPS origin.
+  const rejected = async (
+    origin: 'unchanged' | 'missing' | 'wrong',
+    supplied?: string,
+  ) => {
+    const path = '**/api/v1/auth/refresh';
+    await page.route(path, async (route) => {
+      const headers = { ...route.request().headers() };
+      if (origin === 'missing') delete headers.origin;
+      if (origin === 'wrong') headers.origin = 'https://untrusted.invalid';
+      await route.continue({ headers });
+    });
+    try {
+      return await page.evaluate(async (secret) => {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        if (secret !== undefined) headers['X-CSRF-Token'] = secret;
+        const response = await fetch('/api/v1/auth/refresh', {
+          method: 'POST',
+          headers,
+          body: '{}',
+        });
+        const body = await response.json();
+        return {
+          status: response.status,
+          code: body.code,
+          error: body.data.error_code,
+          cache: response.headers.get('cache-control'),
+          cors: response.headers.has('access-control-allow-origin'),
+        };
+      }, supplied);
+    } finally {
+      await page.unroute(path);
+    }
+  };
+  phase('origin-denial');
+  for (const origin of ['missing', 'wrong'] as const)
+    expect(await rejected(origin, csrf)).toEqual({
+      status: 403,
+      code: 403,
+      error: 'AUTH_CSRF_INVALID',
+      cache: 'no-store',
+      cors: false,
+    });
+  phase('csrf-denial');
+  for (const secret of [undefined, 'invalid-csrf', preloginCsrf])
+    expect(await rejected('unchanged', secret)).toEqual({
+      status: 403,
+      code: 403,
+      error: 'AUTH_CSRF_INVALID',
+      cache: 'no-store',
+      cors: false,
+    });
+  const reauth = await page.evaluate(
+    async ({ authorization, password }) => {
+      const response = await fetch('/api/v1/auth/reauthenticate', {
+        method: 'POST',
+        headers: {
+          Authorization: authorization,
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': 'invalid-csrf',
+        },
+        body: JSON.stringify({ password }),
+      });
+      const body = await response.json();
+      return {
+        status: response.status,
+        error: body.data.error_code,
+        cache: response.headers.get('cache-control'),
+      };
+    },
+    { authorization, password: admin.password },
+  );
+  expect(reauth).toEqual({
+    status: 403,
+    error: 'AUTH_CSRF_INVALID',
+    cache: 'no-store',
+  });
+  phase('cookie-only-denial');
+  const cookieOnly = await page.evaluate(async () => {
+    const response = await fetch('/api/v1/users', { credentials: 'include' });
+    const body = await response.json();
+    return {
+      status: response.status,
+      error: body.data.error_code,
+      cache: response.headers.get('cache-control'),
+    };
+  });
+  expect(cookieOnly).toEqual({
+    status: 401,
+    error: 'AUTH_INVALID',
+    cache: 'no-store',
+  });
+  const sessions = await page.evaluate(async (bearer) => {
+    const response = await fetch('/api/v1/me/sessions', {
+      headers: { Authorization: bearer },
+    });
+    const body = await response.json();
+    return body.data.items
+      .filter((item: { is_current: boolean }) => item.is_current)
+      .map((item: { id: string }) => item.id) as string[];
+  }, authorization);
+  expect(sessions.length).toBe(1);
+  phase('current-session-denial');
+  const deniedRevoke = await page.evaluate(
+    async ({ bearer, id }) => {
+      const response = await fetch(`/api/v1/me/sessions/${id}`, {
+        method: 'DELETE',
+        headers: { Authorization: bearer, 'X-CSRF-Token': 'invalid-csrf' },
+      });
+      const body = await response.json();
+      return {
+        status: response.status,
+        error: body.data.error_code,
+        cache: response.headers.get('cache-control'),
+      };
+    },
+    { bearer: authorization, id: sessions[0] },
+  );
+  expect(deniedRevoke).toEqual({
+    status: 403,
+    error: 'AUTH_CSRF_INVALID',
+    cache: 'no-store',
+  });
+  const after = (await context.cookies()).find((cookie) =>
+    cookie.name.includes('refresh'),
+  );
+  expect(Boolean(after && refresh && after.value === refresh.value)).toBe(true);
+  expect(
+    await page.evaluate(
+      async (bearer) =>
+        (await fetch('/api/v1/me', { headers: { Authorization: bearer } }))
+          .status,
+      authorization,
+    ),
+  ).toBe(200);
+  phase('security-logout');
+  const logout = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/api/v1/auth/logout') &&
+      response.status() === 200,
+  );
+  await page.getByRole('button', { name: '退出登录', exact: true }).click();
+  expect((await logout).headers()['cache-control']).toBe('no-store');
+  await expect(
+    page.getByRole('button', { name: '登录', exact: true }),
+  ).toBeEnabled();
+  expect(
+    (await context.cookies()).some((cookie) => cookie.name.includes('refresh')),
+  ).toBe(false);
+  expect(
+    await page.evaluate(() => localStorage.length + sessionStorage.length),
+  ).toBe(0);
+});

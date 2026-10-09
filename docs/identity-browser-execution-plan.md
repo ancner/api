@@ -140,3 +140,12 @@ B-02C接续范围：保留以上管理成功路径，补充特权目标修改与
 fixture核对超级管理员仍active/super_admin/human/epoch=1且被拒状态/角色/密码修改无成功审计；管理员三次会话最终精确因password_change、self_revoke、logout撤销；撤销自身非当前与他人会话合计两次成功审计。保留所有前批Token/角色/密码/会话/审计最终状态。此节为覆盖方法，真实结果只见状态中心，完整安全/故障矩阵仍由C补齐。
 
 fixture验证失败仅输出固定F编号，不打印原始异常、SQL、行值或秘密；自身非当前会话沿用self_revoke，代管他人会话沿用management_revoke，不混用不同入口的持久化原因。
+
+
+## 12. C-01 HTTPS Cookie 与请求头拒绝方法
+
+新增B05-HEADERS检查真实预登录和刷新Cookie属性、期限及Set-Cookie存在且无Domain；身份上下文/登录/资料/拒绝/退出no-store。用页面fetch与定点route.continue只改变Origin请求头，向同一可信HTTPS应用发送缺失/错误Origin及缺失/错误/预登录上下文CSRF的刷新请求；错误CSRF复核/当前会话撤销及仅Cookie管理读取也独立拒绝。真实Cookie和凭据均由正常登录获得，只留进程内存，未伪造签名或更改产品/信任策略。
+
+拒绝后合法JWT仍200、原Cookie值未改变，最后通过产品UI退出并清Cookie/持久存储。fixture增加第五个管理员会话（本用例按文件顺序最后执行），必须logout/无reauth/无刷新更新时间变化；恰好一个未消费刷新凭据，成功审计只有session.login/session.logout，发现错误刷新消费或拒绝操作成功写入。其余前批断言完整保留。
+
+这是Origin请求头故障注入和CSRF拒绝子集，不是完整跨源浏览上下文/SameSite跨站或CORS预检验证；真正跨源、跨标签/刷新竞争、权限变化、响应丢失和依赖故障等仍需后续批次。实际执行/失败/证据只见状态中心。
