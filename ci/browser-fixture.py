@@ -31,6 +31,10 @@ from api_platform.infrastructure.identity_schema import (
 )
 
 
+class VerificationFailure(RuntimeError):
+    """Only verification checks may produce a fixed public diagnostic identifier."""
+
+
 def write(path: str, value: str, *, owner: int | None = None) -> None:
     target = Path(path)
     target.write_text(value, encoding="utf-8")
@@ -129,7 +133,7 @@ async def verify() -> None:
                 .all()
             )
             if len(sessions) != 4 or any(item["revoked_at"] is None for item in sessions):
-                raise RuntimeError("Expected four revoked administrator sessions")
+                raise VerificationFailure("Expected four revoked administrator sessions")
             consumed = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(refresh_credentials)
@@ -139,7 +143,7 @@ async def verify() -> None:
                 )
             )
             if consumed != 1:
-                raise RuntimeError("Expected one consumed refresh credential")
+                raise VerificationFailure("Expected one consumed refresh credential")
             member = (
                 (
                     await connection.execute(
@@ -160,7 +164,7 @@ async def verify() -> None:
                 or member["auth_epoch"] != 2
                 or not member["password_hash"].startswith("$argon2id$")
             ):
-                raise RuntimeError("Member password transition not persisted")
+                raise VerificationFailure("Member password transition not persisted")
             member_sessions = (
                 (
                     await connection.execute(
@@ -176,7 +180,7 @@ async def verify() -> None:
                 or {item["revocation_reason"] for item in member_sessions}
                 != {"password_change", "self_revoke"}
             ):
-                raise RuntimeError("Member session revocations not persisted")
+                raise VerificationFailure("Member session revocations not persisted")
             token = (
                 (
                     await connection.execute(
@@ -193,7 +197,7 @@ async def verify() -> None:
                 or len(token["secret_digest"]) != 32
                 or token["expires_at"] - token["created_at"] != timedelta(days=1)
             ):
-                raise RuntimeError("Member Token lifecycle not persisted")
+                raise VerificationFailure("Member Token lifecycle not persisted")
             scopes = (
                 (
                     await connection.execute(
@@ -209,7 +213,7 @@ async def verify() -> None:
                 .all()
             )
             if scopes != ["profile.read"]:
-                raise RuntimeError("Unexpected Token scope")
+                raise VerificationFailure("Unexpected Token scope")
             for actor, target, action in (
                 (user, member["id"], "user.create"),
                 (member["id"], token["id"], "token.issue"),
@@ -226,7 +230,7 @@ async def verify() -> None:
                     )
                 )
                 if count != 1:
-                    raise RuntimeError("Expected one lifecycle audit")
+                    raise VerificationFailure("Expected one lifecycle audit")
             device = (
                 (
                     await connection.execute(
@@ -247,14 +251,14 @@ async def verify() -> None:
                 or device["password_expires_at"] is not None
                 or device["auth_epoch"] != 3
             ):
-                raise RuntimeError("Machine lifecycle not persisted")
+                raise VerificationFailure("Machine lifecycle not persisted")
             device_sessions = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(auth_sessions)
                 .where(auth_sessions.c.user_id == device["id"])
             )
             if device_sessions != 0:
-                raise RuntimeError("Machine unexpectedly has browser sessions")
+                raise VerificationFailure("Machine unexpectedly has browser sessions")
             device_token = (
                 (
                     await connection.execute(
@@ -271,7 +275,7 @@ async def verify() -> None:
                 or len(device_token["secret_digest"]) != 32
                 or device_token["expires_at"] - device_token["created_at"] != timedelta(days=1)
             ):
-                raise RuntimeError("Delegated Token lifecycle not persisted")
+                raise VerificationFailure("Delegated Token lifecycle not persisted")
             device_scopes = (
                 (
                     await connection.execute(
@@ -287,9 +291,9 @@ async def verify() -> None:
                 .all()
             )
             if device_scopes != ["profile.read"]:
-                raise RuntimeError("Unexpected delegated Token scope")
+                raise VerificationFailure("Unexpected delegated Token scope")
             if sum(item["reauthenticated_at"] is not None for item in sessions) != 2:
-                raise RuntimeError("Expected two reauthenticated administrator sessions")
+                raise VerificationFailure("Expected two reauthenticated administrator sessions")
             for target, action, expected in (
                 (device["id"], "user.create", 1),
                 (device_token["id"], "token.issue", 1),
@@ -306,7 +310,7 @@ async def verify() -> None:
                     )
                 )
                 if count != expected:
-                    raise RuntimeError("Machine lifecycle audit count mismatch")
+                    raise VerificationFailure("Machine lifecycle audit count mismatch")
             protected_admin = (
                 (
                     await connection.execute(
@@ -325,7 +329,7 @@ async def verify() -> None:
                 or protected_admin["auth_epoch"] != 1
                 or protected_admin["must_change_password"]
             ):
-                raise RuntimeError("Protected administrator changed")
+                raise VerificationFailure("Protected administrator changed")
             forbidden_mutations = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(security_audit_events)
@@ -338,7 +342,7 @@ async def verify() -> None:
                 )
             )
             if forbidden_mutations != 0:
-                raise RuntimeError("Forbidden administrator mutation persisted")
+                raise VerificationFailure("Forbidden administrator mutation persisted")
             manager = (
                 (
                     await connection.execute(
@@ -377,7 +381,7 @@ async def verify() -> None:
                 or managed["password_expires_at"] is None
                 or not managed["password_hash"].startswith("$argon2id$")
             ):
-                raise RuntimeError("Managed identity lifecycle not persisted")
+                raise VerificationFailure("Managed identity lifecycle not persisted")
             for identity, expected_count in ((manager, 3), (managed, 5)):
                 identity_sessions = (
                     (
@@ -393,10 +397,10 @@ async def verify() -> None:
                 if len(identity_sessions) != expected_count or any(
                     item["revoked_at"] is None for item in identity_sessions
                 ):
-                    raise RuntimeError("Managed sessions not revoked")
+                    raise VerificationFailure("Managed sessions not revoked")
                 reasons = [item["revocation_reason"] for item in identity_sessions]
                 expected_reasons = (
-                    ["password_change", "logout", "management_revoke"]
+                    ["password_change", "logout", "self_revoke"]
                     if identity["id"] == manager["id"]
                     else [
                         "password_change",
@@ -407,7 +411,7 @@ async def verify() -> None:
                     ]
                 )
                 if sorted(reasons) != sorted(expected_reasons):
-                    raise RuntimeError("Managed session reasons mismatch")
+                    raise VerificationFailure("Managed session reasons mismatch")
             managed_token = (
                 (
                     await connection.execute(
@@ -424,7 +428,7 @@ async def verify() -> None:
                 or len(managed_token["secret_digest"]) != 32
                 or managed_token["expires_at"] - managed_token["created_at"] != timedelta(days=1)
             ):
-                raise RuntimeError("Conversion Token revocation not persisted")
+                raise VerificationFailure("Conversion Token revocation not persisted")
             for actor, target, action, expected in (
                 (user, manager["id"], "user.create", 1),
                 (manager["id"], managed["id"], "user.create", 1),
@@ -443,7 +447,7 @@ async def verify() -> None:
                     )
                 )
                 if count != expected:
-                    raise RuntimeError("Managed lifecycle audit mismatch")
+                    raise VerificationFailure("Managed lifecycle audit mismatch")
             session_audit = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(security_audit_events)
@@ -454,21 +458,21 @@ async def verify() -> None:
                 )
             )
             if session_audit != 2:
-                raise RuntimeError("Expected two other-session revocations")
+                raise VerificationFailure("Expected two other-session revocations")
             blocked_manager = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(users)
                 .where(users.c.username == "blocked_manager")
             )
             if blocked_manager != 0:
-                raise RuntimeError("Forbidden privileged grant persisted")
+                raise VerificationFailure("Forbidden privileged grant persisted")
             blocked = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(users)
                 .where(users.c.username == "blocked_member")
             )
             if blocked != 0:
-                raise RuntimeError("Forbidden creation persisted")
+                raise VerificationFailure("Forbidden creation persisted")
     finally:
         await engine.dispose()
 
@@ -510,6 +514,36 @@ def main() -> None:
 if __name__ == "__main__":
     try:
         main()
+    except VerificationFailure as error:
+        # Only fixed identifiers are emitted; no exception, row, SQL or credential values.
+        checks = {
+            "Expected four revoked administrator sessions": "F01",
+            "Expected one consumed refresh credential": "F02",
+            "Member password transition not persisted": "F03",
+            "Member session revocations not persisted": "F04",
+            "Member Token lifecycle not persisted": "F05",
+            "Unexpected Token scope": "F06",
+            "Expected one lifecycle audit": "F07",
+            "Machine lifecycle not persisted": "F08",
+            "Machine unexpectedly has browser sessions": "F09",
+            "Delegated Token lifecycle not persisted": "F10",
+            "Unexpected delegated Token scope": "F11",
+            "Expected two reauthenticated administrator sessions": "F12",
+            "Machine lifecycle audit count mismatch": "F13",
+            "Protected administrator changed": "F14",
+            "Forbidden administrator mutation persisted": "F15",
+            "Managed identity lifecycle not persisted": "F16",
+            "Managed sessions not revoked": "F17",
+            "Managed session reasons mismatch": "F18",
+            "Conversion Token revocation not persisted": "F19",
+            "Managed lifecycle audit mismatch": "F20",
+            "Expected two other-session revocations": "F21",
+            "Forbidden privileged grant persisted": "F22",
+            "Forbidden creation persisted": "F23",
+        }
+        code = checks.get(str(error), "unclassified")
+        print(f"Browser fixture verification failed: {code}", file=sys.stderr)
+        raise SystemExit(1) from None
     except Exception:
         print(
             "Browser fixture step failed; sensitive diagnostic details suppressed.",

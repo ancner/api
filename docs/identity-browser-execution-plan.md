@@ -137,4 +137,6 @@ B-02C接续范围：保留以上管理成功路径，补充特权目标修改与
 
 扩展B08-MANAGE，在授权管理员之前对唯一可用超级管理员自身禁用/降级分别执行UI确认，必须409/LAST_ADMIN_REQUIRED且原JWT仍200。管理员真实JWT请求修改超级管理员status/role/password-reset均404（不暴露目标），修改自己特权状态及向普通用户授予admin/super_admin均403。另一个独立上下文创建同一管理员的非当前登录，通过当前会话UI撤销该登录，目标JWT401，当前JWT200和刷新Cookie保留。
 
-fixture核对超级管理员仍active/super_admin/human/epoch=1且被拒状态/角色/密码修改无成功审计；管理员三次会话最终精确因password_change、management_revoke、logout撤销；撤销自身非当前与他人会话合计两次成功审计。保留所有前批Token/角色/密码/会话/审计最终状态。此节为覆盖方法，真实结果只见状态中心，完整安全/故障矩阵仍由C补齐。
+fixture核对超级管理员仍active/super_admin/human/epoch=1且被拒状态/角色/密码修改无成功审计；管理员三次会话最终精确因password_change、self_revoke、logout撤销；撤销自身非当前与他人会话合计两次成功审计。保留所有前批Token/角色/密码/会话/审计最终状态。此节为覆盖方法，真实结果只见状态中心，完整安全/故障矩阵仍由C补齐。
+
+fixture验证失败仅输出固定F编号，不打印原始异常、SQL、行值或秘密；自身非当前会话沿用self_revoke，代管他人会话沿用management_revoke，不混用不同入口的持久化原因。
