@@ -44,7 +44,32 @@ compose up --detach --wait --wait-timeout 180 backend frontend
 # Test startup configuration before serving requests; no native request logs enabled.
 compose run --rm --no-deps entry nginx -t
 compose up --detach --wait --wait-timeout 60 entry
-compose run --rm --no-deps browser
+# Browser requests only four fixed fault actions through its private /tmp.
+# The job CLI retains all Docker access; no socket or controller is exposed to tests.
+browser_name="$project-browser"
+compose run --rm --no-deps --name "$browser_name" browser &
+browser_pid=$!
+fault_step=0
+last_fault=''
+while kill -0 "$browser_pid" 2>/dev/null; do
+  fault=$(docker exec "$browser_name" cat /tmp/browser-fault-request 2>/dev/null || true)
+  if [ -n "$fault" ] && [ "$fault" != "$last_fault" ]; then
+    case "$fault_step:$fault" in
+      0:redis-down) compose stop --timeout 5 redis >/dev/null; fault_step=1 ;;
+      1:redis-up) compose up --detach --no-deps --wait --wait-timeout 30 redis >/dev/null; fault_step=2 ;;
+      2:postgres-down) compose stop --timeout 5 postgres >/dev/null; fault_step=3 ;;
+      3:postgres-up) compose up --detach --no-deps --wait --wait-timeout 30 postgres >/dev/null; fault_step=4 ;;
+      *) echo 'Rejected invalid browser fault action.' >&2; exit 1 ;;
+    esac
+    docker exec "$browser_name" node -e \
+      'require("node:fs").writeFileSync("/tmp/browser-fault-ack", process.argv[1])' "$fault"
+    last_fault=$fault
+    echo "Disposable dependency action completed: $fault"
+  fi
+  sleep 1
+done
+wait "$browser_pid"
+test "$fault_step" = 4
 compose run --rm --no-deps fixture verify
 echo 'B01/B02/B05/B07/B08/B10/B11/B13 batch: trusted HTTPS security cross-site unknown-write and cross-tab persistence passed.'
 # Cleanup is also an explicit success-path assertion, not just a best-effort trap.

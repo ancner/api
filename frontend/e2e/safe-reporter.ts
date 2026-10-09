@@ -24,6 +24,15 @@ export default class SafeReporter implements Reporter {
     )?.description;
     const phase = [
       'rate-window',
+      'outage-redis-down',
+      'outage-redis-up',
+      'outage-postgres-down',
+      'outage-postgres-up',
+      'outage-logout',
+      'outage-layout',
+      'refresh-loss-login',
+      'refresh-loss-body',
+      'refresh-loss-recover',
       'cross-site',
       'cross-preflight',
       'write-login',
@@ -98,7 +107,7 @@ export default class SafeReporter implements Reporter {
     const failure = result.errors[0];
     const raw = `${failure?.message ?? ''} ${failure?.stack ?? ''}`;
     const location =
-      /(?:management|security|authority|concurrency|identity|resilience)\.spec\.ts:(\d+)/.exec(
+      /(?:management|security|authority|concurrency|identity|resilience|outages)\.spec\.ts:(\d+)/.exec(
         raw,
       );
     const diagnostic =

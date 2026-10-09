@@ -135,8 +135,8 @@ async def verify() -> None:
                 .mappings()
                 .all()
             )
-            if len(sessions) != 11 or any(item["revoked_at"] is None for item in sessions):
-                raise VerificationFailure("Expected eleven revoked administrator sessions")
+            if len(sessions) != 14 or any(item["revoked_at"] is None for item in sessions):
+                raise VerificationFailure("Expected fourteen revoked administrator sessions")
             consumed = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(refresh_credentials)
@@ -145,8 +145,8 @@ async def verify() -> None:
                     refresh_credentials.c.consumed_at.is_not(None),
                 )
             )
-            if consumed != 4:
-                raise VerificationFailure("Expected four consumed refresh credentials")
+            if consumed != 5:
+                raise VerificationFailure("Expected five consumed refresh credentials")
             replay_sessions = [
                 item for item in sessions if item["revocation_reason"] == "refresh_replay"
             ]
@@ -190,6 +190,46 @@ async def verify() -> None:
                 "session.refresh_replay",
             ]:
                 raise VerificationFailure("Cross-tab replay audit mismatch")
+            lost_rotations = [
+                item
+                for item in sessions
+                if item["last_refreshed_at"] > item["created_at"]
+                and item["revocation_reason"] == "logout"
+            ]
+            if len(lost_rotations) != 2:
+                raise VerificationFailure("Lost refresh session count mismatch")
+            # Baseline reload and lost-body rotation each commit once and end in logout.
+            for item in lost_rotations:
+                credentials = (
+                    (
+                        await connection.execute(
+                            sa.select(refresh_credentials).where(
+                                refresh_credentials.c.session_id == item["id"]
+                            )
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+                if (
+                    len(credentials) != 2
+                    or sum(value["consumed_at"] is not None for value in credentials) != 1
+                ):
+                    raise VerificationFailure("Lost refresh credential mismatch")
+                events = (
+                    (
+                        await connection.execute(
+                            sa.select(security_audit_events.c.action).where(
+                                security_audit_events.c.target_id == item["id"],
+                                security_audit_events.c.outcome == "success",
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                if sorted(events) != ["session.login", "session.logout", "session.refresh"]:
+                    raise VerificationFailure("Lost refresh audit mismatch")
             security_session = max(sessions, key=lambda item: item["created_at"])
             if (
                 security_session["revocation_reason"] != "logout"
@@ -802,6 +842,9 @@ if __name__ == "__main__":
     except VerificationFailure as error:
         # Only fixed identifiers are emitted; no exception, row, SQL or credential values.
         checks = {
+            "Lost refresh session count mismatch": "F41",
+            "Lost refresh credential mismatch": "F42",
+            "Lost refresh audit mismatch": "F43",
             "Fault Token lifecycle mismatch": "F38",
             "Fault Token scope mismatch": "F39",
             "Fault Token audit mismatch": "F40",
@@ -819,8 +862,8 @@ if __name__ == "__main__":
             "Rejected security operation changed session": "F24",
             "Rejected refresh consumed or issued credential": "F25",
             "Rejected security operation wrote success audit": "F26",
-            "Expected eleven revoked administrator sessions": "F01",
-            "Expected four consumed refresh credentials": "F02",
+            "Expected fourteen revoked administrator sessions": "F01",
+            "Expected five consumed refresh credentials": "F02",
             "Member password transition not persisted": "F03",
             "Member session revocations not persisted": "F04",
             "Member Token lifecycle not persisted": "F05",
