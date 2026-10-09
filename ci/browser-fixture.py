@@ -307,6 +307,38 @@ async def verify() -> None:
                 )
                 if count != expected:
                     raise RuntimeError("Machine lifecycle audit count mismatch")
+            protected_admin = (
+                (
+                    await connection.execute(
+                        sa.select(users, roles.c.code.label("role_code"))
+                        .join(roles, users.c.role_id == roles.c.id)
+                        .where(users.c.id == user)
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            if (
+                protected_admin["role_code"] != "super_admin"
+                or protected_admin["status"] != "active"
+                or protected_admin["principal_type"] != "human"
+                or protected_admin["auth_epoch"] != 1
+                or protected_admin["must_change_password"]
+            ):
+                raise RuntimeError("Protected administrator changed")
+            forbidden_mutations = await connection.scalar(
+                sa.select(sa.func.count())
+                .select_from(security_audit_events)
+                .where(
+                    security_audit_events.c.target_id == user,
+                    security_audit_events.c.action.in_(
+                        ["user.status.update", "user.role.update", "user.password.reset"]
+                    ),
+                    security_audit_events.c.outcome == "success",
+                )
+            )
+            if forbidden_mutations != 0:
+                raise RuntimeError("Forbidden administrator mutation persisted")
             manager = (
                 (
                     await connection.execute(
@@ -346,7 +378,7 @@ async def verify() -> None:
                 or not managed["password_hash"].startswith("$argon2id$")
             ):
                 raise RuntimeError("Managed identity lifecycle not persisted")
-            for identity, expected_count in ((manager, 2), (managed, 5)):
+            for identity, expected_count in ((manager, 3), (managed, 5)):
                 identity_sessions = (
                     (
                         await connection.execute(
@@ -364,7 +396,7 @@ async def verify() -> None:
                     raise RuntimeError("Managed sessions not revoked")
                 reasons = [item["revocation_reason"] for item in identity_sessions]
                 expected_reasons = (
-                    ["password_change", "logout"]
+                    ["password_change", "logout", "management_revoke"]
                     if identity["id"] == manager["id"]
                     else [
                         "password_change",
@@ -421,8 +453,8 @@ async def verify() -> None:
                     security_audit_events.c.outcome == "success",
                 )
             )
-            if session_audit != 1:
-                raise RuntimeError("Expected one other-session revocation")
+            if session_audit != 2:
+                raise RuntimeError("Expected two other-session revocations")
             blocked_manager = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(users)

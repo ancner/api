@@ -24,6 +24,10 @@ export default class SafeReporter implements Reporter {
     )?.description;
     const phase = [
       'startup',
+      'last-admin',
+      'privileged-target',
+      'privileged-grant',
+      'own-other-session',
       'grant-admin',
       'admin-bounds',
       'reset-password',

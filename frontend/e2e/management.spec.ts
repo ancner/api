@@ -110,10 +110,39 @@ test('B08-MANAGE administrator bounds reset conversion and other session', async
   const memberContext = await browser.newContext({
     baseURL: 'https://api.test:8443',
   });
+  const otherContext = await browser.newContext({
+    baseURL: 'https://api.test:8443',
+  });
   try {
     phase('grant-admin');
     const rootIdentity = await login(page, root.username, root.password);
     await reauthenticate(page, root.password);
+    phase('last-admin');
+    await navigate(page, '用户管理');
+    await page
+      .getByRole('link', { name: 'Browser job administrator', exact: true })
+      .click();
+    const guarded = async (suffix: string, action: string) => {
+      await page.getByRole('button', { name: action, exact: true }).click();
+      if (suffix === 'role')
+        await page.getByLabel('新角色', { exact: true }).selectOption('user');
+      const response = page.waitForResponse(
+        (item) =>
+          new URL(item.url()).pathname ===
+            `/api/v1/users/${rootIdentity.id}/${suffix}` &&
+          item.request().method() === 'PUT',
+      );
+      await page.getByRole('button', { name: '确认执行', exact: true }).click();
+      expect((await response).status()).toBe(409);
+      await expect(
+        page.getByText('必须保留至少一位可用超级管理员。', { exact: true }),
+      ).toBeVisible();
+      await page.getByRole('button', { name: '取消操作', exact: true }).click();
+    };
+    await guarded('status', '禁用用户');
+    await guarded('role', '调整角色');
+    expect(await status(page, rootIdentity.bearer)).toBe(200);
+    phase('grant-admin');
     const adminTemporary = await create(
       page,
       'browser_manager',
@@ -180,6 +209,79 @@ test('B08-MANAGE administrator bounds reset conversion and other session', async
       { authorization: adminIdentity.bearer, target: rootIdentity.id },
     );
     expect(denied).toEqual([404, 403, 403]);
+    phase('privileged-target');
+    const mutationDenied = await administrator.evaluate(
+      async ({ authorization, rootId, ownId }) => {
+        const headers = {
+          Authorization: authorization,
+          'Content-Type': 'application/json',
+        };
+        const requests = [
+          {
+            target: rootId,
+            suffix: 'status',
+            method: 'PUT',
+            body: { status: 'disabled' },
+          },
+          {
+            target: rootId,
+            suffix: 'role',
+            method: 'PUT',
+            body: { role_code: 'user' },
+          },
+          {
+            target: rootId,
+            suffix: 'password-reset',
+            method: 'POST',
+            body: {},
+          },
+          {
+            target: ownId,
+            suffix: 'status',
+            method: 'PUT',
+            body: { status: 'disabled' },
+          },
+        ];
+        const results = [];
+        for (const request of requests)
+          results.push(
+            (
+              await fetch(`/api/v1/users/${request.target}/${request.suffix}`, {
+                method: request.method,
+                headers,
+                body: JSON.stringify(request.body),
+              })
+            ).status,
+          );
+        return results;
+      },
+      {
+        authorization: adminIdentity.bearer,
+        rootId: rootIdentity.id,
+        ownId: adminIdentity.id,
+      },
+    );
+    expect(mutationDenied).toEqual([404, 404, 404, 403]);
+    phase('own-other-session');
+    const other = await otherContext.newPage();
+    const otherIdentity = await login(other, 'browser_manager', adminPassword);
+    await navigate(administrator, '登录会话');
+    await administrator
+      .getByRole('button', { name: '撤销此登录', exact: true })
+      .click();
+    await administrator
+      .getByRole('button', { name: '确认撤销', exact: true })
+      .click();
+    await expect(
+      administrator.getByRole('button', { name: '撤销此登录', exact: true }),
+    ).toHaveCount(0);
+    expect(await status(other, otherIdentity.bearer)).toBe(401);
+    expect(await status(administrator, adminIdentity.bearer)).toBe(200);
+    expect(
+      (await administratorContext.cookies()).some((cookie) =>
+        cookie.name.includes('refresh'),
+      ),
+    ).toBe(true);
     const memberTemporary = await create(
       administrator,
       'browser_managed',
@@ -191,6 +293,29 @@ test('B08-MANAGE administrator bounds reset conversion and other session', async
     await login(member, 'browser_managed', memberTemporary, true);
     await change(member, memberTemporary, firstPassword);
     const initial = await login(member, 'browser_managed', firstPassword);
+    phase('privileged-grant');
+    const grantDenied = await administrator.evaluate(
+      async ({ authorization, target }) => {
+        const headers = {
+          Authorization: authorization,
+          'Content-Type': 'application/json',
+        };
+        const results = [];
+        for (const role of ['admin', 'super_admin'])
+          results.push(
+            (
+              await fetch(`/api/v1/users/${target}/role`, {
+                method: 'PUT',
+                headers,
+                body: JSON.stringify({ role_code: role }),
+              })
+            ).status,
+          );
+        return results;
+      },
+      { authorization: adminIdentity.bearer, target: initial.id },
+    );
+    expect(grantDenied).toEqual([403, 403]);
     await navigate(member, 'API Token');
     await member
       .getByRole('button', { name: '签发 Token', exact: true })
@@ -304,6 +429,7 @@ test('B08-MANAGE administrator bounds reset conversion and other session', async
       ),
     ).toBe(false);
   } finally {
+    await otherContext.close();
     await memberContext.close();
     await administratorContext.close();
   }
