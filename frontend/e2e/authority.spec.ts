@@ -305,6 +305,34 @@ test('B07-ROLE live human role reduction preserves session and denies old author
     await member.getByRole('button', { name: '确认创建', exact: true }).click();
     expect((await denied).status()).toBe(403);
     expect(submissions).toBe(1);
+    phase('role-in-page-reread');
+    await member.evaluate(() => {
+      Object.assign(window, { browserDocumentMarker: true });
+    });
+    const reread = member.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/v1/me') && response.status() === 200,
+    );
+    await member.getByRole('button', { name: '更新权限', exact: true }).click();
+    expect((await reread).request().headers().authorization).toBe(
+      original.bearer,
+    );
+    await expect(member.getByLabel('新账号', { exact: true })).toHaveCount(0);
+    await expect(
+      member.getByRole('button', { name: '创建用户', exact: true }),
+    ).toHaveCount(0);
+    expect(await member.evaluate(() => 'browserDocumentMarker' in window)).toBe(
+      true,
+    );
+    // Same document, same session; permission refresh does not rotate the Cookie.
+    for (const width of [390, 1360]) {
+      await member.setViewportSize({ width, height: 900 });
+      expect(
+        await member.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      ).toBe(true);
+    }
     phase('role-reload');
     let refreshes = 0;
     member.on('response', (response) => {

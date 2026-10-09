@@ -132,8 +132,8 @@ async def verify() -> None:
                 .mappings()
                 .all()
             )
-            if len(sessions) != 9 or any(item["revoked_at"] is None for item in sessions):
-                raise VerificationFailure("Expected nine revoked administrator sessions")
+            if len(sessions) != 10 or any(item["revoked_at"] is None for item in sessions):
+                raise VerificationFailure("Expected ten revoked administrator sessions")
             consumed = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(refresh_credentials)
@@ -756,7 +756,7 @@ if __name__ == "__main__":
             "Rejected security operation changed session": "F24",
             "Rejected refresh consumed or issued credential": "F25",
             "Rejected security operation wrote success audit": "F26",
-            "Expected nine revoked administrator sessions": "F01",
+            "Expected ten revoked administrator sessions": "F01",
             "Expected four consumed refresh credentials": "F02",
             "Member password transition not persisted": "F03",
             "Member session revocations not persisted": "F04",

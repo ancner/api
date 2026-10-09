@@ -705,11 +705,12 @@ async function rereadProfile(
   profile: Profile,
 ) {
   value.handlers.set('get /me', () => ok(profile));
-  await act(async () => {
-    await value.application.queries.invalidateQueries({
-      queryKey: ['identity', 'me'],
-    });
-  });
+  await value.user.click(screen.getByRole('button', { name: '更新权限' }));
+  await waitFor(() =>
+    expect(value.application.queries.getQueryData(['identity', 'me'])).toEqual(
+      profile,
+    ),
+  );
 }
 describe('identity workspace cross-page regression', () => {
   it('clears a created password when creation permission is reduced but reads remain', async () => {
@@ -822,11 +823,7 @@ describe('identity workspace cross-page regression', () => {
     const value = tokenFixture();
     await screen.findByRole('heading', { name: 'Token 列表' });
     value.handlers.set('get /me', () => denied(503, 'AUTH_UNAVAILABLE'));
-    await act(async () => {
-      await value.application.queries.invalidateQueries({
-        queryKey: ['identity', 'me'],
-      });
-    });
+    await value.user.click(screen.getByRole('button', { name: '更新权限' }));
     await screen.findByRole('heading', { name: '暂时无法读取资料' });
     expect(screen.queryByRole('link', { name: 'API Token' })).toBeNull();
     expect(screen.queryByRole('link', { name: '修改密码' })).toBeNull();

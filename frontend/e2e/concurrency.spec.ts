@@ -155,6 +155,72 @@ test('B13-TABS sequential rotation same-credential race and explicit recovery', 
       second.getByRole('button', { name: '登录', exact: true }),
     ).toBeEnabled();
     expect(statuses.filter((value) => value === 200).length).toBe(1);
+    phase('tabs-logout-refresh-race');
+    let captured!: () => void;
+    let proceed!: () => void;
+    const capturedRequest = new Promise<void>((resolve) => {
+      captured = resolve;
+    });
+    const permissionToProceed = new Promise<void>((resolve) => {
+      proceed = resolve;
+    });
+    const recoveringCookie = await refreshCookie();
+    let sameCookie = false;
+    const holdRecovery = async (route: Route) => {
+      const headers = await route.request().allHeaders();
+      sameCookie = Boolean(
+        recoveringCookie &&
+        headers.cookie
+          ?.split(';')
+          .some(
+            (item) =>
+              item.trim() ===
+              `${recoveringCookie.name}=${recoveringCookie.value}`,
+          ),
+      );
+      captured();
+      await permissionToProceed;
+      await route.continue();
+    };
+    await second.route('**/api/v1/auth/refresh', holdRecovery);
+    const recoveringNavigation = second.goto('/account');
+    try {
+      await capturedRequest;
+      expect(sameCookie).toBe(true);
+      await page.getByRole('button', { name: '退出登录', exact: true }).click();
+      await expect(
+        page.getByRole('button', { name: '登录', exact: true }),
+      ).toBeEnabled();
+    } finally {
+      proceed();
+    }
+    await recoveringNavigation;
+    await expect(
+      second.getByRole('button', { name: '登录', exact: true }),
+    ).toBeEnabled();
+    await second.unroute('**/api/v1/auth/refresh', holdRecovery);
+    expect(statuses.filter((value) => value === 200).length).toBe(1);
+    expect(statuses.filter((value) => value === 401).length).toBe(4);
+    expect(Boolean(await refreshCookie())).toBe(false);
+    phase('tabs-new-login-after-race');
+    const nextBearer = await login();
+    expect(
+      await page.evaluate(
+        async ({ old, current }) => {
+          const check = async (bearer: string) =>
+            (
+              await fetch('/api/v1/me', {
+                headers: { Authorization: bearer },
+              })
+            ).status;
+          return [await check(old), await check(current)];
+        },
+        { old: recovered, current: nextBearer },
+      ),
+    ).toEqual([401, 200]);
+    await expect(
+      second.getByRole('button', { name: '登录', exact: true }),
+    ).toBeEnabled();
     await page.getByRole('button', { name: '退出登录', exact: true }).click();
     await expect(
       page.getByRole('button', { name: '登录', exact: true }),

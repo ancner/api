@@ -49,16 +49,28 @@ export function ProtectedArea() {
             团队工作空间
           </span>
         </NavLink>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={busy || ending}
-          onClick={() => {
-            void logout();
-          }}
-        >
-          退出登录
-        </Button>
+        <div className="flex gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy || ending || profile.isFetching}
+            onClick={() => {
+              void profile.refetch();
+            }}
+          >
+            更新权限
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy || ending}
+            onClick={() => {
+              void logout();
+            }}
+          >
+            退出登录
+          </Button>
+        </div>
       </header>
       <div className="workspace-body">
         <nav
