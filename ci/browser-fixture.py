@@ -132,8 +132,8 @@ async def verify() -> None:
                 .mappings()
                 .all()
             )
-            if len(sessions) != 7 or any(item["revoked_at"] is None for item in sessions):
-                raise VerificationFailure("Expected seven revoked administrator sessions")
+            if len(sessions) != 8 or any(item["revoked_at"] is None for item in sessions):
+                raise VerificationFailure("Expected eight revoked administrator sessions")
             consumed = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(refresh_credentials)
@@ -221,6 +221,73 @@ async def verify() -> None:
             )
             if sorted(security_events) != ["session.login", "session.logout"]:
                 raise VerificationFailure("Rejected security operation wrote success audit")
+            changed = (
+                (
+                    await connection.execute(
+                        sa.select(users, roles.c.code.label("role_code"))
+                        .join(roles, users.c.role_id == roles.c.id)
+                        .where(users.c.username == "browser_changed")
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            if (
+                changed["role_code"] != "user"
+                or changed["principal_type"] != "human"
+                or changed["status"] != "active"
+                or changed["auth_epoch"] != 4
+                or changed["must_change_password"]
+                or changed["password_expires_at"] is not None
+                or not changed["password_hash"].startswith("$argon2id$")
+            ):
+                raise VerificationFailure("Remote authority lifecycle mismatch")
+            changed_sessions = (
+                (
+                    await connection.execute(
+                        sa.select(auth_sessions).where(auth_sessions.c.user_id == changed["id"])
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            if (
+                len(changed_sessions) != 3
+                or any(item["revoked_at"] is None for item in changed_sessions)
+                or sorted(item["revocation_reason"] for item in changed_sessions)
+                != ["logout", "password_change", "user.status.update"]
+            ):
+                raise VerificationFailure("Remote authority session mismatch")
+            changed_refresh = (
+                (
+                    await connection.execute(
+                        sa.select(refresh_credentials).where(
+                            refresh_credentials.c.session_id.in_(
+                                [item["id"] for item in changed_sessions]
+                            )
+                        )
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            if len(changed_refresh) != 3 or any(
+                item["consumed_at"] is not None for item in changed_refresh
+            ):
+                raise VerificationFailure("Remote authority unexpected refresh")
+            for action, expected in [("user.create", 1), ("user.status.update", 2)]:
+                count = await connection.scalar(
+                    sa.select(sa.func.count())
+                    .select_from(security_audit_events)
+                    .where(
+                        security_audit_events.c.actor_id == user,
+                        security_audit_events.c.target_id == changed["id"],
+                        security_audit_events.c.action == action,
+                        security_audit_events.c.outcome == "success",
+                    )
+                )
+                if count != expected:
+                    raise VerificationFailure("Remote authority audit mismatch")
             member = (
                 (
                     await connection.execute(
@@ -594,13 +661,17 @@ if __name__ == "__main__":
     except VerificationFailure as error:
         # Only fixed identifiers are emitted; no exception, row, SQL or credential values.
         checks = {
+            "Remote authority lifecycle mismatch": "F30",
+            "Remote authority session mismatch": "F31",
+            "Remote authority unexpected refresh": "F32",
+            "Remote authority audit mismatch": "F33",
             "Cross-tab replay did not revoke exactly one session": "F27",
             "Cross-tab refresh count mismatch": "F28",
             "Cross-tab replay audit mismatch": "F29",
             "Rejected security operation changed session": "F24",
             "Rejected refresh consumed or issued credential": "F25",
             "Rejected security operation wrote success audit": "F26",
-            "Expected seven revoked administrator sessions": "F01",
+            "Expected eight revoked administrator sessions": "F01",
             "Expected four consumed refresh credentials": "F02",
             "Member password transition not persisted": "F03",
             "Member session revocations not persisted": "F04",
