@@ -63,7 +63,7 @@ services:
     volumes: [tls:/tls:ro]
     networks:
       default:
-        aliases: [api.test]
+        aliases: [api.test, other.test]
     depends_on:
       frontend: { condition: service_healthy }
   trust:

@@ -97,7 +97,10 @@ def prepare() -> None:
         .serial_number(x509.random_serial_number())
         .not_valid_before(now - timedelta(minutes=5))
         .not_valid_after(now + timedelta(days=1))
-        .add_extension(x509.SubjectAlternativeName([x509.DNSName("api.test")]), critical=False)
+        .add_extension(
+            x509.SubjectAlternativeName([x509.DNSName("api.test"), x509.DNSName("other.test")]),
+            critical=False,
+        )
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
         .sign(ca_key, hashes.SHA256())
     )
@@ -132,8 +135,8 @@ async def verify() -> None:
                 .mappings()
                 .all()
             )
-            if len(sessions) != 10 or any(item["revoked_at"] is None for item in sessions):
-                raise VerificationFailure("Expected ten revoked administrator sessions")
+            if len(sessions) != 11 or any(item["revoked_at"] is None for item in sessions):
+                raise VerificationFailure("Expected eleven revoked administrator sessions")
             consumed = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(refresh_credentials)
@@ -221,6 +224,63 @@ async def verify() -> None:
             )
             if sorted(security_events) != ["session.login", "session.logout"]:
                 raise VerificationFailure("Rejected security operation wrote success audit")
+            fault_tokens = (
+                (
+                    await connection.execute(
+                        sa.select(api_tokens).where(api_tokens.c.user_id == user)
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            if (
+                len(fault_tokens) != 4
+                or {item["name"] for item in fault_tokens}
+                != {
+                    "browser-lost-token",
+                    "browser-nonjson-token",
+                    "browser-incomplete-token",
+                    "browser-replacement-token",
+                }
+                or any(
+                    item["created_by"] != user
+                    or item["revoked_at"] is None
+                    or len(item["secret_digest"]) != 32
+                    or item["expires_at"] - item["created_at"] != timedelta(days=1)
+                    for item in fault_tokens
+                )
+            ):
+                raise VerificationFailure("Fault Token lifecycle mismatch")
+            for item in fault_tokens:
+                fault_scopes = (
+                    (
+                        await connection.execute(
+                            sa.select(permissions.c.code)
+                            .join(
+                                api_token_permissions,
+                                permissions.c.id == api_token_permissions.c.permission_id,
+                            )
+                            .where(api_token_permissions.c.token_id == item["id"])
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                if fault_scopes != ["profile.read"]:
+                    raise VerificationFailure("Fault Token scope mismatch")
+                for action in ["token.issue", "token.revoke"]:
+                    count = await connection.scalar(
+                        sa.select(sa.func.count())
+                        .select_from(security_audit_events)
+                        .where(
+                            security_audit_events.c.actor_id == user,
+                            security_audit_events.c.target_id == item["id"],
+                            security_audit_events.c.action == action,
+                            security_audit_events.c.outcome == "success",
+                        )
+                    )
+                    if count != 1:
+                        raise VerificationFailure("Fault Token audit mismatch")
             reduced = (
                 (
                     await connection.execute(
@@ -742,6 +802,9 @@ if __name__ == "__main__":
     except VerificationFailure as error:
         # Only fixed identifiers are emitted; no exception, row, SQL or credential values.
         checks = {
+            "Fault Token lifecycle mismatch": "F38",
+            "Fault Token scope mismatch": "F39",
+            "Fault Token audit mismatch": "F40",
             "Live role reduction state mismatch": "F34",
             "Live role reduction refresh mismatch": "F35",
             "Live role reduction audit mismatch": "F36",
@@ -756,7 +819,7 @@ if __name__ == "__main__":
             "Rejected security operation changed session": "F24",
             "Rejected refresh consumed or issued credential": "F25",
             "Rejected security operation wrote success audit": "F26",
-            "Expected ten revoked administrator sessions": "F01",
+            "Expected eleven revoked administrator sessions": "F01",
             "Expected four consumed refresh credentials": "F02",
             "Member password transition not persisted": "F03",
             "Member session revocations not persisted": "F04",

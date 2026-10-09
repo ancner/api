@@ -145,6 +145,127 @@ test('B05-HEADERS HTTPS cookies no-store and denied CSRF persistence', async ({
         cors: response.headers.has('access-control-allow-origin'),
       };
     }, supplied);
+  phase('cross-site');
+  const foreign = await context.newPage();
+  const network = await context.newCDPSession(foreign);
+  await network.send('Network.enable');
+  type Evidence = {
+    target?: boolean;
+    method?: string;
+    origin?: string;
+    cookie?: boolean;
+    status?: number;
+    cors?: boolean;
+  };
+  const records = new Map<string, Evidence>();
+  const record = (id: string) => {
+    let value = records.get(id);
+    if (!value) {
+      value = {};
+      records.set(id, value);
+    }
+    return value;
+  };
+  network.on('Network.requestWillBeSent', (event) => {
+    if (event.request.url === 'https://api.test:8443/api/v1/auth/refresh') {
+      Object.assign(record(event.requestId), {
+        target: true,
+        method: event.request.method,
+      });
+    }
+  });
+  network.on('Network.requestWillBeSentExtraInfo', (event) => {
+    // Keep only non-secret evidence; never retain or emit raw headers.
+    const headers = event.headers;
+    Object.assign(record(event.requestId), {
+      cookie: Object.keys(headers).some(
+        (key) => key.toLowerCase() === 'cookie',
+      ),
+      origin: Object.entries(headers).find(
+        ([key]) => key.toLowerCase() === 'origin',
+      )?.[1],
+    });
+  });
+  network.on('Network.responseReceivedExtraInfo', (event) => {
+    Object.assign(record(event.requestId), {
+      status: event.statusCode,
+      cors: Object.keys(event.headers).some(
+        (key) => key.toLowerCase() === 'access-control-allow-origin',
+      ),
+    });
+  });
+  try {
+    await foreign.goto('https://other.test:8443/');
+    const blocked = await foreign.evaluate(async () => {
+      try {
+        await fetch('https://api.test:8443/api/v1/auth/refresh', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'text/plain' },
+          body: '{}',
+        });
+        return false;
+      } catch {
+        return true;
+      }
+    });
+    expect(blocked).toBe(true);
+    await expect
+      .poll(() =>
+        [...records.values()].some(
+          (item) =>
+            item.target && item.method === 'POST' && item.status === 403,
+        ),
+      )
+      .toBe(true);
+    const sent = [...records.values()].find(
+      (item) => item.target && item.method === 'POST' && item.status === 403,
+    );
+    expect(sent?.origin).toBe('https://other.test:8443');
+    expect(sent?.cookie).toBe(false);
+    expect(sent?.cors).toBe(false);
+    phase('cross-preflight');
+    const preflightBlocked = await foreign.evaluate(async (secret) => {
+      try {
+        await fetch('https://api.test:8443/api/v1/auth/refresh', {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CSRF-Token': secret,
+          },
+          body: '{}',
+        });
+        return false;
+      } catch {
+        return true;
+      }
+    }, csrf);
+    expect(preflightBlocked).toBe(true);
+    await expect
+      .poll(() =>
+        [...records.values()].some(
+          (item) =>
+            item.target && item.method === 'OPTIONS' && item.status === 405,
+        ),
+      )
+      .toBe(true);
+    const preflight = [...records.values()].find(
+      (item) => item.target && item.method === 'OPTIONS' && item.status === 405,
+    );
+    expect(preflight?.origin).toBe('https://other.test:8443');
+    expect(preflight?.cookie).toBe(false);
+    expect(preflight?.cors).toBe(false);
+    expect(
+      [...records.values()].filter(
+        (item) =>
+          item.target && item.method === 'POST' && item.status !== undefined,
+      ).length,
+    ).toBe(1);
+  } finally {
+    await network.detach();
+    await foreign.close();
+  }
   phase('csrf-denial');
   for (const secret of [undefined, 'invalid-csrf', preloginCsrf])
     expect(await rejected(secret)).toEqual({

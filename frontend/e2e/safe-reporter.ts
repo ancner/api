@@ -24,6 +24,16 @@ export default class SafeReporter implements Reporter {
     )?.description;
     const phase = [
       'rate-window',
+      'cross-site',
+      'cross-preflight',
+      'write-login',
+      'write-before',
+      'write-lost',
+      'write-nonjson',
+      'write-incomplete',
+      'write-lost-revoke',
+      'write-replacement',
+      'write-logout',
       'role-create',
       'role-reduce',
       'role-denied-submit',
@@ -88,7 +98,7 @@ export default class SafeReporter implements Reporter {
     const failure = result.errors[0];
     const raw = `${failure?.message ?? ''} ${failure?.stack ?? ''}`;
     const location =
-      /(?:management|security|authority|concurrency|identity)\.spec\.ts:(\d+)/.exec(
+      /(?:management|security|authority|concurrency|identity|resilience)\.spec\.ts:(\d+)/.exec(
         raw,
       );
     const diagnostic =
