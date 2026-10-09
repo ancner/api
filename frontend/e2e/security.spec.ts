@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { test, expect } from '@playwright/test';
+import { test, expect, request } from '@playwright/test';
 
 test('B05-HEADERS HTTPS cookies no-store and denied CSRF persistence', async ({
   page,
@@ -88,54 +88,66 @@ test('B05-HEADERS HTTPS cookies no-store and denied CSRF persistence', async ({
   expect(await page.evaluate(() => document.cookie.includes('refresh'))).toBe(
     false,
   );
-  // Only adversarial headers are changed, on real browser requests to the task's HTTPS origin.
-  const rejected = async (
-    origin: 'unchanged' | 'missing' | 'wrong',
-    supplied?: string,
-  ) => {
-    const path = '**/api/v1/auth/refresh';
-    await page.route(path, async (route) => {
-      const headers = { ...route.request().headers() };
-      if (origin === 'missing') delete headers.origin;
-      if (origin === 'wrong') headers.origin = 'https://untrusted.invalid';
-      await route.continue({ headers });
-    });
-    try {
-      return await page.evaluate(async (secret) => {
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-        };
-        if (secret !== undefined) headers['X-CSRF-Token'] = secret;
-        const response = await fetch('/api/v1/auth/refresh', {
-          method: 'POST',
-          headers,
-          body: '{}',
-        });
-        const body = await response.json();
-        return {
-          status: response.status,
-          code: body.code,
-          error: body.data.error_code,
-          cache: response.headers.get('cache-control'),
-          cors: response.headers.has('access-control-allow-origin'),
-        };
-      }, supplied);
-    } finally {
-      await page.unroute(path);
+  // API clients can control Origin; browser fetch retains its genuine same-origin header.
+  const client = await request.newContext({
+    baseURL: 'https://api.test:8443',
+    ignoreHTTPSErrors: false,
+  });
+  try {
+    for (const origin of ['missing', 'wrong'] as const) {
+      phase(`origin-${origin}`);
+      const headers: Record<string, string> = {
+        'X-CSRF-Token': csrf,
+        Cookie: `${refresh!.name}=${refresh!.value}`,
+      };
+      if (origin === 'wrong') headers.Origin = 'https://untrusted.invalid';
+      const response = await client.post('/api/v1/auth/refresh', {
+        headers,
+        data: {},
+        maxRedirects: 0,
+        maxRetries: 0,
+      });
+      const body = await response.json();
+      expect({
+        status: response.status(),
+        code: body.code,
+        error: body.data.error_code,
+        cache: response.headers()['cache-control'],
+        cors: 'access-control-allow-origin' in response.headers(),
+      }).toEqual({
+        status: 403,
+        code: 403,
+        error: 'AUTH_CSRF_INVALID',
+        cache: 'no-store',
+        cors: false,
+      });
     }
-  };
-  phase('origin-denial');
-  for (const origin of ['missing', 'wrong'] as const)
-    expect(await rejected(origin, csrf)).toEqual({
-      status: 403,
-      code: 403,
-      error: 'AUTH_CSRF_INVALID',
-      cache: 'no-store',
-      cors: false,
-    });
+  } finally {
+    await client.dispose();
+  }
+  const rejected = async (supplied?: string) =>
+    page.evaluate(async (secret) => {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (secret !== undefined) headers['X-CSRF-Token'] = secret;
+      const response = await fetch('/api/v1/auth/refresh', {
+        method: 'POST',
+        headers,
+        body: '{}',
+      });
+      const body = await response.json();
+      return {
+        status: response.status,
+        code: body.code,
+        error: body.data.error_code,
+        cache: response.headers.get('cache-control'),
+        cors: response.headers.has('access-control-allow-origin'),
+      };
+    }, supplied);
   phase('csrf-denial');
   for (const secret of [undefined, 'invalid-csrf', preloginCsrf])
-    expect(await rejected('unchanged', secret)).toEqual({
+    expect(await rejected(secret)).toEqual({
       status: 403,
       code: 403,
       error: 'AUTH_CSRF_INVALID',

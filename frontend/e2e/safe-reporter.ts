@@ -26,6 +26,8 @@ export default class SafeReporter implements Reporter {
       'prelogin-cookie',
       'refresh-cookie',
       'origin-denial',
+      'origin-missing',
+      'origin-wrong',
       'csrf-denial',
       'cookie-only-denial',
       'current-session-denial',
