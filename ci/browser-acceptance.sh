@@ -46,7 +46,7 @@ compose run --rm --no-deps entry nginx -t
 compose up --detach --wait --wait-timeout 60 entry
 compose run --rm --no-deps browser
 compose run --rm --no-deps fixture verify
-echo 'B01/B02/B05/B08/B10 batch: trusted HTTPS management and security denial persistence passed.'
+echo 'B01/B02/B05/B08/B10/B13 batch: trusted HTTPS management security denial and cross-tab persistence passed.'
 # Cleanup is also an explicit success-path assertion, not just a best-effort trap.
 compose down --volumes --remove-orphans --timeout 30
 test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")"

@@ -132,8 +132,8 @@ async def verify() -> None:
                 .mappings()
                 .all()
             )
-            if len(sessions) != 5 or any(item["revoked_at"] is None for item in sessions):
-                raise VerificationFailure("Expected five revoked administrator sessions")
+            if len(sessions) != 7 or any(item["revoked_at"] is None for item in sessions):
+                raise VerificationFailure("Expected seven revoked administrator sessions")
             consumed = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(refresh_credentials)
@@ -142,8 +142,51 @@ async def verify() -> None:
                     refresh_credentials.c.consumed_at.is_not(None),
                 )
             )
-            if consumed != 1:
-                raise VerificationFailure("Expected one consumed refresh credential")
+            if consumed != 4:
+                raise VerificationFailure("Expected four consumed refresh credentials")
+            replay_sessions = [
+                item for item in sessions if item["revocation_reason"] == "refresh_replay"
+            ]
+            if len(replay_sessions) != 1:
+                raise VerificationFailure("Cross-tab replay did not revoke exactly one session")
+            replay = replay_sessions[0]
+            replay_refresh = (
+                (
+                    await connection.execute(
+                        sa.select(refresh_credentials).where(
+                            refresh_credentials.c.session_id == replay["id"]
+                        )
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            if (
+                len(replay_refresh) != 4
+                or sum(item["consumed_at"] is not None for item in replay_refresh) != 3
+                or replay["last_refreshed_at"] <= replay["created_at"]
+            ):
+                raise VerificationFailure("Cross-tab refresh count mismatch")
+            replay_events = (
+                (
+                    await connection.execute(
+                        sa.select(security_audit_events.c.action).where(
+                            security_audit_events.c.target_id == replay["id"],
+                            security_audit_events.c.outcome == "success",
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if sorted(replay_events) != [
+                "session.login",
+                "session.refresh",
+                "session.refresh",
+                "session.refresh",
+                "session.refresh_replay",
+            ]:
+                raise VerificationFailure("Cross-tab replay audit mismatch")
             security_session = max(sessions, key=lambda item: item["created_at"])
             if (
                 security_session["revocation_reason"] != "logout"
@@ -551,11 +594,14 @@ if __name__ == "__main__":
     except VerificationFailure as error:
         # Only fixed identifiers are emitted; no exception, row, SQL or credential values.
         checks = {
+            "Cross-tab replay did not revoke exactly one session": "F27",
+            "Cross-tab refresh count mismatch": "F28",
+            "Cross-tab replay audit mismatch": "F29",
             "Rejected security operation changed session": "F24",
             "Rejected refresh consumed or issued credential": "F25",
             "Rejected security operation wrote success audit": "F26",
-            "Expected five revoked administrator sessions": "F01",
-            "Expected one consumed refresh credential": "F02",
+            "Expected seven revoked administrator sessions": "F01",
+            "Expected four consumed refresh credentials": "F02",
             "Member password transition not persisted": "F03",
             "Member session revocations not persisted": "F04",
             "Member Token lifecycle not persisted": "F05",
