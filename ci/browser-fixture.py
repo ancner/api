@@ -132,8 +132,8 @@ async def verify() -> None:
                 .mappings()
                 .all()
             )
-            if len(sessions) != 8 or any(item["revoked_at"] is None for item in sessions):
-                raise VerificationFailure("Expected eight revoked administrator sessions")
+            if len(sessions) != 9 or any(item["revoked_at"] is None for item in sessions):
+                raise VerificationFailure("Expected nine revoked administrator sessions")
             consumed = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(refresh_credentials)
@@ -221,6 +221,87 @@ async def verify() -> None:
             )
             if sorted(security_events) != ["session.login", "session.logout"]:
                 raise VerificationFailure("Rejected security operation wrote success audit")
+            reduced = (
+                (
+                    await connection.execute(
+                        sa.select(users, roles.c.code.label("role_code"))
+                        .join(roles, users.c.role_id == roles.c.id)
+                        .where(users.c.username == "browser_reduced")
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            reduced_sessions = (
+                (
+                    await connection.execute(
+                        sa.select(auth_sessions).where(auth_sessions.c.user_id == reduced["id"])
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            if (
+                reduced["role_code"] != "user"
+                or reduced["principal_type"] != "human"
+                or reduced["status"] != "active"
+                or reduced["auth_epoch"] != 2
+                or reduced["must_change_password"]
+                or reduced["password_expires_at"] is not None
+                or not reduced["password_hash"].startswith("$argon2id$")
+                or len(reduced_sessions) != 2
+                or any(item["revoked_at"] is None for item in reduced_sessions)
+                or sorted(item["revocation_reason"] for item in reduced_sessions)
+                != ["logout", "password_change"]
+            ):
+                raise VerificationFailure("Live role reduction state mismatch")
+            reduced_refresh = (
+                (
+                    await connection.execute(
+                        sa.select(refresh_credentials).where(
+                            refresh_credentials.c.session_id.in_(
+                                [item["id"] for item in reduced_sessions]
+                            )
+                        )
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            if (
+                len(reduced_refresh) != 3
+                or sum(item["consumed_at"] is not None for item in reduced_refresh) != 1
+            ):
+                raise VerificationFailure("Live role reduction refresh mismatch")
+            for action in ["user.create", "user.role.update"]:
+                count = await connection.scalar(
+                    sa.select(sa.func.count())
+                    .select_from(security_audit_events)
+                    .where(
+                        security_audit_events.c.actor_id == user,
+                        security_audit_events.c.target_id == reduced["id"],
+                        security_audit_events.c.action == action,
+                        security_audit_events.c.outcome == "success",
+                    )
+                )
+                if count != 1:
+                    raise VerificationFailure("Live role reduction audit mismatch")
+            blocked_reduced = await connection.scalar(
+                sa.select(sa.func.count())
+                .select_from(users)
+                .where(users.c.username == "reduced_denied")
+            )
+            reduced_creations = await connection.scalar(
+                sa.select(sa.func.count())
+                .select_from(security_audit_events)
+                .where(
+                    security_audit_events.c.actor_id == reduced["id"],
+                    security_audit_events.c.action == "user.create",
+                    security_audit_events.c.outcome == "success",
+                )
+            )
+            if blocked_reduced != 0 or reduced_creations != 0:
+                raise VerificationFailure("Reduced role forbidden creation persisted")
             changed = (
                 (
                     await connection.execute(
@@ -436,8 +517,8 @@ async def verify() -> None:
             )
             if device_scopes != ["profile.read"]:
                 raise VerificationFailure("Unexpected delegated Token scope")
-            if sum(item["reauthenticated_at"] is not None for item in sessions) != 2:
-                raise VerificationFailure("Expected two reauthenticated administrator sessions")
+            if sum(item["reauthenticated_at"] is not None for item in sessions) != 3:
+                raise VerificationFailure("Expected three reauthenticated administrator sessions")
             for target, action, expected in (
                 (device["id"], "user.create", 1),
                 (device_token["id"], "token.issue", 1),
@@ -661,6 +742,10 @@ if __name__ == "__main__":
     except VerificationFailure as error:
         # Only fixed identifiers are emitted; no exception, row, SQL or credential values.
         checks = {
+            "Live role reduction state mismatch": "F34",
+            "Live role reduction refresh mismatch": "F35",
+            "Live role reduction audit mismatch": "F36",
+            "Reduced role forbidden creation persisted": "F37",
             "Remote authority lifecycle mismatch": "F30",
             "Remote authority session mismatch": "F31",
             "Remote authority unexpected refresh": "F32",
@@ -671,7 +756,7 @@ if __name__ == "__main__":
             "Rejected security operation changed session": "F24",
             "Rejected refresh consumed or issued credential": "F25",
             "Rejected security operation wrote success audit": "F26",
-            "Expected eight revoked administrator sessions": "F01",
+            "Expected nine revoked administrator sessions": "F01",
             "Expected four consumed refresh credentials": "F02",
             "Member password transition not persisted": "F03",
             "Member session revocations not persisted": "F04",
@@ -682,7 +767,7 @@ if __name__ == "__main__":
             "Machine unexpectedly has browser sessions": "F09",
             "Delegated Token lifecycle not persisted": "F10",
             "Unexpected delegated Token scope": "F11",
-            "Expected two reauthenticated administrator sessions": "F12",
+            "Expected three reauthenticated administrator sessions": "F12",
             "Machine lifecycle audit count mismatch": "F13",
             "Protected administrator changed": "F14",
             "Forbidden administrator mutation persisted": "F15",

@@ -184,3 +184,183 @@ test('B07-AUTHORITY remote disable recovery and cancelled old successful read', 
     await memberContext.close();
   }
 });
+
+test('B07-ROLE live human role reduction preserves session and denies old authority', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const phase = (value: string) => {
+    test.info().annotations.length = 0;
+    test.info().annotations.push({ type: 'phase', description: value });
+  };
+  const root: { username: string; password: string } = JSON.parse(
+    readFileSync('/credentials/admin.json', 'utf8'),
+  );
+  let password = randomBytes(36).toString('base64url');
+  while (password.toLowerCase().includes('api'))
+    password = randomBytes(36).toString('base64url');
+  const login = async (target: Page, username: string, secret: string) => {
+    await expect(
+      target.getByRole('button', { name: '登录', exact: true }),
+    ).toBeEnabled();
+    await target.getByLabel('账号', { exact: true }).fill(username);
+    await target.getByLabel('密码', { exact: true }).fill(secret);
+    const response = target.waitForResponse(
+      (item) => item.url().endsWith('/api/v1/me') && item.status() === 200,
+    );
+    await target.getByRole('button', { name: '登录', exact: true }).click();
+    const result = await response;
+    return {
+      id: (await result.json()).data.id as string,
+      bearer: result.request().headers().authorization ?? '',
+    };
+  };
+  phase('role-create');
+  await page.goto('/login');
+  await login(page, root.username, root.password);
+  await page.getByLabel('当前密码', { exact: true }).fill(root.password);
+  await page.getByRole('button', { name: '验证密码', exact: true }).click();
+  await expect(
+    page.getByText('密码验证完成，可以继续操作。', { exact: true }),
+  ).toBeVisible();
+  await page.getByRole('link', { name: '用户管理', exact: true }).click();
+  await page.getByRole('button', { name: '创建用户', exact: true }).click();
+  await page.getByLabel('新账号', { exact: true }).fill('browser_reduced');
+  await page.getByLabel('显示名称', { exact: true }).fill('Browser reduced');
+  await page.getByLabel('角色', { exact: true }).selectOption('admin');
+  await page.getByRole('button', { name: '确认创建', exact: true }).click();
+  const temporary = await page
+    .getByLabel('临时密码', { exact: true })
+    .inputValue();
+  await page
+    .getByRole('button', { name: '完成并清除交付信息', exact: true })
+    .click();
+  await page
+    .getByRole('link', { name: 'Browser reduced', exact: true })
+    .click();
+  const memberContext = await browser.newContext({
+    baseURL: 'https://api.test:8443',
+  });
+  try {
+    const member = await memberContext.newPage();
+    await member.goto('/login');
+    await login(member, 'browser_reduced', temporary);
+    await member.getByLabel('临时密码', { exact: true }).fill(temporary);
+    await member.getByLabel('新密码', { exact: true }).fill(password);
+    await member.getByLabel('确认新密码', { exact: true }).fill(password);
+    await member
+      .getByRole('button', { name: '保存新密码', exact: true })
+      .click();
+    const original = await login(member, 'browser_reduced', password);
+    await expect(member.getByText('管理员', { exact: true })).toBeVisible();
+    await member.getByRole('link', { name: '用户管理', exact: true }).click();
+    await member.getByRole('button', { name: '创建用户', exact: true }).click();
+    await member.getByLabel('新账号', { exact: true }).fill('reduced_denied');
+    await member.getByLabel('显示名称', { exact: true }).fill('Reduced denied');
+    await member.getByLabel('角色', { exact: true }).selectOption('user');
+    phase('role-reduce');
+    await page.getByRole('button', { name: '调整角色', exact: true }).click();
+    await page.getByLabel('新角色', { exact: true }).selectOption('user');
+    await page.getByRole('button', { name: '确认执行', exact: true }).click();
+    await expect(
+      page.getByText('用户资料已更新。', { exact: true }),
+    ).toBeVisible();
+    const authority = await member.evaluate(
+      async ({ bearer, own }) => {
+        const headers = { Authorization: bearer };
+        const profile = await fetch('/api/v1/me', { headers });
+        const body = await profile.json();
+        const users = await fetch('/api/v1/users', { headers });
+        const listed = await users.json();
+        return {
+          status: profile.status,
+          reduced:
+            body.data.role === 'user' &&
+            !body.data.actions.includes('user.create') &&
+            body.data.ranges['user.read'].join(',') === 'self',
+          onlyOwn:
+            users.status === 200 &&
+            listed.data.items.length === 1 &&
+            listed.data.items[0].id === own,
+        };
+      },
+      { bearer: original.bearer, own: original.id },
+    );
+    expect(authority).toEqual({ status: 200, reduced: true, onlyOwn: true });
+    phase('role-denied-submit');
+    let submissions = 0;
+    member.on('request', (request) => {
+      if (
+        request.url().endsWith('/api/v1/users') &&
+        request.method() === 'POST'
+      )
+        submissions += 1;
+    });
+    const denied = member.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/v1/users') &&
+        response.request().method() === 'POST',
+    );
+    await member.getByRole('button', { name: '确认创建', exact: true }).click();
+    expect((await denied).status()).toBe(403);
+    expect(submissions).toBe(1);
+    phase('role-reload');
+    let refreshes = 0;
+    member.on('response', (response) => {
+      if (
+        response.url().endsWith('/api/v1/auth/refresh') &&
+        response.status() === 200
+      )
+        refreshes += 1;
+    });
+    const profile = member.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/v1/me') && response.status() === 200,
+    );
+    await member.reload();
+    const updated = await profile;
+    const current = updated.request().headers().authorization ?? '';
+    await expect(
+      member.getByRole('link', { name: 'Browser reduced', exact: true }),
+    ).toBeVisible();
+    await expect(
+      member.getByRole('button', { name: '创建用户', exact: true }),
+    ).toHaveCount(0);
+    await expect(member.getByLabel('新账号', { exact: true })).toHaveCount(0);
+    await expect(
+      member.getByText('Browser changed', { exact: true }),
+    ).toHaveCount(0);
+    expect(refreshes).toBe(1);
+    expect(submissions).toBe(1);
+    const sessions = await member.evaluate(async (bearer) => {
+      const response = await fetch('/api/v1/me/sessions', {
+        headers: { Authorization: bearer },
+      });
+      const body = await response.json();
+      return body.data.items.filter(
+        (item: { is_current: boolean }) => item.is_current,
+      ).length;
+    }, current);
+    expect(sessions).toBe(1);
+    expect(
+      await member.evaluate(() => localStorage.length + sessionStorage.length),
+    ).toBe(0);
+    phase('role-logout');
+    await member.getByRole('button', { name: '退出登录', exact: true }).click();
+    await expect(
+      member.getByRole('button', { name: '登录', exact: true }),
+    ).toBeEnabled();
+    expect(
+      (await memberContext.cookies()).some((cookie) =>
+        cookie.name.includes('refresh'),
+      ),
+    ).toBe(false);
+    await page.getByRole('button', { name: '退出登录', exact: true }).click();
+    await expect(
+      page.getByRole('button', { name: '登录', exact: true }),
+    ).toBeEnabled();
+  } finally {
+    await memberContext.close();
+  }
+});
