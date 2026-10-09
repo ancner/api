@@ -81,7 +81,28 @@ export default class SafeReporter implements Reporter {
     ].includes(stage ?? '')
       ? stage
       : 'unclassified';
-    console.log(JSON.stringify({ case: id, status: result.status, phase }));
+    const failure = result.errors[0];
+    const raw = `${failure?.message ?? ''} ${failure?.stack ?? ''}`;
+    const location =
+      /(?:management|security|authority|concurrency|identity)\.spec\.ts:(\d+)/.exec(
+        raw,
+      );
+    const diagnostic =
+      result.status === 'passed'
+        ? undefined
+        : {
+            kind: raw.includes('strict mode violation')
+              ? 'locator-ambiguity'
+              : /[Tt]imeout|[Tt]imed out/.test(raw)
+                ? 'timeout'
+                : raw.includes('net::ERR')
+                  ? 'network'
+                  : 'assertion',
+            line: location ? Number(location[1]) : 0,
+          };
+    console.log(
+      JSON.stringify({ case: id, status: result.status, phase, diagnostic }),
+    );
   }
   onError() {
     console.log('Browser execution error; sensitive details suppressed.');
