@@ -23,6 +23,7 @@ export default class SafeReporter implements Reporter {
       (item) => item.type === 'phase',
     )?.description;
     const phase = [
+      'rate-window',
       'role-create',
       'role-reduce',
       'role-denied-submit',

@@ -114,6 +114,10 @@ test('B08-MANAGE administrator bounds reset conversion and other session', async
     baseURL: 'https://api.test:8443',
   });
   try {
+    phase('rate-window');
+    // All test clients share the actual proxy peer: respect its production 30/60s auth budget.
+    // Never reset counters, spoof addresses or relax the configured limiter.
+    await new Promise<void>((resolve) => setTimeout(resolve, 60_000));
     phase('grant-admin');
     const rootIdentity = await login(page, root.username, root.password);
     await reauthenticate(page, root.password);
