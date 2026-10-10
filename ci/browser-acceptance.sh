@@ -52,7 +52,13 @@ browser_pid=$!
 fault_step=0
 last_fault=''
 while kill -0 "$browser_pid" 2>/dev/null; do
-  fault=$(docker exec "$browser_name" cat /tmp/browser-fault-request 2>/dev/null || true)
+  # Container teardown can make exec fail with a diagnostic on stdout.
+  # Only a successful read may supply a control action; never parse failed output.
+  if fault=$(docker exec "$browser_name" cat /tmp/browser-fault-request 2>/dev/null); then
+    :
+  else
+    fault=''
+  fi
   if [ -n "$fault" ] && [ "$fault" != "$last_fault" ]; then
     case "$fault_step:$fault" in
       0:redis-down) compose stop --timeout 5 redis >/dev/null; fault_step=1 ;;
