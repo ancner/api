@@ -24,6 +24,11 @@ export default class SafeReporter implements Reporter {
     )?.description;
     const phase = [
       'rate-window',
+      'expiry-login',
+      'expiry-window',
+      'expiry-reread',
+      'expiry-denied',
+      'expiry-recover',
       'password-login',
       'password-create',
       'password-reset',
@@ -115,7 +120,7 @@ export default class SafeReporter implements Reporter {
     const failure = result.errors[0];
     const raw = `${failure?.message ?? ''} ${failure?.stack ?? ''}`;
     const location =
-      /(?:management|security|authority|concurrency|identity|resilience|outages|password-delivery|rate-limit)\.spec\.ts:(\d+)/.exec(
+      /(?:management|security|authority|concurrency|identity|resilience|outages|password-delivery|rate-limit|reauth-expiry)\.spec\.ts:(\d+)/.exec(
         raw,
       );
     const diagnostic =

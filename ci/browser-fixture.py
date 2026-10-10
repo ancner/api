@@ -135,8 +135,8 @@ async def verify() -> None:
                 .mappings()
                 .all()
             )
-            if len(sessions) != 16 or any(item["revoked_at"] is None for item in sessions):
-                raise VerificationFailure("Expected sixteen revoked administrator sessions")
+            if len(sessions) != 17 or any(item["revoked_at"] is None for item in sessions):
+                raise VerificationFailure("Expected seventeen revoked administrator sessions")
             consumed = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(refresh_credentials)
@@ -145,8 +145,8 @@ async def verify() -> None:
                     refresh_credentials.c.consumed_at.is_not(None),
                 )
             )
-            if consumed != 5:
-                raise VerificationFailure("Expected five consumed refresh credentials")
+            if consumed != 6:
+                raise VerificationFailure("Expected six consumed refresh credentials")
             replay_sessions = [
                 item for item in sessions if item["revocation_reason"] == "refresh_replay"
             ]
@@ -195,6 +195,7 @@ async def verify() -> None:
                 for item in sessions
                 if item["last_refreshed_at"] > item["created_at"]
                 and item["revocation_reason"] == "logout"
+                and item["reauthenticated_at"] is None
             ]
             if len(lost_rotations) != 2:
                 raise VerificationFailure("Lost refresh session count mismatch")
@@ -617,8 +618,8 @@ async def verify() -> None:
             )
             if device_scopes != ["profile.read"]:
                 raise VerificationFailure("Unexpected delegated Token scope")
-            if sum(item["reauthenticated_at"] is not None for item in sessions) != 4:
-                raise VerificationFailure("Expected four reauthenticated administrator sessions")
+            if sum(item["reauthenticated_at"] is not None for item in sessions) != 5:
+                raise VerificationFailure("Expected five reauthenticated administrator sessions")
             for target, action, expected in (
                 (device["id"], "user.create", 1),
                 (device_token["id"], "token.issue", 1),
@@ -856,6 +857,134 @@ async def verify() -> None:
                     )
                     if count != expected:
                         raise VerificationFailure("Password recovery audit mismatch")
+            expiry = (
+                (
+                    await connection.execute(
+                        sa.select(users, roles.c.code.label("role_code"))
+                        .join(roles, users.c.role_id == roles.c.id)
+                        .where(users.c.username == "browser_expiry")
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            if (
+                expiry["role_code"] != "api_user"
+                or expiry["principal_type"] != "machine"
+                or expiry["status"] != "active"
+                or expiry["auth_epoch"] != 1
+                or expiry["password_hash"] is not None
+                or expiry["must_change_password"]
+                or expiry["password_expires_at"] is not None
+            ):
+                raise VerificationFailure("Expiry machine state mismatch")
+            expiry_sessions = await connection.scalar(
+                sa.select(sa.func.count())
+                .select_from(auth_sessions)
+                .where(auth_sessions.c.user_id == expiry["id"])
+            )
+            if expiry_sessions != 0:
+                raise VerificationFailure("Expiry machine session mismatch")
+            expiry_token = (
+                (
+                    await connection.execute(
+                        sa.select(api_tokens).where(api_tokens.c.user_id == expiry["id"])
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            if (
+                expiry_token["name"] != "browser-expiry-token"
+                or expiry_token["created_by"] != user
+                or expiry_token["revoked_at"] is None
+                or len(expiry_token["secret_digest"]) != 32
+                or expiry_token["expires_at"] - expiry_token["created_at"] != timedelta(days=1)
+            ):
+                raise VerificationFailure("Expiry Token state mismatch")
+            expiry_scopes = (
+                (
+                    await connection.execute(
+                        sa.select(permissions.c.code)
+                        .join(
+                            api_token_permissions,
+                            permissions.c.id == api_token_permissions.c.permission_id,
+                        )
+                        .where(api_token_permissions.c.token_id == expiry_token["id"])
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if expiry_scopes != ["profile.read"]:
+                raise VerificationFailure("Expiry Token scope mismatch")
+            rotated_reauth = [
+                item
+                for item in sessions
+                if item["last_refreshed_at"] > item["created_at"]
+                and item["reauthenticated_at"] is not None
+            ]
+            if len(rotated_reauth) != 1 or rotated_reauth[0]["revocation_reason"] != "logout":
+                raise VerificationFailure("Expiry rotation session mismatch")
+            expiry_session = rotated_reauth[0]
+            expiry_refresh = (
+                (
+                    await connection.execute(
+                        sa.select(refresh_credentials).where(
+                            refresh_credentials.c.session_id == expiry_session["id"]
+                        )
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            if (
+                len(expiry_refresh) != 2
+                or sum(v["consumed_at"] is not None for v in expiry_refresh) != 1
+            ):
+                raise VerificationFailure("Expiry rotation credential mismatch")
+            expiry_events = (
+                (
+                    await connection.execute(
+                        sa.select(security_audit_events).where(
+                            security_audit_events.c.target_id == expiry_session["id"],
+                            security_audit_events.c.outcome == "success",
+                        )
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            if sorted(v["action"] for v in expiry_events) != [
+                "session.login",
+                "session.logout",
+                "session.reauthenticate",
+                "session.reauthenticate",
+                "session.refresh",
+            ]:
+                raise VerificationFailure("Expiry session audit mismatch")
+            reauth_times = sorted(
+                v["occurred_at"] for v in expiry_events if v["action"] == "session.reauthenticate"
+            )
+            if reauth_times[1] - reauth_times[0] <= timedelta(minutes=5):
+                raise VerificationFailure("Expiry natural window mismatch")
+            for target, action in (
+                (expiry["id"], "user.create"),
+                (expiry_token["id"], "token.issue"),
+                (expiry_token["id"], "token.revoke"),
+            ):
+                count = await connection.scalar(
+                    sa.select(sa.func.count())
+                    .select_from(security_audit_events)
+                    .where(
+                        security_audit_events.c.actor_id == user,
+                        security_audit_events.c.target_id == target,
+                        security_audit_events.c.action == action,
+                        security_audit_events.c.outcome == "success",
+                    )
+                )
+                if count != 1:
+                    raise VerificationFailure("Expiry lifecycle audit mismatch")
             nonexistent = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(users)
@@ -921,6 +1050,15 @@ if __name__ == "__main__":
     except VerificationFailure as error:
         # Only fixed identifiers are emitted; no exception, row, SQL or credential values.
         checks = {
+            "Expiry machine state mismatch": "F49",
+            "Expiry machine session mismatch": "F50",
+            "Expiry Token state mismatch": "F51",
+            "Expiry Token scope mismatch": "F52",
+            "Expiry rotation session mismatch": "F53",
+            "Expiry rotation credential mismatch": "F54",
+            "Expiry session audit mismatch": "F55",
+            "Expiry natural window mismatch": "F56",
+            "Expiry lifecycle audit mismatch": "F57",
             "Password recovery state mismatch": "F44",
             "Password recovery session mismatch": "F45",
             "Password recovery refresh mismatch": "F46",
@@ -946,8 +1084,8 @@ if __name__ == "__main__":
             "Rejected security operation changed session": "F24",
             "Rejected refresh consumed or issued credential": "F25",
             "Rejected security operation wrote success audit": "F26",
-            "Expected sixteen revoked administrator sessions": "F01",
-            "Expected five consumed refresh credentials": "F02",
+            "Expected seventeen revoked administrator sessions": "F01",
+            "Expected six consumed refresh credentials": "F02",
             "Member password transition not persisted": "F03",
             "Member session revocations not persisted": "F04",
             "Member Token lifecycle not persisted": "F05",
@@ -957,7 +1095,7 @@ if __name__ == "__main__":
             "Machine unexpectedly has browser sessions": "F09",
             "Delegated Token lifecycle not persisted": "F10",
             "Unexpected delegated Token scope": "F11",
-            "Expected four reauthenticated administrator sessions": "F12",
+            "Expected five reauthenticated administrator sessions": "F12",
             "Machine lifecycle audit count mismatch": "F13",
             "Protected administrator changed": "F14",
             "Forbidden administrator mutation persisted": "F15",

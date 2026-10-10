@@ -6,7 +6,7 @@ export default defineConfig({
   retries: 0,
   forbidOnly: true,
   timeout: 60_000,
-  globalTimeout: 300_000,
+  globalTimeout: 660_000,
   outputDir: '/tmp/browser-results',
   reporter: [['./e2e/safe-reporter.ts']],
   use: {
