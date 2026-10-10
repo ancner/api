@@ -135,8 +135,8 @@ async def verify() -> None:
                 .mappings()
                 .all()
             )
-            if len(sessions) != 14 or any(item["revoked_at"] is None for item in sessions):
-                raise VerificationFailure("Expected fourteen revoked administrator sessions")
+            if len(sessions) != 16 or any(item["revoked_at"] is None for item in sessions):
+                raise VerificationFailure("Expected sixteen revoked administrator sessions")
             consumed = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(refresh_credentials)
@@ -617,8 +617,8 @@ async def verify() -> None:
             )
             if device_scopes != ["profile.read"]:
                 raise VerificationFailure("Unexpected delegated Token scope")
-            if sum(item["reauthenticated_at"] is not None for item in sessions) != 3:
-                raise VerificationFailure("Expected three reauthenticated administrator sessions")
+            if sum(item["reauthenticated_at"] is not None for item in sessions) != 4:
+                raise VerificationFailure("Expected four reauthenticated administrator sessions")
             for target, action, expected in (
                 (device["id"], "user.create", 1),
                 (device_token["id"], "token.issue", 1),
@@ -784,6 +784,85 @@ async def verify() -> None:
             )
             if session_audit != 2:
                 raise VerificationFailure("Expected two other-session revocations")
+            for mode, resets in (("lost", 2), ("incomplete", 1)):
+                recovered = (
+                    (
+                        await connection.execute(
+                            sa.select(users, roles.c.code.label("role_code"))
+                            .join(roles, users.c.role_id == roles.c.id)
+                            .where(users.c.username == f"browser_password_{mode}")
+                        )
+                    )
+                    .mappings()
+                    .one()
+                )
+                if (
+                    recovered["status"] != "active"
+                    or recovered["principal_type"] != "human"
+                    or recovered["role_code"] != "user"
+                    or recovered["auth_epoch"] != 1 + resets
+                    or not recovered["must_change_password"]
+                    or not recovered["password_hash"].startswith("$argon2id$")
+                    or recovered["password_expires_at"] - recovered["updated_at"]
+                    != timedelta(hours=24)
+                ):
+                    raise VerificationFailure("Password recovery state mismatch")
+                recovered_sessions = (
+                    (
+                        await connection.execute(
+                            sa.select(auth_sessions).where(
+                                auth_sessions.c.user_id == recovered["id"]
+                            )
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+                if (
+                    len(recovered_sessions) != 1
+                    or recovered_sessions[0]["revoked_at"] is None
+                    or recovered_sessions[0]["revocation_reason"] != "logout"
+                    or recovered_sessions[0]["auth_epoch"] != recovered["auth_epoch"]
+                ):
+                    raise VerificationFailure("Password recovery session mismatch")
+                recovered_refresh = (
+                    (
+                        await connection.execute(
+                            sa.select(refresh_credentials).where(
+                                refresh_credentials.c.session_id == recovered_sessions[0]["id"]
+                            )
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+                if len(recovered_refresh) != 1 or recovered_refresh[0]["consumed_at"] is not None:
+                    raise VerificationFailure("Password recovery refresh mismatch")
+                for actor, target, action, expected in (
+                    (user, recovered["id"], "user.create", 1),
+                    (user, recovered["id"], "user.password.reset", resets),
+                    (recovered["id"], recovered_sessions[0]["id"], "session.login", 1),
+                    (recovered["id"], recovered_sessions[0]["id"], "session.logout", 1),
+                ):
+                    count = await connection.scalar(
+                        sa.select(sa.func.count())
+                        .select_from(security_audit_events)
+                        .where(
+                            security_audit_events.c.actor_id == actor,
+                            security_audit_events.c.target_id == target,
+                            security_audit_events.c.action == action,
+                            security_audit_events.c.outcome == "success",
+                        )
+                    )
+                    if count != expected:
+                        raise VerificationFailure("Password recovery audit mismatch")
+            nonexistent = await connection.scalar(
+                sa.select(sa.func.count())
+                .select_from(users)
+                .where(users.c.username.like("browser_limit_%"))
+            )
+            if nonexistent != 0:
+                raise VerificationFailure("Rate rejected identity persisted")
             blocked_manager = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(users)
@@ -842,6 +921,11 @@ if __name__ == "__main__":
     except VerificationFailure as error:
         # Only fixed identifiers are emitted; no exception, row, SQL or credential values.
         checks = {
+            "Password recovery state mismatch": "F44",
+            "Password recovery session mismatch": "F45",
+            "Password recovery refresh mismatch": "F46",
+            "Password recovery audit mismatch": "F47",
+            "Rate rejected identity persisted": "F48",
             "Lost refresh session count mismatch": "F41",
             "Lost refresh credential mismatch": "F42",
             "Lost refresh audit mismatch": "F43",
@@ -862,7 +946,7 @@ if __name__ == "__main__":
             "Rejected security operation changed session": "F24",
             "Rejected refresh consumed or issued credential": "F25",
             "Rejected security operation wrote success audit": "F26",
-            "Expected fourteen revoked administrator sessions": "F01",
+            "Expected sixteen revoked administrator sessions": "F01",
             "Expected five consumed refresh credentials": "F02",
             "Member password transition not persisted": "F03",
             "Member session revocations not persisted": "F04",
@@ -873,7 +957,7 @@ if __name__ == "__main__":
             "Machine unexpectedly has browser sessions": "F09",
             "Delegated Token lifecycle not persisted": "F10",
             "Unexpected delegated Token scope": "F11",
-            "Expected three reauthenticated administrator sessions": "F12",
+            "Expected four reauthenticated administrator sessions": "F12",
             "Machine lifecycle audit count mismatch": "F13",
             "Protected administrator changed": "F14",
             "Forbidden administrator mutation persisted": "F15",
