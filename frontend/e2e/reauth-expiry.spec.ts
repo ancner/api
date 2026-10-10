@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
 
-test('B10-EXPIRY natural reauthentication expiry refresh and explicit recovery', async ({
+test('B10-EXPIRY natural reauthentication expiry reload refresh and explicit recovery', async ({
   page,
   context,
 }) => {
@@ -71,19 +71,14 @@ test('B10-EXPIRY natural reauthentication expiry refresh and explicit recovery',
   const refresh = page.waitForResponse((response) =>
     response.url().endsWith('/auth/refresh'),
   );
-  const users = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === '/api/v1/users' &&
-      response.request().method() === 'GET',
-  );
-  const roles = page.waitForResponse((response) =>
-    response.url().endsWith('/api/v1/roles'),
-  );
-  // Both page queries pass through the same expired in-memory access credential.
-  await page.getByRole('link', { name: '用户管理', exact: true }).click();
+  // Access JWTs last ten minutes. Reload uses the existing Cookie recovery path;
+  // refreshing the session must not renew the separate five-minute password proof.
+  await page.reload();
   expect((await refresh).status()).toBe(200);
-  expect((await users).status()).toBe(200);
-  expect((await roles).status()).toBe(200);
+  await expect(
+    page.getByRole('heading', { name: '个人资料', exact: true }),
+  ).toBeVisible();
+  await page.getByRole('link', { name: '用户管理', exact: true }).click();
   expect(refreshes).toBe(1);
   const after = (await context.cookies()).find((cookie) =>
     cookie.name.includes('refresh'),
