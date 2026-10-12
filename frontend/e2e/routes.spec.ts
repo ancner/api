@@ -280,14 +280,16 @@ test('B16-ROUTES direct routes keyboard pagination and explicit read recovery', 
     const adjust = page.getByRole('button', { name: '调整角色', exact: true });
     await adjust.focus();
     await page.keyboard.press('Enter');
+    const confirmation = page.getByRole('group', {
+      name: '确认账号操作',
+      exact: true,
+    });
     await expect(
-      page.getByRole('heading', { name: '确认调整角色', exact: true }),
+      confirmation.getByText('确认调整角色', { exact: true }),
     ).toBeVisible();
     await page.getByRole('button', { name: '取消操作', exact: true }).focus();
     await page.keyboard.press('Enter');
-    await expect(
-      page.getByRole('heading', { name: '确认调整角色', exact: true }),
-    ).toHaveCount(0);
+    await expect(confirmation).toHaveCount(0);
     phase('routes-empty');
     await page.getByRole('link', { name: '用户管理', exact: true }).click();
     await page
