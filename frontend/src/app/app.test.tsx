@@ -144,7 +144,9 @@ function fixture({
       config,
     };
   };
-  const application = createApplicationSession(createApiClient(adapter));
+  const application = createApplicationSession(createApiClient(adapter), {
+    run: (_signal, operation) => operation(),
+  });
   applications.push(application);
   const user = userEvent.setup();
   render(
@@ -935,11 +937,13 @@ describe('user lifecycle and login sessions', () => {
     await user.click(screen.getByRole('button', { name: '确认执行' }));
     await act(async () => {
       application.session.clear();
-      await application.session.login(
+      const login = application.session.login(
         'fresh.fixture',
         'fresh-password-fixture',
       );
+      // A Cookie-affecting self mutation must settle before the next login.
       resolve(denied(503, 'AUTH_UNAVAILABLE'));
+      await login;
     });
     await waitFor(() =>
       expect(application.session.store.getState().status).toBe('authenticated'),
@@ -977,11 +981,13 @@ describe('user lifecycle and login sessions', () => {
     await user.click(screen.getByRole('button', { name: '确认执行' }));
     await act(async () => {
       application.session.clear();
-      await application.session.login(
+      const login = application.session.login(
         'fresh.fixture',
         'fresh-password-fixture',
       );
+      // A Cookie-affecting self mutation must settle before the next login.
       resolve(ok({ ...member, id, role_code: 'user' }));
+      await login;
     });
     await waitFor(() =>
       expect(application.session.store.getState().status).toBe('authenticated'),

@@ -1,6 +1,11 @@
 import { createStore } from 'zustand/vanilla';
 import { ApiError, type ApiClient, type ApiRequest } from '@/lib/http';
 import type { AuthTransport, Tokens } from './contracts';
+import {
+  createBrowserCookieCoordinator,
+  isCoordinationFailure,
+  type CookieCoordinator,
+} from './cookie-coordination';
 
 type Status =
   | 'initializing'
@@ -11,12 +16,14 @@ type Status =
 export interface SessionView {
   status: Status;
   expiresAt: number | null;
+  coordinationFailure?: string;
 }
 
 export function createSession(
   transport: AuthTransport,
   api: ApiClient,
   clearQueries: () => void,
+  coordination: CookieCoordinator = createBrowserCookieCoordinator(),
 ) {
   const store = createStore<SessionView>(() => ({
     status: 'initializing',
@@ -34,20 +41,30 @@ export function createSession(
   // Cookie-changing operations must finish in order, even after local invalidation.
   let cookieQueue: Promise<unknown> = Promise.resolve();
 
-  function exclusive<T>(operation: () => Promise<T>): Promise<T> {
-    const result = cookieQueue.then(operation);
+  function exclusive<T>(
+    operation: () => Promise<T>,
+    signal = controller.signal,
+  ): Promise<T> {
+    const result = cookieQueue.then(() => coordination.run(signal, operation));
     cookieQueue = result.catch(() => undefined);
     return result;
   }
 
-  function invalidate(status: Status) {
+  function invalidate(status: Status, coordinationFailure?: string) {
     generation += 1;
     controller.abort();
     controller = new AbortController();
     clearTimeout(timer);
     accessToken = undefined;
     csrfToken = undefined;
-    store.setState({ status, expiresAt: null }, true);
+    store.setState(
+      {
+        status,
+        expiresAt: null,
+        ...(coordinationFailure ? { coordinationFailure } : {}),
+      },
+      true,
+    );
     clearQueries();
   }
 
@@ -61,6 +78,7 @@ export function createSession(
         error instanceof ApiError && error.status === 401
           ? 'anonymous'
           : 'unavailable',
+        isCoordinationFailure(error) ? error.code : undefined,
       );
     }
   }
@@ -70,12 +88,15 @@ export function createSession(
     accessToken = tokens.access_token;
     csrfToken = csrf;
     const expiresAt = Date.now() + tokens.expires_in * 1000;
-    store.setState({
-      status: tokens.must_change_password
-        ? 'password_change_required'
-        : 'authenticated',
-      expiresAt,
-    });
+    store.setState(
+      {
+        status: tokens.must_change_password
+          ? 'password_change_required'
+          : 'authenticated',
+        expiresAt,
+      },
+      true,
+    );
     clearTimeout(timer);
     timer = setTimeout(
       () => {
@@ -127,6 +148,9 @@ export function createSession(
         fail(error, version);
         throw error;
       }
+    }).catch((error: unknown) => {
+      fail(error, version);
+      throw error;
     });
     return initialization;
   }
@@ -147,9 +171,14 @@ export function createSession(
         fail(error, version);
         throw error;
       }
-    }).finally(() => {
-      refreshing = undefined;
-    });
+    })
+      .catch((error: unknown) => {
+        fail(error, version);
+        throw error;
+      })
+      .finally(() => {
+        refreshing = undefined;
+      });
     return refreshing;
   }
 
@@ -207,15 +236,21 @@ export function createSession(
         fail(error, version);
         throw error;
       }
-    }).finally(() => {
-      closing = undefined;
-    });
+    })
+      .catch((error: unknown) => {
+        fail(error, version);
+        throw error;
+      })
+      .finally(() => {
+        closing = undefined;
+      });
     return closing;
   }
 
   async function request<T>(
     options: Omit<ApiRequest<T>, 'accessToken' | 'csrfToken' | 'bootstrap'> & {
       cookie?: boolean;
+      cookieMutation?: boolean;
     },
   ): Promise<T> {
     const version = generation;
@@ -229,7 +264,7 @@ export function createSession(
       await refresh();
     }
     assertCurrent(version);
-    const { cookie, signal, ...operation } = options;
+    const { cookie, cookieMutation, signal, ...operation } = options;
     try {
       const perform = async () => {
         assertCurrent(version);
@@ -244,10 +279,19 @@ export function createSession(
         assertCurrent(version);
         return result;
       };
-      return await (cookie ? exclusive(perform) : perform());
+      return await (cookie || cookieMutation
+        ? exclusive(
+            perform,
+            signal
+              ? AbortSignal.any([signal, controller.signal])
+              : controller.signal,
+          )
+        : perform());
     } catch (error: unknown) {
       // An old failure must not reach a view's unknown-write recovery for a new login.
       assertCurrent(version);
+      if ((cookie || cookieMutation) && isCoordinationFailure(error))
+        fail(error, version);
       if (
         version === generation &&
         error instanceof ApiError &&

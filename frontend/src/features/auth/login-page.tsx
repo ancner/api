@@ -8,10 +8,16 @@ import { Button } from '@/components/ui/button';
 import { Field } from '@/components/field';
 import { loginForm } from './forms';
 import { useSecretOperation } from './use-secret-operation';
+import { publicError } from './feedback';
+import { ApiError } from '@/lib/http';
 
 export function LoginPage() {
   const { session, notice, setNotice, ending } = useApplication();
   const status = useStore(session.store, (state) => state.status);
+  const coordinationFailure = useStore(
+    session.store,
+    (state) => state.coordinationFailure,
+  );
   const operation = useSecretOperation();
   const form = useForm<z.infer<typeof loginForm>>({
     resolver: zodResolver(loginForm),
@@ -28,7 +34,9 @@ export function LoginPage() {
   });
   const message =
     operation.message ??
-    notice ??
+    (coordinationFailure
+      ? publicError(new ApiError(0, coordinationFailure))
+      : notice) ??
     (status === 'unavailable' ? '服务连接未恢复，请稍后重新登录。' : undefined);
   return (
     <main className="login-layout">

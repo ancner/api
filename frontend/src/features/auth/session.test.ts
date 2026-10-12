@@ -43,7 +43,9 @@ function fixture() {
     transport,
     request,
     clearQueries,
-    session: createSession(transport, api, clearQueries),
+    session: createSession(transport, api, clearQueries, {
+      run: (_signal, operation) => operation(),
+    }),
   };
 }
 

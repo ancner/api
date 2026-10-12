@@ -135,8 +135,8 @@ async def verify() -> None:
                 .mappings()
                 .all()
             )
-            if len(sessions) != 31 or any(item["revoked_at"] is None for item in sessions):
-                raise VerificationFailure("Expected thirty-one revoked administrator sessions")
+            if len(sessions) != 29 or any(item["revoked_at"] is None for item in sessions):
+                raise VerificationFailure("Expected twenty-nine revoked administrator sessions")
             consumed = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(refresh_credentials)
@@ -145,8 +145,8 @@ async def verify() -> None:
                     refresh_credentials.c.consumed_at.is_not(None),
                 )
             )
-            if consumed != 18:
-                raise VerificationFailure("Expected eighteen consumed refresh credentials")
+            if consumed != 19:
+                raise VerificationFailure("Expected nineteen consumed refresh credentials")
             replay_sessions = [
                 item for item in sessions if item["revocation_reason"] == "refresh_replay"
             ]
@@ -197,9 +197,9 @@ async def verify() -> None:
                 and item["revocation_reason"] == "logout"
                 and item["reauthenticated_at"] is None
             ]
-            if len(lost_rotations) != 5:
+            if len(lost_rotations) != 6:
                 raise VerificationFailure("Lost refresh session count mismatch")
-            # Four single rotations and one nine-route recovery end in logout.
+            # Five single rotations and one nine-route recovery end in logout.
             rotation_sizes: list[int] = []
             for item in lost_rotations:
                 credentials = (
@@ -236,7 +236,7 @@ async def verify() -> None:
                     len(credentials) - 1
                 ):
                     raise VerificationFailure("Lost refresh audit mismatch")
-            if sorted(rotation_sizes) != [2, 2, 2, 2, 10]:
+            if sorted(rotation_sizes) != [2, 2, 2, 2, 2, 10]:
                 raise VerificationFailure("Lost refresh credential mismatch")
             whole = [
                 item
@@ -276,7 +276,6 @@ async def verify() -> None:
             )
             if sorted(whole_events) != ["session.login", "session.refresh", "session.revoke"]:
                 raise VerificationFailure("Whole response audit mismatch")
-            orphan_count = 0
             for plain in sessions:
                 if (
                     plain["last_refreshed_at"] != plain["created_at"]
@@ -295,7 +294,7 @@ async def verify() -> None:
                     .all()
                 )
                 if (
-                    plain["revocation_reason"] not in ("logout", "self_revoke")
+                    plain["revocation_reason"] != "logout"
                     or len(credentials) != 1
                     or credentials[0]["consumed_at"] is not None
                 ):
@@ -312,15 +311,13 @@ async def verify() -> None:
                     .scalars()
                     .all()
                 )
-                orphan = plain["revocation_reason"] == "self_revoke"
-                orphan_count += int(orphan)
+                if plain["revocation_reason"] != "logout":
+                    raise VerificationFailure("Plain logout credential mismatch")
                 if sorted(events) != [
                     "session.login",
-                    "session.revoke" if orphan else "session.logout",
+                    "session.logout",
                 ]:
                     raise VerificationFailure("Plain logout audit mismatch")
-            if orphan_count != 1:
-                raise VerificationFailure("Plain logout credential mismatch")
             security_session = max(sessions, key=lambda item: item["created_at"])
             if (
                 security_session["revocation_reason"] != "logout"
@@ -561,6 +558,98 @@ async def verify() -> None:
                 )
                 if count != expected:
                     raise VerificationFailure("Remote authority audit mismatch")
+            switch = (
+                (
+                    await connection.execute(
+                        sa.select(users, roles.c.code.label("role_code"))
+                        .join(roles, users.c.role_id == roles.c.id)
+                        .where(users.c.username == "browser_cookie_switch")
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            if (
+                switch["role_code"] != "user"
+                or switch["principal_type"] != "human"
+                or switch["status"] != "active"
+                or switch["must_change_password"]
+                or switch["password_expires_at"] is not None
+                or switch["auth_epoch"] != 2
+                or not switch["password_hash"].startswith("$argon2id$")
+            ):
+                raise VerificationFailure("Cookie switch state mismatch")
+            switch_sessions = (
+                (
+                    await connection.execute(
+                        sa.select(auth_sessions).where(auth_sessions.c.user_id == switch["id"])
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            if (
+                len(switch_sessions) != 2
+                or any(item["revoked_at"] is None for item in switch_sessions)
+                or {item["revocation_reason"] for item in switch_sessions}
+                != {"password_change", "logout"}
+            ):
+                raise VerificationFailure("Cookie switch session mismatch")
+            for item in switch_sessions:
+                rotated = item["revocation_reason"] == "logout"
+                credentials = (
+                    (
+                        await connection.execute(
+                            sa.select(refresh_credentials).where(
+                                refresh_credentials.c.session_id == item["id"]
+                            )
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+                if len(credentials) != (2 if rotated else 1) or sum(
+                    value["consumed_at"] is not None for value in credentials
+                ) != int(rotated):
+                    raise VerificationFailure("Cookie switch credential mismatch")
+                events = (
+                    (
+                        await connection.execute(
+                            sa.select(security_audit_events.c.action).where(
+                                security_audit_events.c.target_id == item["id"],
+                                security_audit_events.c.outcome == "success",
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                expected = (
+                    ["session.login", "session.refresh", "session.logout"]
+                    if rotated
+                    else ["session.login", "profile.password.change"]
+                )
+                if sorted(events) != sorted(expected):
+                    raise VerificationFailure("Cookie switch audit mismatch")
+            for actor, action in ((user, "user.create"),):
+                count = await connection.scalar(
+                    sa.select(sa.func.count())
+                    .select_from(security_audit_events)
+                    .where(
+                        security_audit_events.c.actor_id == actor,
+                        security_audit_events.c.target_id == switch["id"],
+                        security_audit_events.c.action == action,
+                        security_audit_events.c.outcome == "success",
+                    )
+                )
+                if count != 1:
+                    raise VerificationFailure("Cookie switch audit mismatch")
+            if await connection.scalar(
+                sa.select(sa.func.count())
+                .select_from(api_tokens)
+                .where(api_tokens.c.user_id == switch["id"])
+            ):
+                raise VerificationFailure("Cookie switch state mismatch")
             member = (
                 (
                     await connection.execute(
@@ -1141,6 +1230,10 @@ if __name__ == "__main__":
     except VerificationFailure as error:
         # Only fixed identifiers are emitted; no exception, row, SQL or credential values.
         checks = {
+            "Cookie switch state mismatch": "F63",
+            "Cookie switch session mismatch": "F64",
+            "Cookie switch credential mismatch": "F65",
+            "Cookie switch audit mismatch": "F66",
             "Plain logout credential mismatch": "F61",
             "Plain logout audit mismatch": "F62",
             "Whole response session mismatch": "F58",
@@ -1180,8 +1273,8 @@ if __name__ == "__main__":
             "Rejected security operation changed session": "F24",
             "Rejected refresh consumed or issued credential": "F25",
             "Rejected security operation wrote success audit": "F26",
-            "Expected thirty-one revoked administrator sessions": "F01",
-            "Expected eighteen consumed refresh credentials": "F02",
+            "Expected twenty-nine revoked administrator sessions": "F01",
+            "Expected nineteen consumed refresh credentials": "F02",
             "Member password transition not persisted": "F03",
             "Member session revocations not persisted": "F04",
             "Member Token lifecycle not persisted": "F05",

@@ -52,7 +52,9 @@ describe('approved auth wire contracts', () => {
       };
     };
     const api = createApiClient(adapter);
-    const session = createSession(createAuthTransport(api), api, vi.fn());
+    const session = createSession(createAuthTransport(api), api, vi.fn(), {
+      run: (_signal, operation) => operation(),
+    });
     await session.initialize();
     await session.refresh();
     expect(requests).toEqual([

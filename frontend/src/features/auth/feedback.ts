@@ -1,4 +1,5 @@
 import { ApiError } from '@/lib/http';
+import { isCoordinationFailure } from './cookie-coordination';
 
 export function publicError(error: unknown): string {
   if (!(error instanceof ApiError)) return '操作未完成，请稍后再试。';
@@ -14,6 +15,9 @@ export function publicError(error: unknown): string {
     LAST_ADMIN_REQUIRED: '必须保留至少一位可用超级管理员。',
     RATE_LIMITED: '操作过于频繁，请稍后再试。',
     AUTH_OPERATION_PENDING: '上一项操作尚未结束，请稍候。',
+    AUTH_COORDINATION_PENDING: '其他页面的登录操作尚未结束，请稍后再试。',
+    AUTH_COORDINATION_UNAVAILABLE:
+      '当前浏览器无法安全完成登录，请使用受支持的浏览器。',
     NETWORK_UNAVAILABLE: '连接中断，操作结果尚未确认。请重新登录核对。',
     AUTH_UNAVAILABLE: '服务暂时不可用，请稍后再试。',
     SERVICE_BUSY: '服务繁忙，请稍后再试。',
@@ -24,6 +28,7 @@ export function publicError(error: unknown): string {
 }
 
 export function uncertainWrite(error: unknown): boolean {
+  if (isCoordinationFailure(error)) return false;
   return (
     error instanceof ApiError &&
     ((error.status === 0 && error.code !== 'REQUEST_CANCELLED') ||

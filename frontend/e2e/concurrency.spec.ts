@@ -1,5 +1,11 @@
 import { readFileSync } from 'node:fs';
-import { test, expect, type Page, type Route } from '@playwright/test';
+import {
+  test,
+  expect,
+  type Page,
+  type Route,
+  request as apiRequests,
+} from '@playwright/test';
 
 test('B13-TABS sequential rotation same-credential race and explicit recovery', async ({
   page,
@@ -40,6 +46,10 @@ test('B13-TABS sequential rotation same-credential race and explicit recovery', 
     });
   phase('tabs-login');
   watch(page);
+  let logoutRequests = 0;
+  page.on('request', (request) => {
+    if (request.url().endsWith('/auth/logout')) logoutRequests += 1;
+  });
   await page.goto('/login');
   const firstBearer = await login();
   statuses.length = 0;
@@ -66,47 +76,43 @@ test('B13-TABS sequential rotation same-credential race and explicit recovery', 
       true,
     );
     expect(statuses).toEqual([200, 200]);
-    const queued: Route[] = [];
-    let ready!: () => void;
-    let release!: () => void;
-    const arrived = new Promise<void>((resolve) => {
-      ready = resolve;
-    });
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let identical = true;
-    const hold = async (route: Route) => {
-      const headers = await route.request().allHeaders();
-      identical &&= Boolean(
-        current &&
-        headers.cookie
-          ?.split(';')
-          .some((item) => item.trim() === `${current.name}=${current.value}`),
-      );
-      queued.push(route);
-      if (queued.length === 2) ready();
-      await gate;
-      await route.continue();
-    };
     phase('tabs-race');
-    const path = '**/api/v1/auth/refresh';
-    await page.route(path, hold);
-    await second.route(path, hold);
-    statuses.length = 0;
-    const navigations = Promise.all([page.reload(), second.reload()]);
+    const isolated = await Promise.all([
+      apiRequests.newContext({ ignoreHTTPSErrors: false }),
+      apiRequests.newContext({ ignoreHTTPSErrors: false }),
+    ]);
     try {
-      await arrived;
-      expect(queued.length).toBe(2);
-      expect(identical).toBe(true);
+      expect(Boolean(current)).toBe(true);
+      const headers = {
+        Cookie: `${current!.name}=${current!.value}`,
+        Origin: new URL(page.url()).origin,
+      };
+      const bootstrap = await isolated[0]!.post(
+        'https://api.test:8443/api/v1/auth/context',
+        { headers, data: {}, maxRetries: 0, maxRedirects: 0 },
+      );
+      expect(bootstrap.status()).toBe(200);
+      const csrf: string = (await bootstrap.json()).data.csrf_token;
+      await bootstrap.dispose();
+      const responses = await Promise.all(
+        isolated.map((client) =>
+          client.post('https://api.test:8443/api/v1/auth/refresh', {
+            headers: { ...headers, 'X-CSRF-Token': csrf },
+            data: {},
+            maxRetries: 0,
+            maxRedirects: 0,
+          }),
+        ),
+      );
+      expect(responses.map((response) => response.status()).sort()).toEqual([
+        200, 401,
+      ]);
+      await Promise.all(responses.map((response) => response.dispose()));
     } finally {
-      release();
+      await Promise.all(isolated.map((client) => client.dispose()));
     }
-    await navigations;
-    await expect.poll(() => statuses.length).toBe(2);
-    expect([...statuses].sort()).toEqual([200, 401]);
-    await page.unroute(path, hold);
-    await second.unroute(path, hold);
+    // Independent clients still test strict replay; app Cookie actions now cooperate.
+    statuses.length = 0;
     phase('tabs-invalidated');
     expect(
       await page.evaluate(
@@ -126,8 +132,8 @@ test('B13-TABS sequential rotation same-credential race and explicit recovery', 
     await expect(
       second.getByRole('button', { name: '登录', exact: true }),
     ).toBeEnabled();
-    expect(statuses.filter((value) => value === 200).length).toBe(1);
-    expect(statuses.filter((value) => value === 401).length).toBe(3);
+    expect(statuses.filter((value) => value === 200).length).toBe(0);
+    expect(statuses.filter((value) => value === 401).length).toBe(2);
     expect(Boolean(await refreshCookie())).toBe(false);
     for (const target of [page, second]) {
       await expect(
@@ -154,7 +160,7 @@ test('B13-TABS sequential rotation same-credential race and explicit recovery', 
     await expect(
       second.getByRole('button', { name: '登录', exact: true }),
     ).toBeEnabled();
-    expect(statuses.filter((value) => value === 200).length).toBe(1);
+    expect(statuses.filter((value) => value === 200).length).toBe(0);
     phase('tabs-logout-refresh-race');
     let captured!: () => void;
     let proceed!: () => void;
@@ -187,20 +193,26 @@ test('B13-TABS sequential rotation same-credential race and explicit recovery', 
     try {
       await capturedRequest;
       expect(sameCookie).toBe(true);
+      const previous = logoutRequests;
       await page.getByRole('button', { name: '退出登录', exact: true }).click();
       await expect(
-        page.getByRole('button', { name: '登录', exact: true }),
-      ).toBeEnabled();
+        page.getByRole('button', { name: '正在结束上次登录…', exact: true }),
+      ).toBeDisabled();
+      expect(logoutRequests).toBe(previous);
     } finally {
       proceed();
     }
     await recoveringNavigation;
     await expect(
-      second.getByRole('button', { name: '登录', exact: true }),
+      page.getByRole('button', { name: '登录', exact: true }),
     ).toBeEnabled();
     await second.unroute('**/api/v1/auth/refresh', holdRecovery);
+    await second.goto('/account');
+    await expect(
+      second.getByRole('button', { name: '登录', exact: true }),
+    ).toBeEnabled();
     expect(statuses.filter((value) => value === 200).length).toBe(1);
-    expect(statuses.filter((value) => value === 401).length).toBe(4);
+    expect(statuses.filter((value) => value === 401).length).toBe(3);
     expect(Boolean(await refreshCookie())).toBe(false);
     phase('tabs-new-login-after-race');
     const nextBearer = await login();

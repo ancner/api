@@ -23,6 +23,8 @@ export default class SafeReporter implements Reporter {
       (item) => item.type === 'phase',
     )?.description;
     const phase = [
+      'cookie-create',
+      'cookie-prepare',
       'cookie-window',
       'cookie-login',
       'cookie-old-request',

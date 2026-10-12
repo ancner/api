@@ -90,6 +90,7 @@ export function UserActions({
       try {
         const result = await session.request({
           method: action === 'reset' ? 'POST' : 'PUT',
+          cookieMutation: target.id === profile.id,
           path: `/users/${target.id}/${path}`,
           body,
           schema: changedUserSchema.refine(

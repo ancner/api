@@ -33,8 +33,24 @@ test('B16-ROUTES direct routes keyboard pagination and explicit read recovery', 
   phase('routes-window');
   await page.waitForTimeout(61_000);
   phase('routes-login');
+  let bootstrapResponses = 0;
+  page.on('response', (r) => {
+    if (r.url().endsWith('/auth/context') && r.status() === 200)
+      bootstrapResponses += 1;
+  });
   await page.goto('/login');
+  await expect.poll(() => bootstrapResponses).toBe(2);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async () => (await navigator.locks.query()).held?.length ?? 0,
+      ),
+    )
+    .toBe(0);
   await width();
+  await expect(
+    page.getByRole('button', { name: '登录', exact: true }),
+  ).toBeEnabled();
   await page.getByRole('button', { name: '登录', exact: true }).click();
   await expect(page.getByLabel('账号', { exact: true })).toBeFocused();
   await page.getByLabel('账号', { exact: true }).fill(root.username);
