@@ -316,13 +316,43 @@ test('B05-HEADERS HTTPS cookies no-store and denied CSRF persistence', async ({
     cache: 'no-store',
   });
   const sessions = await page.evaluate(async (bearer) => {
-    const response = await fetch('/api/v1/me/sessions', {
-      headers: { Authorization: bearer },
-    });
-    const body = await response.json();
-    return body.data.items
-      .filter((item: { is_current: boolean }) => item.is_current)
-      .map((item: { id: string }) => item.id) as string[];
+    type Row = { id: string; is_current: boolean };
+    const items: Row[] = [];
+    let total = 0;
+    // Bound traversal to the fixture's expected capacity; never assume that
+    // the newest/current session is on the default first page.
+    for (let number = 1; number <= 5; number += 1) {
+      const path =
+        number === 1
+          ? '/api/v1/me/sessions'
+          : `/api/v1/me/sessions?page=${number}&page_size=20`;
+      const response = await fetch(path, {
+        headers: { Authorization: bearer },
+      });
+      const body = await response.json();
+      const data = body.data;
+      if (
+        response.status !== 200 ||
+        data.page !== number ||
+        data.page_size !== 20 ||
+        data.total > 100
+      )
+        throw new Error('Session pagination contract failed');
+      if (number === 1) total = data.total;
+      if (
+        data.total !== total ||
+        data.items.length !== Math.min(20, total - items.length)
+      )
+        throw new Error('Session pagination count failed');
+      items.push(...data.items);
+      if (items.length === total) break;
+    }
+    if (
+      items.length !== total ||
+      new Set(items.map((item) => item.id)).size !== total
+    )
+      throw new Error('Session collection incomplete');
+    return items.filter((item) => item.is_current).map((item) => item.id);
   }, authorization);
   expect(sessions.length).toBe(1);
   phase('current-session-denial');
