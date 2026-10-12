@@ -135,8 +135,8 @@ async def verify() -> None:
                 .mappings()
                 .all()
             )
-            if len(sessions) != 23 or any(item["revoked_at"] is None for item in sessions):
-                raise VerificationFailure("Expected twenty-three revoked administrator sessions")
+            if len(sessions) != 27 or any(item["revoked_at"] is None for item in sessions):
+                raise VerificationFailure("Expected twenty-seven revoked administrator sessions")
             consumed = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(refresh_credentials)
@@ -145,8 +145,8 @@ async def verify() -> None:
                     refresh_credentials.c.consumed_at.is_not(None),
                 )
             )
-            if consumed != 7:
-                raise VerificationFailure("Expected seven consumed refresh credentials")
+            if consumed != 9:
+                raise VerificationFailure("Expected nine consumed refresh credentials")
             replay_sessions = [
                 item for item in sessions if item["revocation_reason"] == "refresh_replay"
             ]
@@ -197,9 +197,9 @@ async def verify() -> None:
                 and item["revocation_reason"] == "logout"
                 and item["reauthenticated_at"] is None
             ]
-            if len(lost_rotations) != 2:
+            if len(lost_rotations) != 4:
                 raise VerificationFailure("Lost refresh session count mismatch")
-            # Baseline reload and lost-body rotation each commit once and end in logout.
+            # Reload, lost-body and two late-write rotations each commit once and logout.
             for item in lost_rotations:
                 credentials = (
                     (
@@ -350,13 +350,14 @@ async def verify() -> None:
                 .all()
             )
             if (
-                len(fault_tokens) != 4
+                len(fault_tokens) != 5
                 or {item["name"] for item in fault_tokens}
                 != {
                     "browser-lost-token",
                     "browser-nonjson-token",
                     "browser-incomplete-token",
                     "browser-replacement-token",
+                    "browser-late-write-committed",
                 }
                 or any(
                     item["created_by"] != user
@@ -1164,8 +1165,8 @@ if __name__ == "__main__":
             "Rejected security operation changed session": "F24",
             "Rejected refresh consumed or issued credential": "F25",
             "Rejected security operation wrote success audit": "F26",
-            "Expected twenty-three revoked administrator sessions": "F01",
-            "Expected seven consumed refresh credentials": "F02",
+            "Expected twenty-seven revoked administrator sessions": "F01",
+            "Expected nine consumed refresh credentials": "F02",
             "Member password transition not persisted": "F03",
             "Member session revocations not persisted": "F04",
             "Member Token lifecycle not persisted": "F05",
