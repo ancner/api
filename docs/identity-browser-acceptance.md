@@ -68,7 +68,7 @@ P3-06通过后才可进入P4数据接收/存储/查询的业务规则和契约�
 | B10 | identity.spec.ts、reauth-expiry.spec.ts、resilience.spec.ts | 自身/机器Token、真实五分钟过期、授权交集及最终SQL |
 | B11 | resilience.spec.ts、password-delivery.spec.ts、outages.spec.ts | 原真实提交与故障边界、无重发、受控恢复和持久化 |
 | B12 | logout-race.spec.ts、response-race.spec.ts | 未知退出与明确取消旧读写；未取消迟到异常仅在session/app测试中提供补充证据，不能计为真实交付 |
-| B13 | concurrency.spec.ts、response-race.spec.ts | 顺序刷新/同旧凭据竞争、退出后旧刷新及显式恢复；新登录后旧Cookie响应到达顺序仍需单独核对 |
+| B13 | concurrency.spec.ts、cookie-order.spec.ts、response-race.spec.ts | ADR-021同源Web Locks顺序轮换/旧200期间退出排队、旧401交付后跨账号登录与重载；独立HTTPS客户端保留同旧凭据严格重放；能力缺失/10秒原生等待须零认证HTTP。旧诊断不能计为修复证据，实际签收只见状态中心 |
 | B14 | outages.spec.ts、rate-limit.spec.ts | 隔离Redis/PostgreSQL停机和恢复、429自然窗口、未知写入故障 |
 | B15 | identity.spec.ts、security.spec.ts、routes.spec.ts | 审计权限/八字段/分页/失败隐藏、持久存储及同源目标；全局缓存由既有组件/传输测试补充 |
 | B16 | routes.spec.ts、outages.spec.ts、identity.spec.ts | 页面直达/宽度、登录键盘/错误焦点/防重复、确认取消；加载/拒绝已有流程，复用机器空会话列表 |

@@ -89,7 +89,12 @@ test('B13-TABS sequential rotation same-credential race and explicit recovery', 
       };
       const bootstrap = await isolated[0]!.post(
         'https://api.test:8443/api/v1/auth/context',
-        { headers, data: {}, maxRetries: 0, maxRedirects: 0 },
+        {
+          headers: { ...headers, 'X-CSRF-Bootstrap': '1' },
+          data: {},
+          maxRetries: 0,
+          maxRedirects: 0,
+        },
       );
       expect(bootstrap.status()).toBe(200);
       const csrf: string = (await bootstrap.json()).data.csrf_token;
