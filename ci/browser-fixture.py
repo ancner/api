@@ -135,8 +135,8 @@ async def verify() -> None:
                 .mappings()
                 .all()
             )
-            if len(sessions) != 19 or any(item["revoked_at"] is None for item in sessions):
-                raise VerificationFailure("Expected nineteen revoked administrator sessions")
+            if len(sessions) != 23 or any(item["revoked_at"] is None for item in sessions):
+                raise VerificationFailure("Expected twenty-three revoked administrator sessions")
             consumed = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(refresh_credentials)
@@ -269,6 +269,43 @@ async def verify() -> None:
             )
             if sorted(whole_events) != ["session.login", "session.refresh", "session.revoke"]:
                 raise VerificationFailure("Whole response audit mismatch")
+            for plain in sessions:
+                if (
+                    plain["last_refreshed_at"] != plain["created_at"]
+                    or plain["reauthenticated_at"] is not None
+                ):
+                    continue
+                credentials = (
+                    (
+                        await connection.execute(
+                            sa.select(refresh_credentials).where(
+                                refresh_credentials.c.session_id == plain["id"]
+                            )
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+                if (
+                    plain["revocation_reason"] != "logout"
+                    or len(credentials) != 1
+                    or credentials[0]["consumed_at"] is not None
+                ):
+                    raise VerificationFailure("Plain logout credential mismatch")
+                events = (
+                    (
+                        await connection.execute(
+                            sa.select(security_audit_events.c.action).where(
+                                security_audit_events.c.target_id == plain["id"],
+                                security_audit_events.c.outcome == "success",
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                if sorted(events) != ["session.login", "session.logout"]:
+                    raise VerificationFailure("Plain logout audit mismatch")
             security_session = max(sessions, key=lambda item: item["created_at"])
             if (
                 security_session["revocation_reason"] != "logout"
@@ -1088,6 +1125,8 @@ if __name__ == "__main__":
     except VerificationFailure as error:
         # Only fixed identifiers are emitted; no exception, row, SQL or credential values.
         checks = {
+            "Plain logout credential mismatch": "F61",
+            "Plain logout audit mismatch": "F62",
             "Whole response session mismatch": "F58",
             "Whole response credential mismatch": "F59",
             "Whole response audit mismatch": "F60",
@@ -1125,7 +1164,7 @@ if __name__ == "__main__":
             "Rejected security operation changed session": "F24",
             "Rejected refresh consumed or issued credential": "F25",
             "Rejected security operation wrote success audit": "F26",
-            "Expected nineteen revoked administrator sessions": "F01",
+            "Expected twenty-three revoked administrator sessions": "F01",
             "Expected seven consumed refresh credentials": "F02",
             "Member password transition not persisted": "F03",
             "Member session revocations not persisted": "F04",
