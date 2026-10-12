@@ -23,6 +23,13 @@ export default class SafeReporter implements Reporter {
       (item) => item.type === 'phase',
     )?.description;
     const phase = [
+      'routes-window',
+      'routes-login',
+      'routes-direct',
+      'routes-pagination',
+      'routes-recovery',
+      'routes-keyboard',
+      'routes-logout',
       'late-write-login',
       'late-write-submit',
       'late-write-remote-logout',
@@ -136,7 +143,7 @@ export default class SafeReporter implements Reporter {
     const failure = result.errors[0];
     const raw = `${failure?.message ?? ''} ${failure?.stack ?? ''}`;
     const location =
-      /(?:management|security|authority|concurrency|identity|resilience|outages|password-delivery|rate-limit|reauth-expiry|logout-race|response-race)\.spec\.ts:(\d+)/.exec(
+      /(?:management|security|authority|concurrency|identity|resilience|outages|password-delivery|rate-limit|reauth-expiry|logout-race|response-race|routes)\.spec\.ts:(\d+)/.exec(
         raw,
       );
     const diagnostic =

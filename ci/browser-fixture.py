@@ -135,8 +135,8 @@ async def verify() -> None:
                 .mappings()
                 .all()
             )
-            if len(sessions) != 27 or any(item["revoked_at"] is None for item in sessions):
-                raise VerificationFailure("Expected twenty-seven revoked administrator sessions")
+            if len(sessions) != 28 or any(item["revoked_at"] is None for item in sessions):
+                raise VerificationFailure("Expected twenty-eight revoked administrator sessions")
             consumed = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(refresh_credentials)
@@ -145,8 +145,8 @@ async def verify() -> None:
                     refresh_credentials.c.consumed_at.is_not(None),
                 )
             )
-            if consumed != 9:
-                raise VerificationFailure("Expected nine consumed refresh credentials")
+            if consumed != 18:
+                raise VerificationFailure("Expected eighteen consumed refresh credentials")
             replay_sessions = [
                 item for item in sessions if item["revocation_reason"] == "refresh_replay"
             ]
@@ -197,9 +197,10 @@ async def verify() -> None:
                 and item["revocation_reason"] == "logout"
                 and item["reauthenticated_at"] is None
             ]
-            if len(lost_rotations) != 4:
+            if len(lost_rotations) != 5:
                 raise VerificationFailure("Lost refresh session count mismatch")
-            # Reload, lost-body and two late-write rotations each commit once and logout.
+            # Four single rotations and one nine-route recovery end in logout.
+            rotation_sizes: list[int] = []
             for item in lost_rotations:
                 credentials = (
                     (
@@ -213,10 +214,12 @@ async def verify() -> None:
                     .all()
                 )
                 if (
-                    len(credentials) != 2
-                    or sum(value["consumed_at"] is not None for value in credentials) != 1
+                    len(credentials) not in (2, 10)
+                    or sum(value["consumed_at"] is not None for value in credentials)
+                    != len(credentials) - 1
                 ):
                     raise VerificationFailure("Lost refresh credential mismatch")
+                rotation_sizes.append(len(credentials))
                 events = (
                     (
                         await connection.execute(
@@ -229,8 +232,12 @@ async def verify() -> None:
                     .scalars()
                     .all()
                 )
-                if sorted(events) != ["session.login", "session.logout", "session.refresh"]:
+                if sorted(events) != ["session.login", "session.logout"] + ["session.refresh"] * (
+                    len(credentials) - 1
+                ):
                     raise VerificationFailure("Lost refresh audit mismatch")
+            if sorted(rotation_sizes) != [2, 2, 2, 2, 10]:
+                raise VerificationFailure("Lost refresh credential mismatch")
             whole = [
                 item
                 for item in sessions
@@ -1165,8 +1172,8 @@ if __name__ == "__main__":
             "Rejected security operation changed session": "F24",
             "Rejected refresh consumed or issued credential": "F25",
             "Rejected security operation wrote success audit": "F26",
-            "Expected twenty-seven revoked administrator sessions": "F01",
-            "Expected nine consumed refresh credentials": "F02",
+            "Expected twenty-eight revoked administrator sessions": "F01",
+            "Expected eighteen consumed refresh credentials": "F02",
             "Member password transition not persisted": "F03",
             "Member session revocations not persisted": "F04",
             "Member Token lifecycle not persisted": "F05",
