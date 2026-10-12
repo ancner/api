@@ -60,6 +60,22 @@ test('B16-ROUTES direct routes keyboard pagination and explicit read recovery', 
     if (path.endsWith('/auth/refresh')) refreshes += 1;
     if (path.startsWith('/api/v1/users/') && r.method() !== 'GET') writes += 1;
   });
+  const deniedLogin = page.waitForResponse(
+    (r) => r.url().endsWith('/auth/login') && r.status() === 401,
+  );
+  await page
+    .getByLabel('密码', { exact: true })
+    .fill('invalid-browser-password');
+  await page.getByRole('button', { name: '登录', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  expect((await deniedLogin).headers()['cache-control']).toBe('no-store');
+  await expect(page.getByRole('alert')).toHaveText(
+    '账号、密码或登录状态无效，请重新登录。',
+  );
+  await expect(page.getByLabel('密码', { exact: true })).toHaveValue('');
+  expect(logins).toBe(1);
+  await page.getByLabel('密码', { exact: true }).fill(root.password);
+  await page.getByRole('button', { name: '登录', exact: true }).focus();
   const started = barrier();
   const release = barrier();
   await page.route(
@@ -81,11 +97,10 @@ test('B16-ROUTES direct routes keyboard pagination and explicit read recovery', 
       page.getByRole('button', { name: '正在登录…', exact: true }),
     ).toBeDisabled();
     await page.keyboard.press('Enter');
-    expect(logins).toBe(1);
+    expect(logins).toBe(2);
     release.release();
     const me = (await (await profile).json()).data as {
       id: string;
-      display_name: string;
     };
     await expect(
       page.getByRole('heading', { name: '个人资料', exact: true }),
@@ -95,7 +110,7 @@ test('B16-ROUTES direct routes keyboard pagination and explicit read recovery', 
       ['/account', '个人资料'],
       ['/password', '修改密码'],
       ['/users', '用户管理'],
-      [`/users/${me.id}`, me.display_name],
+      [`/users/${me.id}`, 'Browser job administrator'],
       ['/sessions', '我的登录会话'],
       [`/users/${me.id}/sessions`, '用户登录会话'],
       ['/tokens', '我的 API Token'],
@@ -260,7 +275,7 @@ test('B16-ROUTES direct routes keyboard pagination and explicit read recovery', 
     phase('routes-keyboard');
     await page.getByRole('link', { name: '用户管理', exact: true }).click();
     await page
-      .getByRole('link', { name: me.display_name, exact: true })
+      .getByRole('link', { name: 'Browser job administrator', exact: true })
       .click();
     const adjust = page.getByRole('button', { name: '调整角色', exact: true });
     await adjust.focus();
@@ -273,9 +288,33 @@ test('B16-ROUTES direct routes keyboard pagination and explicit read recovery', 
     await expect(
       page.getByRole('heading', { name: '确认调整角色', exact: true }),
     ).toHaveCount(0);
+    phase('routes-empty');
+    await page.getByRole('link', { name: '用户管理', exact: true }).click();
+    await page
+      .getByRole('link', { name: 'Browser device', exact: true })
+      .click();
+    await page.getByRole('link', { name: '查看用户会话', exact: true }).click();
+    await expect(
+      page.getByText('当前页没有登录会话。', { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole('listitem')).toHaveCount(0);
+    const emptyPager = page.getByRole('navigation', {
+      name: '会话分页',
+      exact: true,
+    });
+    await expect(
+      emptyPager.getByText('第1页 · 共0项', { exact: true }),
+    ).toBeVisible();
+    await expect(
+      emptyPager.getByRole('button', { name: '上一页', exact: true }),
+    ).toBeDisabled();
+    await expect(
+      emptyPager.getByRole('button', { name: '下一页', exact: true }),
+    ).toBeDisabled();
+    await width();
     expect(writes).toBe(0);
     expect(unsafeTarget).toBe(false);
-    expect(logins).toBe(1);
+    expect(logins).toBe(2);
     expect(refreshes).toBe(9);
     expect(
       await page.evaluate(() => localStorage.length + sessionStorage.length),

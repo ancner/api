@@ -50,3 +50,27 @@ P3-06必须有实际浏览器、真实PostgreSQL/Redis、应用镜像和同源�
 状态中心记录提交/流水线、执行日期、操作系统与浏览器版本、隔离拓扑、用例编号、通过/失败/未执行、非敏感结果、修复提交和遗留风险。只保留必要脱敏摘要，测试账户、Cookie、Token、密钥、数据库连接串、HAR和敏感截图不进入仓库或CI产物。
 
 P3-06通过后才可进入P4数据接收/存储/查询的业务规则和契约审查；P5领取并发正确性及P8生产TLS/恢复/容量/运行时生命周期仍是独立门槛。P3完成不表示1000+设备容量已达标或可以正式上线。
+
+## 5. 验收代码定位（方法索引，不是完成状态）
+
+以下用于最终逐项签收定位，不把模拟测试替代真实浏览器，也不依据文件存在判为通过。实际提交、流水线与剩余项仍仅由状态中心维护。最终签收按矩阵要求判断，不要求对所有可能操作做笛卡尔组合扩展。
+
+| 矩阵 | 主要真实浏览器证据入口（frontend/e2e/） | 补充核对与边界 |
+| --- | --- | --- |
+| B01 | identity.spec.ts、password-delivery.spec.ts、rate-limit.spec.ts、routes.spec.ts | 登录失败与显式恢复、旧Cookie恢复、一次提交；不同失败原因分别记录 |
+| B02 | identity.spec.ts / B02-TEMP | 临时密码直达拒绝、首次改密、旧会话失效及SQL |
+| B03 | identity.spec.ts、outages.spec.ts、reauth-expiry.spec.ts | 正常轮换、多读取共享刷新、正文/整份响应丢失分别验证 |
+| B04–B05 | security.spec.ts、identity.spec.ts | 可信HTTPS Cookie/no-store、真实跨源/预检、CSRF、仅Cookie拒绝 |
+| B06 | identity.spec.ts、management.spec.ts、authority.spec.ts | 固定权限矩阵及机器Token权限；后端拒绝不能只靠隐藏按钮 |
+| B07 | authority.spec.ts、response-race.spec.ts | 远程变更与页面重读；旧HTTP明确取消的保护，不写作已交付 |
+| B08 | management.spec.ts、password-delivery.spec.ts | 主体转换、重置、最后管理员、一次密码与未知交付恢复 |
+| B09 | identity.spec.ts、management.spec.ts、routes.spec.ts | 当前/其他/他人会话、真实多页往返和读取失败恢复 |
+| B10 | identity.spec.ts、reauth-expiry.spec.ts、resilience.spec.ts | 自身/机器Token、真实五分钟过期、授权交集及最终SQL |
+| B11 | resilience.spec.ts、password-delivery.spec.ts、outages.spec.ts | 原真实提交与故障边界、无重发、受控恢复和持久化 |
+| B12 | logout-race.spec.ts、response-race.spec.ts | 未知退出与明确取消旧读写；未取消迟到异常仅在session/app测试中提供补充证据，不能计为真实交付 |
+| B13 | concurrency.spec.ts、response-race.spec.ts | 顺序刷新/同旧凭据竞争、退出后旧刷新及显式恢复；新登录后旧Cookie响应到达顺序仍需单独核对 |
+| B14 | outages.spec.ts、rate-limit.spec.ts | 隔离Redis/PostgreSQL停机和恢复、429自然窗口、未知写入故障 |
+| B15 | identity.spec.ts、security.spec.ts、routes.spec.ts | 审计权限/八字段/分页/失败隐藏、持久存储及同源目标；全局缓存由既有组件/传输测试补充 |
+| B16 | routes.spec.ts、outages.spec.ts、identity.spec.ts | 页面直达/宽度、登录键盘/错误焦点/防重复、确认取消；加载/拒绝已有流程，空态需最终核对 |
+
+所有涉及会话、权限、Token和审计的行，还须与ci/browser-fixture.py最终精确持久化核对结合。无成功SQL或资源清理时不得签收整批；发现策略或结构问题先走AGENTS方案确认规则，不以文档签收绕过。

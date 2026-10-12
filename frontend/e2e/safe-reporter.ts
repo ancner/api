@@ -29,6 +29,7 @@ export default class SafeReporter implements Reporter {
       'routes-pagination',
       'routes-recovery',
       'routes-keyboard',
+      'routes-empty',
       'routes-logout',
       'late-write-login',
       'late-write-submit',
