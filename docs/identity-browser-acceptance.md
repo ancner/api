@@ -71,6 +71,6 @@ P3-06通过后才可进入P4数据接收/存储/查询的业务规则和契约�
 | B13 | concurrency.spec.ts、response-race.spec.ts | 顺序刷新/同旧凭据竞争、退出后旧刷新及显式恢复；新登录后旧Cookie响应到达顺序仍需单独核对 |
 | B14 | outages.spec.ts、rate-limit.spec.ts | 隔离Redis/PostgreSQL停机和恢复、429自然窗口、未知写入故障 |
 | B15 | identity.spec.ts、security.spec.ts、routes.spec.ts | 审计权限/八字段/分页/失败隐藏、持久存储及同源目标；全局缓存由既有组件/传输测试补充 |
-| B16 | routes.spec.ts、outages.spec.ts、identity.spec.ts | 页面直达/宽度、登录键盘/错误焦点/防重复、确认取消；加载/拒绝已有流程，空态需最终核对 |
+| B16 | routes.spec.ts、outages.spec.ts、identity.spec.ts | 页面直达/宽度、登录键盘/错误焦点/防重复、确认取消；加载/拒绝已有流程，复用机器空会话列表 |
 
 所有涉及会话、权限、Token和审计的行，还须与ci/browser-fixture.py最终精确持久化核对结合。无成功SQL或资源清理时不得签收整批；发现策略或结构问题先走AGENTS方案确认规则，不以文档签收绕过。
