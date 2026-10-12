@@ -135,8 +135,8 @@ async def verify() -> None:
                 .mappings()
                 .all()
             )
-            if len(sessions) != 17 or any(item["revoked_at"] is None for item in sessions):
-                raise VerificationFailure("Expected seventeen revoked administrator sessions")
+            if len(sessions) != 19 or any(item["revoked_at"] is None for item in sessions):
+                raise VerificationFailure("Expected nineteen revoked administrator sessions")
             consumed = await connection.scalar(
                 sa.select(sa.func.count())
                 .select_from(refresh_credentials)
@@ -145,8 +145,8 @@ async def verify() -> None:
                     refresh_credentials.c.consumed_at.is_not(None),
                 )
             )
-            if consumed != 6:
-                raise VerificationFailure("Expected six consumed refresh credentials")
+            if consumed != 7:
+                raise VerificationFailure("Expected seven consumed refresh credentials")
             replay_sessions = [
                 item for item in sessions if item["revocation_reason"] == "refresh_replay"
             ]
@@ -231,6 +231,44 @@ async def verify() -> None:
                 )
                 if sorted(events) != ["session.login", "session.logout", "session.refresh"]:
                     raise VerificationFailure("Lost refresh audit mismatch")
+            whole = [
+                item
+                for item in sessions
+                if item["revocation_reason"] == "self_revoke"
+                and item["last_refreshed_at"] > item["created_at"]
+            ]
+            if len(whole) != 1:
+                raise VerificationFailure("Whole response session mismatch")
+            whole_refresh = (
+                (
+                    await connection.execute(
+                        sa.select(refresh_credentials).where(
+                            refresh_credentials.c.session_id == whole[0]["id"]
+                        )
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            if (
+                len(whole_refresh) != 2
+                or sum(v["consumed_at"] is not None for v in whole_refresh) != 1
+            ):
+                raise VerificationFailure("Whole response credential mismatch")
+            whole_events = (
+                (
+                    await connection.execute(
+                        sa.select(security_audit_events.c.action).where(
+                            security_audit_events.c.target_id == whole[0]["id"],
+                            security_audit_events.c.outcome == "success",
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if sorted(whole_events) != ["session.login", "session.refresh", "session.revoke"]:
+                raise VerificationFailure("Whole response audit mismatch")
             security_session = max(sessions, key=lambda item: item["created_at"])
             if (
                 security_session["revocation_reason"] != "logout"
@@ -1050,6 +1088,9 @@ if __name__ == "__main__":
     except VerificationFailure as error:
         # Only fixed identifiers are emitted; no exception, row, SQL or credential values.
         checks = {
+            "Whole response session mismatch": "F58",
+            "Whole response credential mismatch": "F59",
+            "Whole response audit mismatch": "F60",
             "Expiry machine state mismatch": "F49",
             "Expiry machine session mismatch": "F50",
             "Expiry Token state mismatch": "F51",
@@ -1084,8 +1125,8 @@ if __name__ == "__main__":
             "Rejected security operation changed session": "F24",
             "Rejected refresh consumed or issued credential": "F25",
             "Rejected security operation wrote success audit": "F26",
-            "Expected seventeen revoked administrator sessions": "F01",
-            "Expected six consumed refresh credentials": "F02",
+            "Expected nineteen revoked administrator sessions": "F01",
+            "Expected seven consumed refresh credentials": "F02",
             "Member password transition not persisted": "F03",
             "Member session revocations not persisted": "F04",
             "Member Token lifecycle not persisted": "F05",

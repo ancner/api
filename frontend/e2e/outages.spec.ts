@@ -1,5 +1,119 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { test, expect } from '@playwright/test';
+import { test, expect, request as apiRequests } from '@playwright/test';
+
+test('B03-WHOLE committed refresh loses headers and body with explicit session cleanup', async ({
+  page,
+  context,
+}) => {
+  const phase = (description: string) => {
+    test.info().annotations.length = 0;
+    test.info().annotations.push({ type: 'phase', description });
+  };
+  const admin: { username: string; password: string } = JSON.parse(
+    readFileSync('/credentials/admin.json', 'utf8'),
+  );
+  const login = async () => {
+    await expect(
+      page.getByRole('button', { name: '登录', exact: true }),
+    ).toBeEnabled();
+    await page.getByLabel('账号', { exact: true }).fill(admin.username);
+    await page.getByLabel('密码', { exact: true }).fill(admin.password);
+    const profile = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/v1/me') && response.status() === 200,
+    );
+    await page.getByRole('button', { name: '登录', exact: true }).click();
+    return (await profile).request().headers().authorization ?? '';
+  };
+  const access = (bearer: string) =>
+    page.evaluate(
+      async (authorization) =>
+        (
+          await fetch('/api/v1/me', {
+            headers: { Authorization: authorization },
+          })
+        ).status,
+      bearer,
+    );
+  phase('whole-login');
+  await page.goto('/login');
+  const old = await login();
+  const before = (await context.cookies()).find((cookie) =>
+    cookie.name.includes('refresh'),
+  );
+  expect(Boolean(before)).toBe(true);
+  let attempts = 0;
+  let committed = false;
+  // Independent Cookie jar: an intercepted route.fetch would install Set-Cookie
+  // in the browser even when delivery is aborted, so cannot model header loss.
+  const isolated = await apiRequests.newContext({ ignoreHTTPSErrors: false });
+  try {
+    await page.route('**/api/v1/auth/refresh', async (route) => {
+      attempts += 1;
+      const original = route.request();
+      const response = await isolated.post(original.url(), {
+        headers: await original.allHeaders(),
+        data: original.postData() ?? undefined,
+        maxRetries: 0,
+        maxRedirects: 0,
+      });
+      committed = response.status() === 200;
+      await response.dispose();
+      // Neither response headers nor body reach the real browser request.
+      await route.abort('failed');
+    });
+    phase('whole-loss');
+    await page.reload();
+    await expect(
+      page.getByRole('button', { name: '登录', exact: true }),
+    ).toBeEnabled();
+    expect(committed).toBe(true);
+    expect(attempts).toBe(1);
+    const after = (await context.cookies()).find((cookie) =>
+      cookie.name.includes('refresh'),
+    );
+    expect(Boolean(before && after && before.value === after.value)).toBe(true);
+    await expect(
+      page.getByRole('link', { name: '用户管理', exact: true }),
+    ).toHaveCount(0);
+    expect(
+      await page.evaluate(() => localStorage.length + sessionStorage.length),
+    ).toBe(0);
+    expect(await access(old)).toBe(200);
+    await page.unroute('**/api/v1/auth/refresh');
+    phase('whole-recover');
+    const current = await login();
+    expect(attempts).toBe(1);
+    expect(await access(current)).toBe(200);
+    // Consumed old Cookie bootstrap rejects without revoking its server session.
+    // A new login cannot claim the undelivered session was remotely logged out.
+    expect(await access(old)).toBe(200);
+    phase('whole-revoke');
+    await page.getByRole('link', { name: '登录会话', exact: true }).click();
+    await expect(
+      page.getByRole('button', { name: '撤销此登录', exact: true }),
+    ).toHaveCount(1);
+    await page.getByRole('button', { name: '撤销此登录', exact: true }).click();
+    await page.getByRole('button', { name: '确认撤销', exact: true }).click();
+    await expect(
+      page.getByRole('button', { name: '撤销此登录', exact: true }),
+    ).toHaveCount(0);
+    expect(await access(old)).toBe(401);
+    expect(await access(current)).toBe(200);
+    await page.getByRole('button', { name: '退出登录', exact: true }).click();
+    await expect(
+      page.getByRole('button', { name: '登录', exact: true }),
+    ).toBeEnabled();
+    expect(
+      (await context.cookies()).some((cookie) =>
+        cookie.name.includes('refresh'),
+      ),
+    ).toBe(false);
+  } finally {
+    await page.unroute('**/api/v1/auth/refresh');
+    await isolated.dispose();
+  }
+});
 
 test('B14-OUTAGES real Redis PostgreSQL failure and explicit recovery', async ({
   page,

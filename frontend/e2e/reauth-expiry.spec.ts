@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
 
-test('B10-EXPIRY natural reauthentication expiry reload refresh and explicit recovery', async ({
+test('B10-EXPIRY natural reauthentication expiry shared near-expiry refresh and recovery', async ({
   page,
   context,
 }) => {
-  test.setTimeout(390_000);
+  test.setTimeout(690_000);
   const phase = (description: string) => {
     test.info().annotations.length = 0;
     test.info().annotations.push({ type: 'phase', description });
@@ -63,22 +63,63 @@ test('B10-EXPIRY natural reauthentication expiry reload refresh and explicit rec
     )
       issues += 1;
   });
+  let release = () => {};
+  let started!: () => void;
+  const began = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/v1/auth/refresh', async (route) => {
+    started();
+    await gate;
+    await route.continue();
+  });
   phase('expiry-window');
-  // Server wall clock and the original five-minute policy, no clock/database edits.
+  // Real server/browser time: five-minute proof expires before the ten-minute JWT.
   await new Promise((resolve) => setTimeout(resolve, 301_000));
   expect(refreshes).toBe(0);
-  phase('expiry-reread');
+  phase('expiry-near-refresh');
+  // The existing timer starts refresh thirty seconds before the original JWT expires.
+  await began;
+  expect(refreshes).toBe(1);
+  let reads = 0;
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (
+      request.method() === 'GET' &&
+      ['/api/v1/users', '/api/v1/roles'].includes(path)
+    )
+      reads += 1;
+  });
   const refresh = page.waitForResponse((response) =>
     response.url().endsWith('/auth/refresh'),
   );
-  // Access JWTs last ten minutes. Reload uses the existing Cookie recovery path;
-  // refreshing the session must not renew the separate five-minute password proof.
-  await page.reload();
-  expect((await refresh).status()).toBe(200);
-  await expect(
-    page.getByRole('heading', { name: '个人资料', exact: true }),
-  ).toBeVisible();
+  const users = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === '/api/v1/users' &&
+      response.request().method() === 'GET',
+  );
+  const roles = page.waitForResponse((response) =>
+    response.url().endsWith('/api/v1/roles'),
+  );
   await page.getByRole('link', { name: '用户管理', exact: true }).click();
+  await expect(page.getByText('正在读取角色…', { exact: true })).toBeVisible();
+  await expect(page.getByText('正在读取用户…', { exact: true })).toBeVisible();
+  expect(reads).toBe(0);
+  expect(refreshes).toBe(1);
+  release();
+  expect((await refresh).status()).toBe(200);
+  const userRead = await users;
+  const roleRead = await roles;
+  expect(userRead.status()).toBe(200);
+  expect(roleRead.status()).toBe(200);
+  expect(userRead.request().headers().authorization).toBe(
+    roleRead.request().headers().authorization,
+  );
+  expect(reads).toBe(2);
+  await page.unroute('**/api/v1/auth/refresh');
   expect(refreshes).toBe(1);
   const after = (await context.cookies()).find((cookie) =>
     cookie.name.includes('refresh'),
