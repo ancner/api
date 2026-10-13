@@ -47,20 +47,9 @@ test('B16-ROUTES direct routes keyboard pagination and explicit read recovery', 
       ),
     )
     .toBe(0);
-  await width();
   await expect(
     page.getByRole('button', { name: '登录', exact: true }),
   ).toBeEnabled();
-  await page.getByRole('button', { name: '登录', exact: true }).click();
-  await expect(page.getByLabel('账号', { exact: true })).toBeFocused();
-  await page.getByLabel('账号', { exact: true }).fill(root.username);
-  await page.keyboard.press('Tab');
-  await expect(page.getByLabel('密码', { exact: true })).toBeFocused();
-  await page.getByLabel('密码', { exact: true }).fill(root.password);
-  await page.keyboard.press('Tab');
-  await expect(
-    page.getByRole('button', { name: '登录', exact: true }),
-  ).toBeFocused();
   let logins = 0;
   let refreshes = 0;
   let writes = 0;
@@ -76,6 +65,28 @@ test('B16-ROUTES direct routes keyboard pagination and explicit read recovery', 
     if (path.endsWith('/auth/refresh')) refreshes += 1;
     if (path.startsWith('/api/v1/users/') && r.method() !== 'GET') writes += 1;
   });
+  await expect(page.getByLabel('账号', { exact: true })).toHaveValue('');
+  await expect(page.getByLabel('密码', { exact: true })).toHaveValue('');
+  phase('routes-empty-validation');
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await expect(page.getByLabel('账号', { exact: true })).toHaveAttribute(
+    'aria-invalid',
+    'true',
+  );
+  phase('routes-empty-focus');
+  await expect(page.getByLabel('账号', { exact: true })).toBeFocused();
+  expect(logins).toBe(0);
+  // Resize after the focus assertion, then explicitly focus through fill for Tab checks.
+  await width();
+  phase('routes-login');
+  await page.getByLabel('账号', { exact: true }).fill(root.username);
+  await page.keyboard.press('Tab');
+  await expect(page.getByLabel('密码', { exact: true })).toBeFocused();
+  await page.getByLabel('密码', { exact: true }).fill(root.password);
+  await page.keyboard.press('Tab');
+  await expect(
+    page.getByRole('button', { name: '登录', exact: true }),
+  ).toBeFocused();
   const deniedLogin = page.waitForResponse(
     (r) => r.url().endsWith('/auth/login') && r.status() === 401,
   );

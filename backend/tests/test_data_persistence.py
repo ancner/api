@@ -2,7 +2,7 @@
 
 import asyncio
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -16,7 +16,13 @@ from test_identity_migrations import add_user
 from api_platform.application.data_crypto import DataUnavailableError
 from api_platform.infrastructure.data_keys import register_bindings, validate_bindings
 from api_platform.infrastructure.data_schema import data_key_bindings, data_records, data_types
-from api_platform.infrastructure.identity_schema import permissions, role_permissions, roles
+from api_platform.infrastructure.identity_schema import (
+    api_token_permissions,
+    api_tokens,
+    permissions,
+    role_permissions,
+    roles,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -217,3 +223,63 @@ async def test_data_grants_and_downgrade_guard(identity_engine: AsyncEngine) -> 
             await connection.run_sync(lambda sync: migrate(sync, "0001_identity", downgrade=True))
     async with identity_engine.connect() as connection:
         assert await connection.scalar(sa.select(sa.func.count()).select_from(data_types)) == 1
+
+
+async def test_upgrade_preserves_existing_token_scope_and_scope_blocks_downgrade(
+    identity_engine: AsyncEngine,
+) -> None:
+    owner = await add_user(identity_engine)
+    token_id = uuid4()
+    now = datetime.now(UTC)
+    async with identity_engine.begin() as connection:
+        await connection.execute(
+            api_tokens.insert().values(
+                id=token_id,
+                user_id=owner["id"],
+                name="Scope compatibility fixture",
+                secret_digest=uuid4().bytes + uuid4().bytes,
+                created_at=now,
+                expires_at=now + timedelta(days=1),
+                created_by=owner["id"],
+                revoked_at=None,
+            )
+        )
+        profile = await connection.scalar(
+            sa.select(permissions.c.id).where(permissions.c.code == "profile.read")
+        )
+        await connection.execute(
+            api_token_permissions.insert().values(token_id=token_id, permission_id=profile)
+        )
+        await connection.run_sync(lambda sync: migrate(sync, "0001_identity", downgrade=True))
+        assert await connection.scalar(sa.select(sa.func.count()).select_from(permissions)) == 13
+        await connection.run_sync(lambda sync: migrate(sync, "head"))
+        scopes = (
+            (
+                await connection.execute(
+                    sa.select(permissions.c.code)
+                    .join(
+                        api_token_permissions,
+                        permissions.c.id == api_token_permissions.c.permission_id,
+                    )
+                    .where(api_token_permissions.c.token_id == token_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert scopes == ["profile.read"]
+        data_permission = await connection.scalar(
+            sa.select(permissions.c.id).where(permissions.c.code == "data.read")
+        )
+        await connection.execute(
+            api_token_permissions.insert().values(token_id=token_id, permission_id=data_permission)
+        )
+    with pytest.raises(RuntimeError, match="unused feature"):
+        async with identity_engine.begin() as connection:
+            await connection.run_sync(lambda sync: migrate(sync, "0001_identity", downgrade=True))
+    async with identity_engine.connect() as connection:
+        assert await connection.scalar(sa.select(sa.func.count()).select_from(permissions)) == 18
+        assert (
+            await connection.scalar(sa.select(sa.func.count()).select_from(api_token_permissions))
+            == 2
+        )

@@ -2,7 +2,7 @@
 
 import json
 import math
-from decimal import Decimal
+from decimal import Decimal, DecimalException
 
 import rfc8785
 
@@ -57,7 +57,7 @@ def decode_payload(body: bytes) -> dict[str, Json]:
             parse_float=_number,
             parse_constant=_constant,
         )
-    except (ValueError, UnicodeError, RecursionError, OverflowError):
+    except (ValueError, UnicodeError, RecursionError, OverflowError, DecimalException):
         raise DataValidationError() from None
     if not isinstance(parsed, dict):
         raise DataValidationError()

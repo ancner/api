@@ -35,6 +35,8 @@ export default class SafeReporter implements Reporter {
       'cookie-cleanup',
       'routes-window',
       'routes-login',
+      'routes-empty-validation',
+      'routes-empty-focus',
       'routes-direct',
       'routes-pagination',
       'routes-recovery',

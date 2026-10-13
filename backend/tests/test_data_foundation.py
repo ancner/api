@@ -51,6 +51,13 @@ def test_hostile_json_rejected_without_echo(body: bytes) -> None:
         decode_payload(body)
 
 
+@pytest.mark.parametrize("mantissa", ["1", "0", "-1"])
+def test_unrepresentable_decimal_exponent_is_a_redacted_validation_error(mantissa: str) -> None:
+    body = ('{"n":' + mantissa + "e99999999999999999999999999999999}").encode()
+    with pytest.raises(DataValidationError, match="^Invalid data or policy$"):
+        decode_payload(body)
+
+
 def test_canonical_equivalence_and_exact_string_semantics() -> None:
     canonical = JcsCanonicalizer()
     first = decode_payload(b'{"z":1.0,"a":[1e0,true,"1"]}')

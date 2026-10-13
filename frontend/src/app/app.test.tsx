@@ -1695,6 +1695,9 @@ describe('identity pages with protocol adapter', () => {
     await user.click(await screen.findByRole('button', { name: '登录' }));
     await screen.findByText(/请输入有效账号/);
     expect(screen.getByText('请输入密码，最多128个字符')).toBeTruthy();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByLabelText('账号'));
+    });
     expect(calls.filter((call) => call.url === '/auth/login')).toHaveLength(0);
   });
 
