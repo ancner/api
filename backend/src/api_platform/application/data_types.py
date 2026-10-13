@@ -55,10 +55,13 @@ class DataType:
     dedup_key_id: str | None = field(default=None, repr=False)
 
 
-class DataTypeRepository(Protocol):
+class DataIdentityRepository(Protocol):
     async def identity(
         self, actor: DataActor
     ) -> tuple[TokenUser | None, TokenSession | StoredToken | None]: ...
+
+
+class DataTypeRepository(DataIdentityRepository, Protocol):
     async def get(self, identifier: UUID, *, exclusive: bool = False) -> DataType | None: ...
     async def page(self, page: int, size: int) -> tuple[list[DataType], int]: ...
     async def create(self, value: DataType) -> bool: ...
@@ -73,7 +76,17 @@ class DataTypeWork(UnitOfWork, Protocol):
     def types(self) -> DataTypeRepository: ...
 
 
-async def authorize(repo: DataTypeRepository, actor: DataActor, *, manage: bool) -> TokenUser:
+async def authorize(
+    repo: DataIdentityRepository,
+    actor: DataActor,
+    *,
+    manage: bool = False,
+    action: Literal["data.type.read", "data.type.manage", "data.submit"] | None = None,
+) -> TokenUser:
+    if action not in {None, "data.type.read", "data.type.manage", "data.submit"} or (
+        manage and action not in {None, "data.type.manage"}
+    ):
+        raise IdentityForbidden()
     user, credential = await repo.identity(actor)
     now = datetime.now(UTC)
     if (
@@ -104,7 +117,8 @@ async def authorize(repo: DataTypeRepository, actor: DataActor, *, manage: bool)
         allowed = user.permissions
     if user.state.must_change_password:
         raise IdentityPasswordChangeRequired()
-    action = "data.type.manage" if manage else "data.type.read"
+    action = action or ("data.type.manage" if manage else "data.type.read")
+    manage = action == "data.type.manage"
     if action not in allowed or (manage and (actor.token or user.role != "super_admin")):
         raise IdentityForbidden()
     if manage:

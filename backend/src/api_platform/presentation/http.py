@@ -11,6 +11,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from api_platform.application.data_crypto import DataUnavailableError
+from api_platform.application.data_records import DataConflict
 from api_platform.application.data_types import DataPolicyChanged
 from api_platform.application.identity_sessions import (
     AuthenticationCsrfFailed,
@@ -47,11 +48,15 @@ def identity_path(path: str) -> bool:
         or path in {"/api/v1/users", "/api/v1/roles"}
         or path == "/api/v1/data-types"
         or path.startswith("/api/v1/data-types/")
+        or path == "/api/v1/data-records"
+        or path.startswith("/api/v1/data-records/")
     )
 
 
 def register_error_handlers(app: FastAPI) -> None:
     async def auth_error(request: Request, exc: Exception) -> JSONResponse:
+        if isinstance(exc, DataConflict):
+            return failure(409, exc.code)
         if isinstance(exc, DataUnavailableError):
             return failure(503, "DATA_UNAVAILABLE")
         if isinstance(exc, DataPolicyChanged):
@@ -87,6 +92,7 @@ def register_error_handlers(app: FastAPI) -> None:
         return failure(503, "AUTH_UNAVAILABLE")
 
     for error_type in (
+        DataConflict,
         DataUnavailableError,
         DataPolicyChanged,
         DataValidationError,

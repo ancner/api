@@ -91,6 +91,21 @@ response=$(compose exec -T frontend wget -S -O /dev/null http://127.0.0.1:8080/a
 printf '%s\n' "$response" | grep -q 'HTTP/1.1 404\|HTTP/1.0 404'
 
 echo 'Checking graceful shutdown.'
+echo 'Checking scoped data request limits at the proxy.'
+compose exec -T backend python -c '
+import http.client, json
+for path in ("/api/v1/data-types", "/api/v1/data-records"):
+    connection = http.client.HTTPConnection("frontend", 8080, timeout=5)
+    connection.request("POST", path, b"x" * 65537, {"Content-Type": "application/json"})
+    response = connection.getresponse()
+    assert response.status == 413
+    assert response.getheader("Content-Type").startswith("application/json")
+    assert response.getheader("Cache-Control") == "no-store"
+    assert response.getheader("Set-Cookie") is None
+    assert json.loads(response.read()) == {"code": 413, "message": "Request rejected", "data": {"error_code": "PAYLOAD_TOO_LARGE"}}
+    connection.close()
+'
+echo 'Scoped data request limits and no-store JSON rejection validated.'
 backend_container=$(compose ps --quiet backend)
 frontend_container=$(compose ps --quiet frontend)
 compose stop --timeout 30

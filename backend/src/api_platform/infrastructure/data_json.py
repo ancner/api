@@ -6,7 +6,7 @@ from decimal import Decimal, DecimalException
 
 import rfc8785
 
-from api_platform.domain.data_rules import DataValidationError, Json
+from api_platform.domain.data_rules import DataValidationError, Json, validate_payload
 
 MAX_BODY_BYTES = 65536
 MAX_INTEGER = (1 << 53) - 1
@@ -37,15 +37,6 @@ def _constant(_: str) -> None:
     raise DataValidationError()
 
 
-def _string(value: str) -> None:
-    if "\x00" in value:
-        raise DataValidationError()
-    try:
-        value.encode("utf-8", errors="strict")
-    except UnicodeError:
-        raise DataValidationError() from None
-
-
 def decode_payload(body: bytes) -> dict[str, Json]:
     if len(body) > MAX_BODY_BYTES:
         raise DataValidationError()
@@ -61,21 +52,7 @@ def decode_payload(body: bytes) -> dict[str, Json]:
         raise DataValidationError() from None
     if not isinstance(parsed, dict):
         raise DataValidationError()
-    pending: list[tuple[Json, int]] = [(parsed, 1)]
-    nodes = 0
-    while pending:
-        value, depth = pending.pop()
-        nodes += 1
-        if nodes > 10000 or depth > 20:
-            raise DataValidationError()
-        if isinstance(value, str):
-            _string(value)
-        elif isinstance(value, dict):
-            for key, child in value.items():
-                _string(key)
-                pending.append((child, depth + 1))
-        elif isinstance(value, list):
-            pending.extend((child, depth + 1) for child in value)
+    validate_payload(parsed)
     return parsed
 
 

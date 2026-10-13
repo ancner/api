@@ -9,11 +9,13 @@ from fastapi import FastAPI
 from api_platform.bootstrap.auth_operations import ComposedAuthOperations
 from api_platform.bootstrap.auth_resources import open_app_resources
 from api_platform.bootstrap.data_operations import ComposedDataTypeOperations
+from api_platform.bootstrap.data_record_operations import ComposedRecordOperations
 from api_platform.bootstrap.data_settings import DataSettings
 from api_platform.bootstrap.resources import Resources
 from api_platform.bootstrap.settings import Settings
 from api_platform.infrastructure.data_json import decode_payload
 from api_platform.presentation.auth import router as auth_router
+from api_platform.presentation.data_records import router as data_records_router
 from api_platform.presentation.data_types import router as data_types_router
 from api_platform.presentation.http import RequestContextMiddleware, register_error_handlers
 from api_platform.presentation.identity import router as identity_router
@@ -41,6 +43,11 @@ def create_app(
                 if getattr(resources, "data", None) and getattr(resources, "identity", None)
                 else None
             )
+            app.state.data_records = (
+                ComposedRecordOperations(resources, app.state.data_types)
+                if app.state.data_types is not None
+                else None
+            )
             app.state.data_decoder = decode_payload
             logger.info("application_started", extra={"event": "application_started"})
             try:
@@ -49,6 +56,7 @@ def create_app(
                 del app.state.resources
                 del app.state.authentication
                 del app.state.data_types
+                del app.state.data_records
                 del app.state.data_decoder
                 logger.info("application_stopped", extra={"event": "application_stopped"})
 
@@ -61,4 +69,5 @@ def create_app(
     app.include_router(management_router)
     if DataSettings().enabled:
         app.include_router(data_types_router)
+        app.include_router(data_records_router)
     return app

@@ -30,6 +30,9 @@ class EncryptedPayload:
 
 
 class DataProtector(Protocol):
+    @property
+    def active_encryption_key_id(self) -> str: ...
+
     def fingerprint(
         self,
         policy: DataPolicy,

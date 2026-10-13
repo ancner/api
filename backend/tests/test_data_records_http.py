@@ -1,0 +1,114 @@
+"""Secret-free ingestion response, strict identifiers and envelopes, bounded bodies."""
+
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid1, uuid4
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from api_platform.application.data_records import DataConflict, RecordMetadata
+from api_platform.application.data_types import DataActor
+from api_platform.bootstrap.app import create_app
+
+
+@pytest.fixture
+async def record_http(settings, monkeypatch):
+    monkeypatch.setenv("API_DATA_ENABLED", "true")
+    meta = RecordMetadata(uuid4(), uuid4(), uuid4(), uuid4(), datetime.now(UTC), {})
+    service = SimpleNamespace(
+        actor=AsyncMock(return_value=DataActor(meta.owner_id, uuid4())),
+        preflight=AsyncMock(),
+        submit=AsyncMock(return_value=meta),
+    )
+
+    @asynccontextmanager
+    async def resources(_):
+        yield SimpleNamespace(identity=None, data=None)
+
+    app = create_app(settings, resource_factory=resources)
+    async with app.router.lifespan_context(app):
+        app.state.data_records = service
+        async with AsyncClient(
+            transport=ASGITransport(app), base_url="https://unit.test"
+        ) as client:
+            client.headers["Authorization"] = "Bearer synthetic-unit-only"
+            yield client, service, meta
+
+
+def envelope(meta):
+    return {
+        "type_id": str(meta.type_id),
+        "submission_id": str(meta.submission_id),
+        "payload": {"password": "synthetic-sensitive-value"},
+    }
+
+
+async def test_ingestion_returns_metadata_only_with_no_store_and_no_cookie(record_http):
+    client, service, meta = record_http
+    response = await client.post("/api/v1/data-records", json=envelope(meta))
+    assert response.status_code == 201
+    assert set(response.json()["data"]) == {
+        "id",
+        "type_id",
+        "owner_id",
+        "submission_id",
+        "created_at",
+        "projection",
+    }
+    assert "synthetic-sensitive" not in response.text
+    assert response.headers["cache-control"] == "no-store" and "set-cookie" not in response.headers
+    service.submit.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"submission_id": str(uuid1())},
+        {"owner_id": str(uuid4())},
+        {"payload": []},
+        {"fingerprint": "forbidden"},
+        {"encryption_key_id": "forbidden"},
+    ],
+)
+async def test_invalid_envelope_is_not_submitted(record_http, change):
+    client, service, meta = record_http
+    response = await client.post("/api/v1/data-records", json={**envelope(meta), **change})
+    assert response.status_code == 422
+    assert response.json()["data"] == {"error_code": "VALIDATION_FAILED"}
+    service.submit.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "code", ["DATA_DUPLICATE", "DATA_SUBMISSION_CONFLICT", "DATA_TYPE_NOT_ACTIVE"]
+)
+async def test_conflict_contract_never_discloses_existing_identifiers(record_http, code):
+    client, service, meta = record_http
+    service.submit.side_effect = DataConflict(code)
+    response = await client.post("/api/v1/data-records", json=envelope(meta))
+    assert response.status_code == 409
+    assert response.json()["data"] == {"error_code": code}
+    assert str(meta.id) not in response.text and "synthetic-sensitive" not in response.text
+    assert "set-cookie" not in response.headers
+
+
+async def test_cookie_alone_query_and_size_boundaries(record_http):
+    client, service, meta = record_http
+    assert (
+        await client.post("/api/v1/data-records?payload=forbidden", json=envelope(meta))
+    ).status_code == 422
+    assert (
+        await client.post(
+            "/api/v1/data-records",
+            content=b"x" * 65537,
+            headers={"Content-Type": "application/json"},
+        )
+    ).status_code == 413
+    service.submit.assert_not_awaited()
+    client.headers.pop("Authorization")
+    response = await client.post(
+        "/api/v1/data-records", headers={"Cookie": "synthetic-only"}, json=envelope(meta)
+    )
+    assert response.status_code == 401 and "set-cookie" not in response.headers

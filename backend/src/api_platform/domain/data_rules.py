@@ -1,5 +1,6 @@
 """Bounded, framework-independent data policy rules (ADR-022)."""
 
+import math
 import re
 from dataclasses import dataclass
 from typing import Literal, Protocol, TypeAlias
@@ -11,6 +12,46 @@ JsonKind = Literal["null", "boolean", "number", "string", "array", "object"]
 class DataValidationError(ValueError):
     def __init__(self) -> None:
         super().__init__("Invalid data or policy")
+
+
+def validate_payload(payload: Json) -> None:
+    if not isinstance(payload, dict):
+        raise DataValidationError()
+    pending: list[tuple[Json, int]] = [(payload, 1)]
+    nodes = 0
+    while pending:
+        value, depth = pending.pop()
+        nodes += 1
+        if nodes > 10000 or depth > 20:
+            raise DataValidationError()
+        strings: list[str] = []
+        if isinstance(value, dict):
+            strings.extend(value.keys())
+            pending.extend((child, depth + 1) for child in value.values())
+        elif isinstance(value, list):
+            pending.extend((child, depth + 1) for child in value)
+        elif isinstance(value, str):
+            strings.append(value)
+        elif isinstance(value, bool) or value is None:
+            pass
+        elif isinstance(value, (int, float)):
+            if isinstance(value, int):
+                invalid = abs(value) > (1 << 53) - 1
+            else:
+                invalid = not math.isfinite(value) or (
+                    value.is_integer() and abs(value) > (1 << 53) - 1
+                )
+            if invalid:
+                raise DataValidationError()
+        else:
+            raise DataValidationError()
+        for text in strings:
+            if not isinstance(text, str) or "\x00" in text:
+                raise DataValidationError()
+            try:
+                text.encode("utf-8", errors="strict")
+            except UnicodeError:
+                raise DataValidationError() from None
 
 
 class Canonicalizer(Protocol):

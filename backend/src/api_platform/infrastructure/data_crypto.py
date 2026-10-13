@@ -103,6 +103,10 @@ class AeadDataProtector:
     def active_dedup_key_id(self) -> str:
         return self._keys.active_dedup_id
 
+    @property
+    def active_encryption_key_id(self) -> str:
+        return self._keys.active_encryption_id
+
     def fingerprint(
         self,
         policy: DataPolicy,
