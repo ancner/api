@@ -20,6 +20,7 @@ from api_platform.infrastructure.identity_users import SqlUserWork
 
 if TYPE_CHECKING:
     from api_platform.bootstrap.auth_resources import IdentityResources
+    from api_platform.infrastructure.data_crypto import AeadDataProtector
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,7 @@ class Resources:
     sessions: async_sessionmaker[AsyncSession]
     redis: Redis
     identity: "IdentityResources | None" = None
+    data: "AeadDataProtector | None" = None
 
     def unit_of_work(self) -> SqlAlchemyUnitOfWork:
         return SqlAlchemyUnitOfWork(self.sessions)

@@ -8,9 +8,13 @@ from dataclasses import dataclass, field, replace
 from pydantic import SecretBytes
 
 from api_platform.bootstrap.auth_settings import AuthSettings
+from api_platform.bootstrap.data_settings import DataSettings
 from api_platform.bootstrap.resources import Resources, open_resources
 from api_platform.bootstrap.settings import Settings
 from api_platform.infrastructure.access_tokens import RS256AccessTokens
+from api_platform.infrastructure.data_crypto import AeadDataProtector
+from api_platform.infrastructure.data_json import JcsCanonicalizer
+from api_platform.infrastructure.data_keys import validate_bindings
 from api_platform.infrastructure.passwords import Argon2Passwords, PasswordWorker
 
 
@@ -46,6 +50,13 @@ async def open_identity_resources(config: AuthSettings) -> AsyncIterator[Identit
 @asynccontextmanager
 async def open_app_resources(settings: Settings) -> AsyncIterator[Resources]:
     config = AuthSettings(environment=settings.environment)
+    data_config = DataSettings()
+    data_keys = data_config.key_ring() if data_config.enabled else None
     async with open_identity_resources(config) as identity:
         async with open_resources(settings) as resources:
-            yield replace(resources, identity=identity)
+            data = None
+            if data_keys is not None:
+                async with resources.sessions() as session, session.begin():
+                    await validate_bindings(session, data_keys)
+                data = AeadDataProtector(data_keys, JcsCanonicalizer())
+            yield replace(resources, identity=identity, data=data)

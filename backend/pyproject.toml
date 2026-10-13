@@ -18,6 +18,8 @@ dependencies = [
   "redis>=5,<8",
   "argon2-cffi==25.1.0",
   "PyJWT[crypto]==2.15.1",
+  "cryptography==50.0.2",
+  "rfc8785==0.1.4",
 ]
 
 [tool.uv]

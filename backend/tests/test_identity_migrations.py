@@ -56,7 +56,7 @@ async def test_migration_seeds_round_trip_and_mapping(identity_engine: AsyncEngi
         assert set(tables) == set(metadata.tables) | {"alembic_version"}
         assert await connection.scalar(sa.select(sa.func.count()).select_from(users)) == 0
         assert await connection.scalar(sa.select(sa.func.count()).select_from(roles)) == 4
-        assert await connection.scalar(sa.select(sa.func.count()).select_from(permissions)) == 13
+        assert await connection.scalar(sa.select(sa.func.count()).select_from(permissions)) == 18
         assert await connection.scalar(sa.select(identity_guard.c.bootstrapped_at)) is None
         diffs = await connection.run_sync(
             lambda sync: compare_metadata(MigrationContext.configure(sync), metadata)
@@ -73,7 +73,13 @@ async def test_migration_seeds_round_trip_and_mapping(identity_engine: AsyncEngi
             .scalars()
             .all()
         )
-        assert machine_actions == ["profile.read"]
+        assert set(machine_actions) == {
+            "profile.read",
+            "data.type.read",
+            "data.submit",
+            "data.read",
+            "data.payload.read",
+        }
         await connection.run_sync(lambda sync: migrate(sync, "base", downgrade=True))
         tables = await connection.run_sync(lambda sync: sa.inspect(sync).get_table_names())
         assert tables == ["alembic_version"]

@@ -9,7 +9,7 @@ from sqlalchemy.engine import Connection, make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from api_platform.infrastructure.identity_schema import metadata
+from api_platform.infrastructure.schema import metadata
 
 target_metadata = metadata
 

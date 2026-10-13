@@ -7,6 +7,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from pydantic import SecretStr, ValidationError
 
+from api_platform.application.data_crypto import DataUnavailableError
 from api_platform.bootstrap.app import create_app
 from api_platform.bootstrap.auth_resources import open_app_resources, open_identity_resources
 from api_platform.bootstrap.auth_settings import AuthSettings
@@ -183,3 +184,20 @@ async def test_app_resources_validate_and_remain_lazy(
     async with open_app_resources(settings) as resources:
         assert resources.identity is not None
         assert resources.bootstrap_work() is not resources.bootstrap_work()
+        assert resources.data is None
+
+
+async def test_enabled_data_requires_keys_before_database_creation(
+    settings: Settings, auth_values: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "api_platform.bootstrap.auth_resources.AuthSettings",
+        Mock(return_value=AuthSettings(**auth_values)),
+    )
+    monkeypatch.setenv("API_DATA_ENABLED", "true")
+    engine = Mock(side_effect=AssertionError("Database must not be created"))
+    monkeypatch.setattr("api_platform.bootstrap.resources.create_async_engine", engine)
+    with pytest.raises(DataUnavailableError):
+        async with open_app_resources(settings):
+            pass
+    engine.assert_not_called()
