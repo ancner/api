@@ -99,6 +99,10 @@ class AeadDataProtector:
         self._keys = keys
         self._canonicalizer = canonicalizer
 
+    @property
+    def active_dedup_key_id(self) -> str:
+        return self._keys.active_dedup_id
+
     def fingerprint(
         self,
         policy: DataPolicy,

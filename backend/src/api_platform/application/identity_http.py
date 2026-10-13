@@ -112,9 +112,13 @@ def profile_summary(
     ranges: dict[str, list[str]] = {}
     for action in sorted(permissions):
         scope = ["self"]
+        if action == "data.type.read":
+            scope = ["all"]
         if not machine and not temporary:
             if action in {"token.read", "token.issue"} and role in {"admin", "super_admin"}:
                 scope = ["self", "machine"]
+            elif action == "data.type.manage" and role == "super_admin":
+                scope = ["all"]
             elif action.startswith("user.") or action in {
                 "token.revoke",
                 "session.read",

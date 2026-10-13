@@ -10,6 +10,8 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from api_platform.application.data_crypto import DataUnavailableError
+from api_platform.application.data_types import DataPolicyChanged
 from api_platform.application.identity_sessions import (
     AuthenticationCsrfFailed,
     AuthenticationFailed,
@@ -28,6 +30,7 @@ from api_platform.application.identity_users import (
     InvalidUserRequest,
     LastAdminRequired,
 )
+from api_platform.domain.data_rules import DataValidationError
 from api_platform.domain.identity import InvalidPassword
 from api_platform.presentation.auth import ProtocolFailure, failure
 
@@ -42,11 +45,19 @@ def identity_path(path: str) -> bool:
         or path.startswith("/api/v1/users/")
         or path.startswith("/api/v1/security/")
         or path in {"/api/v1/users", "/api/v1/roles"}
+        or path == "/api/v1/data-types"
+        or path.startswith("/api/v1/data-types/")
     )
 
 
 def register_error_handlers(app: FastAPI) -> None:
     async def auth_error(request: Request, exc: Exception) -> JSONResponse:
+        if isinstance(exc, DataUnavailableError):
+            return failure(503, "DATA_UNAVAILABLE")
+        if isinstance(exc, DataPolicyChanged):
+            return failure(409, "DATA_POLICY_CHANGED")
+        if isinstance(exc, DataValidationError):
+            return failure(422, "VALIDATION_FAILED")
         if isinstance(exc, LastAdminRequired):
             return failure(409, "LAST_ADMIN_REQUIRED")
         if isinstance(exc, IdentityConflict):
@@ -76,6 +87,9 @@ def register_error_handlers(app: FastAPI) -> None:
         return failure(503, "AUTH_UNAVAILABLE")
 
     for error_type in (
+        DataUnavailableError,
+        DataPolicyChanged,
+        DataValidationError,
         ProtocolFailure,
         AuthenticationFailed,
         AuthenticationLimiterUnavailable,
