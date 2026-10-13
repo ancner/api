@@ -62,6 +62,9 @@ class KeyRing:
     active_encryption_id: str
     active_dedup_id: str
 
+    def __repr__(self) -> str:
+        return "<KeyRing redacted>"
+
     def __post_init__(self) -> None:
         materials: list[bytes] = []
         for keys in (self.encryption, self.dedup):

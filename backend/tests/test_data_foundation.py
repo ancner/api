@@ -175,7 +175,7 @@ def test_authenticated_roundtrip_nonce_and_metadata_substitution() -> None:
             protector.decrypt(damaged, context)
     assert "synthetic" not in repr(encrypted)
     assert "fingerprint" not in repr(context)
-    assert "e1" not in repr(keys())
+    assert repr(keys()) == "<KeyRing redacted>"
 
 
 def test_encryption_rotation_preserves_old_decryption() -> None:
