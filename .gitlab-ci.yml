@@ -59,6 +59,16 @@ identity_browser_acceptance:
     - sh ci/container-probe.sh
     - sh ci/browser-acceptance.sh
 
+data_browser_acceptance:
+  extends: .rootless_docker
+  stage: containers
+  timeout: 30m
+  variables:
+    BROWSER_SUITE: data
+  script:
+    - sh ci/container-probe.sh
+    - sh ci/browser-acceptance.sh
+
 nginx_check:
   stage: quality
   image:
@@ -115,8 +125,8 @@ backend_check:
     - export TEST_REDIS_URL="redis://test-redis:6379/15"
     - cd backend
     - uv sync --locked
-    - uv run --locked ruff check . ../ci/bootstrap-uv.py ../ci/test-auth-environment.py ../ci/browser-fixture.py ../ci/browser-resource-download.py ../ci/test_browser_resource_download.py
-    - uv run --locked ruff format --check . ../ci/bootstrap-uv.py ../ci/test-auth-environment.py ../ci/browser-fixture.py ../ci/browser-resource-download.py ../ci/test_browser_resource_download.py
+    - uv run --locked ruff check . ../ci/bootstrap-uv.py ../ci/test-auth-environment.py ../ci/browser-fixture.py ../ci/data-browser-fixture.py ../ci/browser-resource-download.py ../ci/test_browser_resource_download.py
+    - uv run --locked ruff format --check . ../ci/bootstrap-uv.py ../ci/test-auth-environment.py ../ci/browser-fixture.py ../ci/data-browser-fixture.py ../ci/browser-resource-download.py ../ci/test_browser_resource_download.py
     - uv run --locked python -m unittest discover -s ../ci -p test_browser_resource_download.py
     - uv run --locked mypy src
     - uv run --locked pytest --require-services --tb=no

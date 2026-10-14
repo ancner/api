@@ -23,6 +23,15 @@ export default class SafeReporter implements Reporter {
       (item) => item.type === 'phase',
     )?.description;
     const phase = [
+      'data-login',
+      'data-type',
+      'data-submit',
+      'data-duplicate',
+      'data-reconcile',
+      'data-concurrent',
+      'data-payload',
+      'data-pause',
+      'data-logout',
       'cookie-create',
       'cookie-prepare',
       'cookie-window',
@@ -156,7 +165,7 @@ export default class SafeReporter implements Reporter {
     const failure = result.errors[0];
     const raw = `${failure?.message ?? ''} ${failure?.stack ?? ''}`;
     const location =
-      /(?:management|security|authority|concurrency|identity|resilience|outages|password-delivery|rate-limit|reauth-expiry|logout-race|response-race|routes|cookie-order)\.spec\.ts:(\d+)/.exec(
+      /(?:data|management|security|authority|concurrency|identity|resilience|outages|password-delivery|rate-limit|reauth-expiry|logout-race|response-race|routes|cookie-order)\.spec\.ts:(\d+)/.exec(
         raw,
       );
     const diagnostic =

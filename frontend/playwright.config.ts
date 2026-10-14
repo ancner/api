@@ -1,7 +1,13 @@
 import { defineConfig } from '@playwright/test';
 
+const suite = process.env.BROWSER_SUITE ?? 'identity';
+if (!['identity', 'data'].includes(suite))
+  throw new Error('Invalid test suite');
+
 export default defineConfig({
   testDir: './e2e',
+  testMatch: suite === 'data' ? '**/data.spec.ts' : '**/*.spec.ts',
+  testIgnore: suite === 'identity' ? '**/data.spec.ts' : [],
   workers: 1,
   retries: 0,
   forbidOnly: true,

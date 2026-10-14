@@ -80,6 +80,8 @@ services:
   browser:
     <<: *isolation
     image: ${BROWSER_TEST_IMAGE:?Set the job browser image}
+    environment:
+      BROWSER_SUITE: ${BROWSER_SUITE:-identity}
     tmpfs: [/tmp, "/home/node:uid=1000,gid=1000,mode=0700"]
     shm_size: 512m
     mem_limit: 2g

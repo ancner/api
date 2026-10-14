@@ -4,6 +4,17 @@ test "${DOCKER_HOST:-}" = tcp://docker:2376
 test "${DOCKER_TLS_VERIFY:-}" = 1
 test "${CI_DEBUG_TRACE:-false}" != true
 set +x
+export BROWSER_SUITE="${BROWSER_SUITE:-identity}"
+case "$BROWSER_SUITE" in identity|data) ;; *) exit 2 ;; esac
+fixture() {
+  fixture_user=10001:10001
+  if [ "$1" = prepare ]; then fixture_user=0:0; fi
+  if [ "$BROWSER_SUITE" = data ]; then
+    compose run --rm --no-deps --user "$fixture_user" --entrypoint python fixture /data-browser-fixture.py "$@"
+  else
+    compose run --rm --no-deps --user "$fixture_user" fixture "$@"
+  fi
+}
 docker info --format '{{json .SecurityOptions}}' | grep -q rootless
 project="api-browser-${CI_PROJECT_ID:?}-${CI_PIPELINE_ID:?}-${CI_JOB_ID:?}"
 export BROWSER_BACKEND_IMAGE="$project-backend:${CI_COMMIT_SHORT_SHA:?}"
@@ -36,9 +47,9 @@ docker run --rm -i --log-driver none --read-only --tmpfs /tmp:size=192m \
   > "$resource_directory/chrome-headless-shell-linux64.zip"
 docker build --pull --build-context "browser-assets=$resource_directory" \
   -t "$BROWSER_TEST_IMAGE" -f deploy/test-browser.Dockerfile .
-compose run --rm --no-deps --user 0:0 fixture prepare
+fixture prepare
 compose up --detach --wait --wait-timeout 120 postgres redis
-compose run --rm --no-deps fixture initialize
+fixture initialize
 compose run --rm --no-deps trust
 compose up --detach --wait --wait-timeout 180 backend frontend
 # Test startup configuration before serving requests; no native request logs enabled.
@@ -47,6 +58,9 @@ compose up --detach --wait --wait-timeout 60 entry
 # Browser requests only four fixed fault actions through its private /tmp.
 # The job CLI retains all Docker access; no socket or controller is exposed to tests.
 browser_name="$project-browser"
+if [ "$BROWSER_SUITE" = data ]; then
+  compose run --rm --no-deps --name "$browser_name" browser
+else
 compose run --rm --no-deps --name "$browser_name" browser &
 browser_pid=$!
 fault_step=0
@@ -76,8 +90,13 @@ while kill -0 "$browser_pid" 2>/dev/null; do
 done
 wait "$browser_pid"
 test "$fault_step" = 4
-compose run --rm --no-deps fixture verify
-echo 'B01/B02/B05/B07/B08/B10/B11/B13 batch: trusted HTTPS security cross-site unknown-write and cross-tab persistence passed.'
+fi
+fixture verify
+if [ "$BROWSER_SUITE" = data ]; then
+  echo 'Data browser batch: trusted HTTPS receive deduplication reconciliation payload and persistence passed.'
+else
+  echo 'B01/B02/B05/B07/B08/B10/B11/B13 batch: trusted HTTPS security cross-site unknown-write and cross-tab persistence passed.'
+fi
 # Cleanup is also an explicit success-path assertion, not just a best-effort trap.
 compose down --volumes --remove-orphans --timeout 30
 test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")"

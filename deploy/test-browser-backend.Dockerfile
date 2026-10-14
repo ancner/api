@@ -1,6 +1,7 @@
 ARG BACKEND_IMAGE
 FROM ${BACKEND_IMAGE}
 COPY ci/browser-fixture.py /browser-fixture.py
+COPY ci/data-browser-fixture.py /data-browser-fixture.py
 COPY ci/browser-resource-download.py /browser-resource-download.py
 ENTRYPOINT ["python", "/browser-fixture.py"]
 CMD ["serve"]
