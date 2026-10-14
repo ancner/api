@@ -22,6 +22,9 @@ async def record_http(settings, monkeypatch):
         actor=AsyncMock(return_value=DataActor(meta.owner_id, uuid4())),
         preflight=AsyncMock(),
         submit=AsyncMock(return_value=meta),
+        page=AsyncMock(return_value=([meta], 1)),
+        get=AsyncMock(return_value=meta),
+        payload=AsyncMock(return_value={"password": "synthetic-sensitive-value"}),
     )
 
     @asynccontextmanager
@@ -61,6 +64,56 @@ async def test_ingestion_returns_metadata_only_with_no_store_and_no_cookie(recor
     assert "synthetic-sensitive" not in response.text
     assert response.headers["cache-control"] == "no-store" and "set-cookie" not in response.headers
     service.submit.assert_awaited_once()
+
+
+async def test_query_metadata_and_explicit_original_are_separate(record_http):
+    client, service, meta = record_http
+    for path in ("", "/" + str(meta.id)):
+        response = await client.get("/api/v1/data-records" + path)
+        assert response.status_code == 200 and "synthetic-sensitive" not in response.text
+        assert response.headers["cache-control"] == "no-store"
+        assert "set-cookie" not in response.headers
+    service.payload.assert_not_awaited()
+    response = await client.get(f"/api/v1/data-records/{meta.id}/payload")
+    assert response.status_code == 200
+    assert response.json()["data"] == {"password": "synthetic-sensitive-value"}
+    assert response.headers["cache-control"] == "no-store" and "set-cookie" not in response.headers
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "page=0",
+        "page_size=101",
+        "page=1&page=2",
+        "secret=forbidden",
+        "owner_id=invalid",
+        "submission_id=" + str(uuid1()),
+        "created_from=2026-01-01",
+        "created_from=2026-01-02T00:00:00Z&created_to=2026-01-01T00:00:00Z",
+    ],
+)
+async def test_query_rejects_unknown_duplicate_and_invalid_filters(record_http, query):
+    client, service, _ = record_http
+    response = await client.get("/api/v1/data-records?" + query)
+    assert response.status_code == 422
+    assert response.json()["data"] == {"error_code": "VALIDATION_FAILED"}
+    service.page.assert_not_awaited()
+
+
+async def test_timestamp_filter_normalizes_offset_and_recovers_submission(record_http):
+    client, service, meta = record_http
+    response = await client.get(
+        "/api/v1/data-records",
+        params={
+            "submission_id": str(meta.submission_id),
+            "created_from": "2026-10-14T08:00:00+08:00",
+        },
+    )
+    assert response.status_code == 200
+    filters = service.page.await_args.args[1]
+    assert filters.submission_id == meta.submission_id
+    assert filters.created_from == datetime(2026, 10, 14, tzinfo=UTC)
 
 
 @pytest.mark.parametrize(

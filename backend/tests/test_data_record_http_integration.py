@@ -65,6 +65,16 @@ async def test_real_jwt_and_submit_only_token_reject_duplicates_without_secret_e
         repeated.status_code == 409
         and repeated.json()["data"]["error_code"] == "DATA_SUBMISSION_CONFLICT"
     )
+    record_id = first.json()["data"]["id"]
+    recovered = await client.get(
+        "/api/v1/data-records", headers=headers, params={"submission_id": body["submission_id"]}
+    )
+    assert recovered.status_code == 200 and recovered.json()["data"]["total"] == 1
+    assert recovered.json()["data"]["items"][0]["id"] == record_id
+    assert "synthetic-sensitive" not in recovered.text
+    original = await client.get(f"/api/v1/data-records/{record_id}/payload", headers=headers)
+    assert original.status_code == 200 and original.json()["data"] == body["payload"]
+    assert original.headers["cache-control"] == "no-store" and "set-cookie" not in original.headers
     ids = []
     try:
         for scope, expected in (("profile.read", 403), ("data.submit", 201)):
@@ -90,6 +100,45 @@ async def test_real_jwt_and_submit_only_token_reject_duplicates_without_secret_e
                 "set-cookie" not in response.headers
                 and response.headers["cache-control"] == "no-store"
             )
+            assert (
+                await client.get(
+                    "/api/v1/data-records", headers={"Authorization": "Bearer " + token["token"]}
+                )
+            ).status_code == 403
+        for scope, listing, payload_status in (
+            ("data.read", 200, 403),
+            ("data.payload.read", 403, 200),
+        ):
+            issued = await client.post(
+                f"/api/v1/users/{case['user']}/tokens",
+                headers=headers,
+                json={"name": "Read fixture", "scopes": [scope]},
+            )
+            assert issued.status_code == 201
+            token = issued.json()["data"]
+            ids.append(UUID(token["id"]))
+            token_headers = {"Authorization": "Bearer " + token["token"]}
+            listing_response = await client.get("/api/v1/data-records", headers=token_headers)
+            assert listing_response.status_code == listing
+            if listing == 200:
+                assert listing_response.json()["data"]["total"] == 2
+                assert "synthetic-sensitive" not in listing_response.text
+            payload_response = await client.get(
+                f"/api/v1/data-records/{record_id}/payload", headers=token_headers
+            )
+            assert payload_response.status_code == payload_status
+            assert payload_response.headers["cache-control"] == "no-store"
+            assert "set-cookie" not in payload_response.headers
+            if payload_status == 200:
+                assert payload_response.json()["data"] == body["payload"]
+            assert (
+                await client.delete(
+                    f"/api/v1/users/{case['user']}/tokens/{token['id']}", headers=headers
+                )
+            ).status_code == 200
+            assert (
+                await client.get("/api/v1/data-records", headers=token_headers)
+            ).status_code == 401
     finally:
         if ids:
             await case["redis"].delete(*(RedisTokenLimiter.key(value) for value in ids))

@@ -81,11 +81,19 @@ async def authorize(
     actor: DataActor,
     *,
     manage: bool = False,
-    action: Literal["data.type.read", "data.type.manage", "data.submit"] | None = None,
+    action: Literal[
+        "data.type.read", "data.type.manage", "data.submit", "data.read", "data.payload.read"
+    ]
+    | None = None,
 ) -> TokenUser:
-    if action not in {None, "data.type.read", "data.type.manage", "data.submit"} or (
-        manage and action not in {None, "data.type.manage"}
-    ):
+    if action not in {
+        None,
+        "data.type.read",
+        "data.type.manage",
+        "data.submit",
+        "data.read",
+        "data.payload.read",
+    } or (manage and action not in {None, "data.type.manage"}):
         raise IdentityForbidden()
     user, credential = await repo.identity(actor)
     now = datetime.now(UTC)
@@ -121,7 +129,7 @@ async def authorize(
     manage = action == "data.type.manage"
     if action not in allowed or (manage and (actor.token or user.role != "super_admin")):
         raise IdentityForbidden()
-    if manage:
+    if manage or (action == "data.payload.read" and not actor.token):
         assert isinstance(credential, TokenSession)
         checked = credential.reauthenticated_at
         if checked is None or checked > now or now - checked >= timedelta(minutes=5):
