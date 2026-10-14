@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 import pytest
 from identity_support import identity_engine  # noqa: F401 - shared pytest fixture
@@ -21,6 +22,21 @@ def pytest_configure(config: pytest.Config) -> None:
         ]
         if missing:
             raise pytest.UsageError("Missing isolated service configuration: " + ", ".join(missing))
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    report = outcome.get_result()
+    if report.failed and call.excinfo is not None:
+        terminal = item.config.pluginmanager.get_plugin("terminalreporter")
+        if terminal is not None:
+            frame = call.excinfo.traceback[-1]
+            # --tb=no remains: no exception messages, SQL, fixture values or locals.
+            terminal.write_line(
+                f"Failure location: {Path(str(frame.path)).name}:{frame.lineno + 1} "
+                f"({call.excinfo.type.__name__})"
+            )
 
 
 @pytest.fixture(autouse=True)

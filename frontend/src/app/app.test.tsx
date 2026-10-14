@@ -495,6 +495,9 @@ describe('API Token and read-only audit workspace', () => {
   ])(
     'denies audit without the complete privileged action/range contract',
     async (profile) => {
+      // Isolate authorization assertions from the first lazy module transformation.
+      // Real browser route tests continue to exercise loading the actual chunk.
+      await import('@/features/identity/audit-page');
       const { calls } = fixture({ restored: true, path: '/audit', profile });
       await screen.findByText(
         '仅有全局审计查看权限的超级管理员可查看安全审计。',

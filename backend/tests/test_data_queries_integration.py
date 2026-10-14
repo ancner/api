@@ -170,7 +170,7 @@ async def test_original_holds_shared_credential_lock_until_audit_commit(
                     await connection.execute(
                         auth_sessions.update()
                         .where(auth_sessions.c.id == actor.credential_id)
-                        .values(revoked_at=datetime.now(UTC))
+                        .values(revoked_at=datetime.now(UTC), revocation_reason="logout")
                     )
             assert getattr(error.value.orig, "sqlstate", None) == "55P03"
         finally:
@@ -181,7 +181,7 @@ async def test_original_holds_shared_credential_lock_until_audit_commit(
         await connection.execute(
             auth_sessions.update()
             .where(auth_sessions.c.id == actor.credential_id)
-            .values(revoked_at=datetime.now(UTC))
+            .values(revoked_at=datetime.now(UTC), revocation_reason="logout")
         )
     with pytest.raises(AuthenticationFailed):
         await queries.payload(actor, meta.id, "denied")
