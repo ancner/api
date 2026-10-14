@@ -5,6 +5,7 @@ import { useApplication } from '@/app/context';
 import { Button } from '@/components/ui/button';
 import { hasScope, permits, profileBoundary, profileSchema } from './profile';
 import { publicError } from './feedback';
+import { allows } from '@/features/data/permissions';
 
 export function ProtectedArea() {
   const { session, notice, busy, ending, logout } = useApplication();
@@ -143,6 +144,33 @@ export function ProtectedArea() {
                 }}
               >
                 API Token
+              </NavLink>
+            )}
+          {!required && authority && allows(authority, 'data.type.read') && (
+            <NavLink
+              to="/data-types"
+              className="nav-item"
+              aria-disabled={busy || ending}
+              onClick={(event) => {
+                if (busy || ending) event.preventDefault();
+              }}
+            >
+              数据类型
+            </NavLink>
+          )}
+          {!required &&
+            authority &&
+            (allows(authority, 'data.read') ||
+              allows(authority, 'data.submit')) && (
+              <NavLink
+                to="/data"
+                className="nav-item"
+                aria-disabled={busy || ending}
+                onClick={(event) => {
+                  if (busy || ending) event.preventDefault();
+                }}
+              >
+                数据中心
               </NavLink>
             )}
           {!required &&

@@ -1,0 +1,490 @@
+// @vitest-environment jsdom
+import { StrictMode } from 'react';
+import { MemoryRouter, useNavigate } from 'react-router';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import {
+  AxiosHeaders,
+  type AxiosAdapter,
+  type InternalAxiosRequestConfig,
+} from 'axios';
+import { App } from '@/app/app';
+import {
+  createApplicationSession,
+  type ApplicationSession,
+} from '@/app/session';
+import { createApiClient } from '@/lib/http';
+import type { Profile } from '@/features/auth/profile';
+const id = '00000000-0000-4000-8000-000000000001';
+const rid = '00000000-0000-4000-8000-000000000002';
+const tid = '00000000-0000-4000-8000-000000000003';
+const other = '00000000-0000-4000-8000-000000000004';
+const profile: Profile = {
+  id,
+  role: 'user',
+  principal_type: 'human',
+  must_change_password: false,
+  actions: [
+    'profile.read',
+    'data.type.read',
+    'data.read',
+    'data.submit',
+    'data.payload.read',
+  ],
+  ranges: {
+    'profile.read': ['self'],
+    'data.type.read': ['all'],
+    'data.read': ['self'],
+    'data.submit': ['self'],
+    'data.payload.read': ['self'],
+  },
+};
+const row = {
+  id: rid,
+  type_id: tid,
+  owner_id: id,
+  submission_id: rid,
+  created_at: '2026-10-14T00:00:00Z',
+  projection: {},
+};
+const dtype = {
+  id: tid,
+  code: 'dataset',
+  name: 'Data type',
+  status: 'draft',
+  revision: 1,
+  created_at: row.created_at,
+  updated_at: row.created_at,
+  frozen_at: null,
+  definition: {
+    mode: 'content',
+    scope: 'owner',
+    canonical_version: 'jcs-1',
+    pointers: [],
+    fields: [],
+    projections: [],
+  },
+};
+type Reply = { status: number; data: unknown };
+const ok = (data: unknown): Reply => ({ status: 200, data });
+const apps: ApplicationSession[] = [];
+beforeAll(async () => {
+  await Promise.all([
+    import('./records-page'),
+    import('./record-page'),
+    import('./types-page'),
+  ]);
+});
+afterEach(() => {
+  cleanup();
+  for (const app of apps.splice(0)) {
+    app.session.clear();
+    app.queries.clear();
+  }
+});
+function NavigationProbe() {
+  const navigate = useNavigate();
+  return (
+    <button onClick={() => navigate(`/data/${other}`)}>测试切换记录</button>
+  );
+}
+function fixture(path = '/data', authority = profile) {
+  const calls: InternalAxiosRequestConfig[] = [];
+  const handlers = new Map<string, () => Reply | Promise<Reply>>();
+  const adapter: AxiosAdapter = async (config) => {
+    calls.push(config);
+    const custom = handlers.get(`${config.method} ${config.url}`);
+    let reply: Reply;
+    if (custom) reply = await custom();
+    else if (config.url === '/auth/context')
+      reply = ok({ csrf_token: 'synthetic-csrf', expires_in: 300 });
+    else if (config.url === '/auth/refresh')
+      reply = ok({
+        access_token: 'synthetic-jwt',
+        token_type: 'Bearer',
+        expires_in: 600,
+        must_change_password: false,
+      });
+    else if (config.url === '/me') reply = ok(authority);
+    else if (config.url === '/data-records')
+      reply = ok({ items: [row], total: 1, page: 1, page_size: 20 });
+    else if (config.url === `/data-records/${rid}`) reply = ok(row);
+    else if (config.url === `/data-records/${other}`)
+      reply = ok({ ...row, id: other });
+    else if (config.url === '/data-types')
+      reply = ok({ items: [dtype], total: 1, page: 1, page_size: 20 });
+    else reply = ok({});
+    return {
+      status: reply.status,
+      statusText: '',
+      headers: new AxiosHeaders(),
+      config,
+      data: { code: reply.status, message: 'synthetic', data: reply.data },
+    };
+  };
+  const application = createApplicationSession(createApiClient(adapter), {
+    run: (_signal, operation) => operation(),
+  });
+  apps.push(application);
+  render(
+    <StrictMode>
+      <MemoryRouter initialEntries={[path]}>
+        <App application={application} />
+        <NavigationProbe />
+      </MemoryRouter>
+    </StrictMode>,
+  );
+  return { calls, handlers, application, user: userEvent.setup() };
+}
+describe('data workspace', () => {
+  it('denies direct data route without action and does not request metadata', async () => {
+    const { calls } = fixture('/data', {
+      ...profile,
+      actions: ['profile.read'],
+    });
+    await screen.findByText('当前账号没有数据查看或接收权限。');
+    expect(calls.some((v) => v.url?.startsWith('/data-records'))).toBe(false);
+    expect(screen.queryByRole('link', { name: '数据中心' })).toBeNull();
+  });
+  it('reads only metadata by default and clears original DOM/cache/storage on hiding', async () => {
+    const { calls, handlers, application, user } = fixture(`/data/${rid}`);
+    handlers.set(`get /data-records/${rid}/payload`, () =>
+      ok({ password: 'synthetic-data-secret' }),
+    );
+    await screen.findByRole('button', { name: '查看数据原文' });
+    expect(calls.some((v) => v.url?.endsWith('/payload'))).toBe(false);
+    await user.click(screen.getByRole('button', { name: '查看数据原文' }));
+    await screen.findByLabelText('数据原文');
+    expect(screen.getByLabelText('数据原文').textContent).toContain(
+      'synthetic-data-secret',
+    );
+    expect(
+      JSON.stringify(
+        application.queries
+          .getQueryCache()
+          .getAll()
+          .map((v) => v.state.data),
+      ),
+    ).not.toContain('synthetic-data-secret');
+    expect(application.queries.getMutationCache().getAll()).toHaveLength(0);
+    expect(
+      JSON.stringify({ ...localStorage, ...sessionStorage }),
+    ).not.toContain('synthetic-data-secret');
+    await user.click(screen.getByRole('button', { name: '隐藏并清除原文' }));
+    expect(screen.queryByLabelText('数据原文')).toBeNull();
+    expect(document.body.textContent).not.toContain('synthetic-data-secret');
+    await user.click(screen.getByRole('button', { name: '查看数据原文' }));
+    await screen.findByLabelText('数据原文');
+    expect(calls.filter((v) => v.url?.endsWith('/payload'))).toHaveLength(2);
+  });
+  it('does not offer foreign originals to an administrator', async () => {
+    const admin = {
+      ...profile,
+      role: 'admin' as const,
+      ranges: { ...profile.ranges, 'data.read': ['all' as const] },
+    };
+    const { handlers, calls } = fixture(`/data/${rid}`, admin);
+    handlers.set(`get /data-records/${rid}`, () =>
+      ok({ ...row, owner_id: other }),
+    );
+    await screen.findByText(`提交者：${other}`);
+    expect(screen.queryByRole('button', { name: '查看数据原文' })).toBeNull();
+    expect(calls.some((v) => v.url?.endsWith('/payload'))).toBe(false);
+  });
+  it('discards a late original after navigating to another record', async () => {
+    const { handlers, user } = fixture(`/data/${rid}`);
+    let release!: (value: Reply) => void;
+    handlers.set(
+      `get /data-records/${rid}/payload`,
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    await user.click(
+      await screen.findByRole('button', { name: '查看数据原文' }),
+    );
+    await waitFor(() => expect(release).toBeTypeOf('function'));
+    await user.click(screen.getByRole('button', { name: '测试切换记录' }));
+    await screen.findByText(`记录编号：${other}`);
+    await act(async () => {
+      release(ok({ password: 'late-synthetic-secret' }));
+    });
+    expect(document.body.textContent).not.toContain('late-synthetic-secret');
+    expect(screen.queryByLabelText('数据原文')).toBeNull();
+  });
+  it('clears input on unknown write, performs no replay and recovers own submission', async () => {
+    const { calls, handlers, user } = fixture();
+    handlers.set('post /data-records', () => {
+      throw new Error('synthetic network interruption');
+    });
+    await screen.findByLabelText('类型编号');
+    const submission = (
+      screen.getByLabelText('提交编号（请保留用于核对）') as HTMLInputElement
+    ).value;
+    await user.type(screen.getByLabelText('类型编号'), tid);
+    // Paste-sized input avoids interpreting JSON braces as keyboard commands.
+    await user.click(screen.getByLabelText('数据内容（JSON对象）'));
+    await user.paste('{"password":"synthetic-submit-secret"}');
+    await user.click(screen.getByRole('button', { name: '提交数据' }));
+    await screen.findByRole('button', { name: '核对提交结果' });
+    expect(screen.queryByLabelText('数据内容（JSON对象）')).toBeNull();
+    expect(
+      calls.filter((v) => v.method === 'post' && v.url === '/data-records'),
+    ).toHaveLength(1);
+    handlers.set('get /data-records', () =>
+      ok({
+        items: [{ ...row, submission_id: submission }],
+        total: 1,
+        page: 1,
+        page_size: 20,
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: '核对提交结果' }));
+    await screen.findByText('已找到该提交编号对应的记录。');
+    const query = calls
+      .filter((v) => v.method === 'get' && v.url === '/data-records')
+      .find(
+        (v) =>
+          (v.params as Record<string, string>).submission_id === submission,
+      );
+    expect(query?.params).toMatchObject({
+      owner_id: id,
+      submission_id: submission,
+    });
+    expect(document.body.textContent).not.toContain('synthetic-submit-secret');
+    expect(
+      calls.filter((v) => v.method === 'post' && v.url === '/data-records'),
+    ).toHaveLength(1);
+  });
+  it('keeps readonly type catalog and requires explicit confirmation for configuration', async () => {
+    const { calls } = fixture('/data-types');
+    await screen.findByRole('button', { name: 'Data type · draft · 版本1' });
+    expect(screen.queryByRole('button', { name: '创建草稿' })).toBeNull();
+    expect(
+      calls.some((v) => v.method === 'post' && v.url === '/data-types'),
+    ).toBe(false);
+  });
+});
+
+it('clears pending submit input and prevents duplicate POST or implicit metadata read', async () => {
+  const { calls, handlers, user } = fixture('/data', {
+    ...profile,
+    actions: ['profile.read', 'data.submit'],
+  });
+  let release!: (value: Reply) => void;
+  handlers.set(
+    'post /data-records',
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  await screen.findByLabelText('类型编号');
+  const submission = (
+    screen.getByLabelText('提交编号（请保留用于核对）') as HTMLInputElement
+  ).value;
+  await user.type(screen.getByLabelText('类型编号'), tid);
+  await user.click(screen.getByLabelText('数据内容（JSON对象）'));
+  await user.paste('{"password":"pending-sensitive"}');
+  await user.dblClick(screen.getByRole('button', { name: '提交数据' }));
+  await waitFor(() => expect(release).toBeTypeOf('function'));
+  expect(
+    (screen.getByLabelText('数据内容（JSON对象）') as HTMLTextAreaElement)
+      .value,
+  ).toBe('');
+  expect(
+    calls.filter((v) => v.method === 'post' && v.url === '/data-records'),
+  ).toHaveLength(1);
+  await act(async () =>
+    release({ status: 201, data: { ...row, submission_id: submission } }),
+  );
+  await screen.findByText('数据已接收，未执行数据领取。');
+  expect(
+    calls.some((v) => v.method === 'get' && v.url === '/data-records'),
+  ).toBe(false);
+});
+it('reports duplicate rejection without marking it as stored or issuing another write', async () => {
+  const { calls, handlers, user } = fixture();
+  handlers.set('post /data-records', () => ({
+    status: 409,
+    data: { error_code: 'DATA_DUPLICATE' },
+  }));
+  await user.type(await screen.findByLabelText('类型编号'), tid);
+  await user.click(screen.getByLabelText('数据内容（JSON对象）'));
+  await user.paste('{"account":"duplicate"}');
+  await user.click(screen.getByRole('button', { name: '提交数据' }));
+  await screen.findByText('重复数据已拒绝，未覆盖或领取已有记录。');
+  expect(screen.queryByText('数据已接收，未执行数据领取。')).toBeNull();
+  expect(
+    calls.filter((v) => v.method === 'post' && v.url === '/data-records'),
+  ).toHaveLength(1);
+});
+it('requires explicit type confirmation and sends expected revision for activation', async () => {
+  const superProfile = {
+    ...profile,
+    role: 'super_admin' as const,
+    actions: [...profile.actions, 'data.type.manage'],
+    ranges: { ...profile.ranges, 'data.type.manage': ['all' as const] },
+  };
+  const { handlers, calls, user } = fixture('/data-types', superProfile);
+  handlers.set(`put /data-types/${tid}/status`, () =>
+    ok({ ...dtype, status: 'active', revision: 2, frozen_at: row.created_at }),
+  );
+  await user.click(
+    await screen.findByRole('button', { name: 'Data type · draft · 版本1' }),
+  );
+  expect(
+    (
+      screen.getByRole('button', {
+        name: '激活并冻结类型',
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+  await user.click(
+    screen.getByLabelText('确认当前版本、去重范围和本次状态变更影响'),
+  );
+  await user.click(screen.getByRole('button', { name: '激活并冻结类型' }));
+  await waitFor(() => expect(calls.some((v) => v.method === 'put')).toBe(true));
+  const call = calls.find((v) => v.method === 'put');
+  expect(JSON.parse(call?.data as string)).toEqual({
+    expected_revision: 1,
+    status: 'active',
+  });
+});
+it('does not place invalid filter text in API query URLs', async () => {
+  const { calls, user } = fixture();
+  await user.type(
+    await screen.findByLabelText('核对提交编号'),
+    'invalid-sensitive-filter',
+  );
+  const count = calls.filter((v) => v.url === '/data-records').length;
+  await user.click(screen.getByRole('button', { name: '查询记录' }));
+  await screen.findByText('编号或时间格式有误；时间须含时区，结束须晚于开始。');
+  expect(calls.filter((v) => v.url === '/data-records')).toHaveLength(count);
+});
+it('clears original and old authority metadata after known permission change', async () => {
+  const { handlers, application, user } = fixture(`/data/${rid}`);
+  handlers.set(`get /data-records/${rid}/payload`, () =>
+    ok({ password: 'authority-sensitive' }),
+  );
+  await user.click(await screen.findByRole('button', { name: '查看数据原文' }));
+  await screen.findByLabelText('数据原文');
+  handlers.set('get /me', () => ok({ ...profile, actions: ['profile.read'] }));
+  await user.click(screen.getByRole('button', { name: '更新权限' }));
+  await screen.findByText('无效记录编号或没有数据查看权限。');
+  expect(document.body.textContent).not.toContain('authority-sensitive');
+  await waitFor(() =>
+    expect(
+      application.queries
+        .getQueryCache()
+        .getAll()
+        .filter((v) => v.queryKey[0] === 'data' && v.state.data !== undefined),
+    ).toHaveLength(0),
+  );
+});
+it('never selects sensitive data scopes by default in the token form', async () => {
+  const tokenProfile = {
+    ...profile,
+    actions: [...profile.actions, 'token.read', 'token.issue'],
+    ranges: {
+      ...profile.ranges,
+      'token.read': ['self' as const],
+      'token.issue': ['self' as const],
+    },
+  };
+  const { handlers, user } = fixture('/tokens', tokenProfile);
+  handlers.set(`get /users/${id}/tokens`, () =>
+    ok({ items: [], total: 0, page: 1, page_size: 20 }),
+  );
+  await user.click(await screen.findByRole('button', { name: '签发 Token' }));
+  for (const checkbox of screen.getAllByRole('checkbox'))
+    expect((checkbox as HTMLInputElement).checked).toBe(false);
+  expect(screen.getByLabelText('读取自身数据原文（敏感内容）')).toBeDefined();
+});
+
+it('clears displayed original immediately while server logout is still pending', async () => {
+  const { handlers, application, user } = fixture(`/data/${rid}`);
+  handlers.set(`get /data-records/${rid}/payload`, () =>
+    ok({ password: 'logout-sensitive' }),
+  );
+  let release!: (value: Reply) => void;
+  handlers.set(
+    'post /auth/logout',
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  await user.click(await screen.findByRole('button', { name: '查看数据原文' }));
+  await screen.findByLabelText('数据原文');
+  await user.click(screen.getByRole('button', { name: '退出登录' }));
+  await waitFor(() =>
+    expect(document.body.textContent).not.toContain('logout-sensitive'),
+  );
+  expect(screen.queryByLabelText('数据原文')).toBeNull();
+  expect(
+    application.queries
+      .getQueryCache()
+      .getAll()
+      .some((v) => v.queryKey[0] === 'data' && v.state.data !== undefined),
+  ).toBe(false);
+  await waitFor(() => expect(release).toBeTypeOf('function'));
+  await act(async () => release(ok({})));
+});
+it('does not replay an unknown submission when lookup finds no record yet', async () => {
+  const { calls, handlers, user } = fixture();
+  handlers.set('post /data-records', () => {
+    throw new Error('synthetic response loss');
+  });
+  await user.type(await screen.findByLabelText('类型编号'), tid);
+  await user.click(screen.getByLabelText('数据内容（JSON对象）'));
+  await user.paste('{"password":"unknown-sensitive"}');
+  await user.click(screen.getByRole('button', { name: '提交数据' }));
+  await screen.findByRole('button', { name: '核对提交结果' });
+  handlers.set('get /data-records', () =>
+    ok({ items: [], total: 0, page: 1, page_size: 20 }),
+  );
+  await user.click(screen.getByRole('button', { name: '核对提交结果' }));
+  await screen.findByText(
+    '暂未查到记录；旧请求仍可能稍后提交，请稍后再次核对，不要自动重发。',
+  );
+  expect(
+    calls.filter((v) => v.method === 'post' && v.url === '/data-records'),
+  ).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: '提交数据' })).toBeNull();
+});
+
+it('creates draft only after explicit confirmation and preserves raw definition request', async () => {
+  const superProfile = {
+    ...profile,
+    role: 'super_admin' as const,
+    actions: [...profile.actions, 'data.type.manage'],
+    ranges: { ...profile.ranges, 'data.type.manage': ['all' as const] },
+  };
+  const { handlers, calls, user } = fixture('/data-types', superProfile);
+  handlers.set('post /data-types', () => ({ status: 201, data: dtype }));
+  await user.type(await screen.findByLabelText('类型代码'), 'dataset');
+  await user.type(screen.getByLabelText('类型名称'), 'Data type');
+  await user.click(screen.getByLabelText('类型定义（JSON对象）'));
+  await user.paste('{"mode":"content","scope":"owner"}');
+  await user.click(screen.getByRole('button', { name: '创建草稿' }));
+  await screen.findByText('请确认去重范围及冻结规则');
+  expect(
+    calls.some((v) => v.method === 'post' && v.url === '/data-types'),
+  ).toBe(false);
+  await user.click(
+    screen.getByLabelText(
+      '已确认去重范围及激活后冻结；type范围跨提交者拒重可能透露数据已存在',
+    ),
+  );
+  await user.click(screen.getByRole('button', { name: '创建草稿' }));
+  await screen.findByText(`草稿已创建：${tid}`);
+  const request = calls.find(
+    (v) => v.method === 'post' && v.url === '/data-types',
+  );
+  expect(request?.data).toBe(
+    '{"code":"dataset","name":"Data type","definition":{"mode":"content","scope":"owner"}}',
+  );
+});

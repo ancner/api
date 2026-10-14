@@ -8,7 +8,7 @@ import { Field } from '@/components/field';
 import { ApiError } from '@/lib/http';
 import { uncertainWrite } from '@/features/auth/feedback';
 import { useSecretOperation } from '@/features/auth/use-secret-operation';
-import { issuedTokenSchema, tokenForm } from './token-contracts';
+import { issuedTokenSchema, tokenForm, tokenScopes } from './token-contracts';
 
 export function IssueToken({
   owner,
@@ -164,14 +164,19 @@ export function IssueToken({
         />
         <fieldset className="space-y-3" disabled={operation.pending}>
           <legend className="mb-3 text-sm font-medium">最小访问权限</legend>
-          <label className="flex items-center gap-3 text-sm">
-            <input
-              type="checkbox"
-              value="profile.read"
-              {...form.register('scopes')}
-            />
-            读取自身资料
-          </label>
+          {Object.entries(tokenScopes).map(([scope, label]) => (
+            <label key={scope} className="flex items-center gap-3 text-sm">
+              <input
+                type="checkbox"
+                value={scope}
+                {...form.register('scopes')}
+              />
+              {label}
+            </label>
+          ))}
+          <p className="text-xs text-muted-foreground">
+            提交结果核对需同时选择提交与元信息查询；原文读取独立授权，所有数据范围仅限自身。
+          </p>
           {form.formState.errors.scopes && (
             <p role="alert">{form.formState.errors.scopes.message}</p>
           )}

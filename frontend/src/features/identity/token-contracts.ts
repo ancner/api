@@ -23,8 +23,14 @@ export const issuedTokenSchema = tokenSchema
   })
   .refine((value) => value.token.split('.')[1] === value.id);
 
-// ADR-016's current machine-allowed catalog has only profile.read.
-// New data permissions require an approved backend contract first.
+// ADR-022 scopes are explicit grants, never implicit upgrades of existing tokens.
+export const tokenScopes = {
+  'profile.read': '读取自身资料',
+  'data.type.read': '读取安全数据类型目录',
+  'data.submit': '提交自身数据',
+  'data.read': '查询自身数据元信息',
+  'data.payload.read': '读取自身数据原文（敏感内容）',
+} as const;
 export const tokenForm = z.object({
   name: z
     .string()
@@ -38,9 +44,18 @@ export const tokenForm = z.object({
     .min(1, '有效期至少1天')
     .max(90, '有效期最多90天'),
   scopes: z
-    .array(z.literal('profile.read'))
+    .array(
+      z.enum([
+        'profile.read',
+        'data.type.read',
+        'data.submit',
+        'data.read',
+        'data.payload.read',
+      ]),
+    )
     .min(1, '请明确选择最小访问权限')
-    .max(1),
+    .max(5)
+    .refine((values) => new Set(values).size === values.length, '权限不得重复'),
 });
 export const auditPageSchema = z.object({
   items: z

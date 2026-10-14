@@ -36,6 +36,15 @@ const UserTokensPage = lazy(async () => ({
 const AuditPage = lazy(async () => ({
   default: (await import('@/features/identity/audit-page')).AuditPage,
 }));
+const TypesPage = lazy(async () => ({
+  default: (await import('@/features/data/types-page')).TypesPage,
+}));
+const RecordsPage = lazy(async () => ({
+  default: (await import('@/features/data/records-page')).RecordsPage,
+}));
+const RecordPage = lazy(async () => ({
+  default: (await import('@/features/data/record-page')).RecordPage,
+}));
 
 function ApplicationRoutes() {
   const { ready } = useApplication();
@@ -60,6 +69,9 @@ function ApplicationRoutes() {
         <Route path="/tokens" element={<TokensPage />} />
         <Route path="/users/:id/tokens" element={<UserTokensPage />} />
         <Route path="/audit" element={<AuditPage />} />
+        <Route path="/data-types" element={<TypesPage />} />
+        <Route path="/data" element={<RecordsPage />} />
+        <Route path="/data/:id" element={<RecordPage />} />
         <Route path="*" element={<Navigate to="/account" replace />} />
       </Route>
     </Routes>
