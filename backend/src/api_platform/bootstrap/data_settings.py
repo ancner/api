@@ -12,6 +12,7 @@ class DataSettings(BaseSettings):
         env_prefix="API_DATA_", env_file=None, extra="ignore", hide_input_in_errors=True
     )
     enabled: bool = False
+    claims_enabled: bool = False
     encryption_keys: SecretStr | None = None
     active_encryption_key_id: str | None = None
     dedup_keys: SecretStr | None = None

@@ -19,7 +19,7 @@ from api_platform.application.data_crypto import (
     EncryptedPayload,
     PayloadContext,
 )
-from api_platform.domain.data_rules import Canonicalizer, DataPolicy, Json
+from api_platform.domain.data_rules import Canonicalizer, DataPolicy, Json, validate_payload
 
 
 def _key_id(value: str) -> None:
@@ -129,6 +129,25 @@ class AeadDataProtector:
         }
         return hmac.digest(
             self._keys.key("dedup", key_id), self._canonicalizer.encode(document), "sha256"
+        )
+
+    def distribution_fingerprint(
+        self, policy: DataPolicy, payload: dict[str, Json], type_id: UUID, key_id: str
+    ) -> bytes:
+        validate_payload(payload)
+        if len(self._canonicalizer.encode(payload)) > 65536:
+            raise DataUnavailableError()
+        document: dict[str, Json] = {
+            "canonical_version": policy.canonical_version,
+            "identity": policy.identity(payload),
+            "mode": policy.mode,
+            "type_id": str(type_id),
+        }
+        encoded = self._canonicalizer.encode(document)
+        if len(encoded) > 65536:
+            raise DataUnavailableError()
+        return hmac.digest(
+            self._keys.key("dedup", key_id), b"api-data-claim-dedup-v1\x00" + encoded, "sha256"
         )
 
     def _aad(self, context: PayloadContext) -> bytes:

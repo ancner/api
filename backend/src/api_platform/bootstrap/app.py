@@ -6,6 +6,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
 from fastapi import FastAPI
 
+from api_platform.application.data_crypto import DataUnavailableError
 from api_platform.bootstrap.auth_operations import ComposedAuthOperations
 from api_platform.bootstrap.auth_resources import open_app_resources
 from api_platform.bootstrap.data_operations import ComposedDataTypeOperations
@@ -30,6 +31,10 @@ def create_app(
     settings: Settings | None = None, *, resource_factory: ResourceFactory = open_app_resources
 ) -> FastAPI:
     config = settings if settings is not None else Settings()
+    data_config = DataSettings()
+    if data_config.claims_enabled:
+        # Foundation batch has no composed publication/claim services yet; fail closed.
+        raise DataUnavailableError()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -67,7 +72,7 @@ def create_app(
     app.include_router(identity_router)
     app.include_router(users_router)
     app.include_router(management_router)
-    if DataSettings().enabled:
+    if data_config.enabled:
         app.include_router(data_types_router)
         app.include_router(data_records_router)
     return app

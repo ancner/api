@@ -88,6 +88,7 @@ data_records = sa.Table(
         ondelete="RESTRICT",
     ),
     sa.UniqueConstraint("owner_id", "submission_id", name="uq_data_records_submission"),
+    sa.UniqueConstraint("id", "type_id", name="uq_data_records_id_type"),
     sa.UniqueConstraint("type_id", "fingerprint", name="uq_data_records_fingerprint"),
     sa.UniqueConstraint("encryption_key_id", "nonce", name="uq_data_records_nonce"),
     sa.CheckConstraint("octet_length(fingerprint) = 32", name="fingerprint_length"),

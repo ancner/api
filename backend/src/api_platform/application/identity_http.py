@@ -8,6 +8,7 @@ from api_platform.application.identity_management import AuditMetadata
 from api_platform.application.identity_self_service import SessionMetadata
 from api_platform.application.identity_tokens import ActorReference, IssuedToken, TokenMetadata
 from api_platform.application.identity_users import CreatedUser, UserMetadata
+from api_platform.domain.claim_rules import CLAIM_ACTIONS
 
 
 class IdentityOperations(AuthOperations, Protocol):
@@ -106,7 +107,12 @@ def profile_summary(
     *,
     machine: bool,
     temporary: bool = False,
+    claims_enabled: bool = False,
 ) -> dict[str, object]:
+    if not claims_enabled:
+        permissions -= CLAIM_ACTIONS
+    elif machine or role != "super_admin":
+        permissions -= frozenset({"data.publish.manage"})
     if temporary:
         permissions &= frozenset({"profile.read", "profile.password.change", "session.revoke"})
     ranges: dict[str, list[str]] = {}
@@ -117,7 +123,7 @@ def profile_summary(
         if not machine and not temporary:
             if action in {"token.read", "token.issue"} and role in {"admin", "super_admin"}:
                 scope = ["self", "machine"]
-            elif action == "data.type.manage" and role == "super_admin":
+            elif action in {"data.type.manage", "data.publish.manage"} and role == "super_admin":
                 scope = ["all"]
             elif (action == "data.read" and role in {"admin", "super_admin"}) or (
                 action == "data.payload.read" and role == "super_admin"
