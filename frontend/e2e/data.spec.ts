@@ -6,6 +6,7 @@ test('B17-DATA encrypted receive reject reconcile and clear', async ({
   page,
 }) => {
   test.setTimeout(180_000);
+  page.setDefaultTimeout(15_000);
   const phase = (description: string) => {
     test.info().annotations.length = 0;
     test.info().annotations.push({ type: 'phase', description });
@@ -299,7 +300,12 @@ test('B17-DATA encrypted receive reject reconcile and clear', async ({
   await page.getByRole('button', { name: '查看数据原文', exact: true }).click();
   await expect(page.getByLabel('数据原文', { exact: true })).toBeVisible();
   phase('data-logout');
+  const logoutResponse = response('/auth/logout', 'POST');
   await page.getByRole('button', { name: '退出登录', exact: true }).click();
+  await clearSecrets(page);
+  const loggedOut = await logoutResponse;
+  expect(loggedOut.status()).toBe(200);
+  await loggedOut.finished();
   await expect(
     page.getByRole('button', { name: '登录', exact: true }),
   ).toBeVisible();
@@ -311,6 +317,7 @@ test('B18-MATRIX real owner boundaries machine scopes and role reduction', async
   browser,
 }) => {
   let page = rootPage;
+  page.setDefaultTimeout(15_000);
   const memberContext = await browser.newContext({
     baseURL: 'https://api.test:8443',
     ignoreHTTPSErrors: false,
@@ -332,7 +339,10 @@ test('B18-MATRIX real owner boundaries machine scopes and role reduction', async
       readFileSync('/credentials/data.json', 'utf8'),
     ).secret;
     async function login(member: { username: string; password: string }) {
-      await page.goto('/login');
+      if (new URL(page.url()).pathname !== '/login') await page.goto('/login');
+      await expect(
+        page.getByRole('button', { name: '登录', exact: true }),
+      ).toBeEnabled();
       await page.getByLabel('账号', { exact: true }).fill(member.username);
       await page.getByLabel('密码', { exact: true }).fill(member.password);
       const received = page.waitForResponse(
@@ -362,6 +372,7 @@ test('B18-MATRIX real owner boundaries machine scopes and role reduction', async
       return page.evaluate(
         async ({ access, path, method, body }) => {
           const response = await fetch(`/api/v1${path}`, {
+            signal: AbortSignal.timeout(15_000),
             method,
             headers: {
               Authorization: `Bearer ${access}`,
@@ -377,7 +388,16 @@ test('B18-MATRIX real owner boundaries machine scopes and role reduction', async
       );
     }
     async function logout() {
+      const response = page.waitForResponse(
+        (item) =>
+          item.url().endsWith('/auth/logout') &&
+          item.request().method() === 'POST',
+        { timeout: 15_000 },
+      );
       await page.getByRole('button', { name: '退出登录', exact: true }).click();
+      const result = await response;
+      expect(result.status()).toBe(200);
+      await result.finished();
       await expect(
         page.getByRole('button', { name: '登录', exact: true }),
       ).toBeVisible();
@@ -511,6 +531,7 @@ test('B18-MATRIX real owner boundaries machine scopes and role reduction', async
       401,
     );
     page = await memberContext.newPage();
+    page.setDefaultTimeout(15_000);
 
     phase('data-member');
     const member = members.user!;
@@ -569,9 +590,11 @@ test('B18-MATRIX real owner boundaries machine scopes and role reduction', async
     phase('data-admin');
     const admin = members.admin!;
     const adminAccess = await login(admin);
+    phase('data-admin-submit');
     const adminResult = await submit(adminAccess);
     expect(adminResult.status).toBe(201);
     const adminRecord: string = adminResult.body.data.id;
+    phase('data-admin-scope');
     expect(
       (await http(adminAccess, `/data-records?type_id=${typeId}`)).body.data
         .total,
@@ -579,10 +602,12 @@ test('B18-MATRIX real owner boundaries machine scopes and role reduction', async
     expect(
       (await http(adminAccess, `/data-records/${memberRecord}`)).status,
     ).toBe(200);
+    phase('data-admin-proof');
     await reauth(admin.password);
     expect(
       (await http(adminAccess, `/data-records/${memberRecord}/payload`)).status,
     ).toBe(404);
+    phase('data-admin-foreign');
     await page.getByRole('link', { name: '数据中心', exact: true }).click();
     await page.getByRole('link', { name: memberRecord, exact: true }).click();
     await expect(
@@ -592,6 +617,7 @@ test('B18-MATRIX real owner boundaries machine scopes and role reduction', async
       page.getByRole('button', { name: '查看数据原文', exact: true }),
     ).toHaveCount(0);
     await page.getByRole('link', { name: '返回数据中心', exact: true }).click();
+    phase('data-admin-own');
     await page.getByRole('link', { name: adminRecord, exact: true }).click();
     await page
       .getByRole('button', { name: '查看数据原文', exact: true })
