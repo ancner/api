@@ -13,6 +13,7 @@ P4-04B 的数据开启 HTTPS、B17/B18、最终 SQL、秘密清理以及全部�
 | 类型定义、冻结与并发版本 | `backend/tests/test_data_definition.py`、`test_data_types_integration.py`、B17 | 非法定义拒绝；激活后不可改；版本竞争一胜；暂停阻止新写但不隐含禁止旧读 |
 | 接收、拒重与未知结果 | `test_data_records_integration.py`、`test_data_record_http_integration.py`、B17 | owner/type 与 submission 约束独立；并发仅一记录/成功审计；响应丢失只按自身编号核对，零自动重发 |
 | 事务和当前权限 | `test_data_records_integration.py`、`test_data_queries_integration.py` | 权限/状态变化、审计失败、凭据撤销和共享锁竞争实际拒绝或回滚，不泄露未提交/未审计结果 |
+| 数据事务死锁 | `test_real_deadlock_rolls_back_losing_record_and_audit_without_replay` | 隔离库两条真实写入在审计后注入反向行锁形成40P01；不预设死锁受害者，失败事务记录/审计一起回滚、零自动重发，幸存事务一致；原编号显式恢复后最终两记录/两审计。必须实际运行，收集或模拟异常不能代替 |
 | 查询、范围与分页 | `test_data_queries_integration.py`、`test_data_records_http.py`、B18 | count/items 同语句与范围；稳定分页与时间过滤；self 不访问他人，管理员元数据 all 不等于他人原文权限 |
 | 权限声明与执行一致 | `test_identity_http.py`、`test_data_record_http_integration.py`、管理员列表组件回归、B18 | `/me` 声明须与当前角色和凭据的实际数据边界一致；不得把人类特权范围赋给 API Token，不得因范围声明生成未授予动作；角色缩减后同步收窄 |
 | 加密与密钥绑定 | `test_data_foundation.py`、`test_data_persistence.py`、`test_data_queries_integration.py`、最终 SQL | 密文认证/AAD/缺键失败拒绝；新加密键不破坏旧读；原类型去重键固定；同 ID 误换/跨 ID 别名拒绝；启动不自动注册 |

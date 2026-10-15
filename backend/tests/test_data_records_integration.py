@@ -18,17 +18,95 @@ from api_platform.application.data_crypto import (
     EncryptedPayload,
     PayloadContext,
 )
-from api_platform.application.data_records import DataConflict, RecordService
+from api_platform.application.data_records import DataConflict, RecordMetadata, RecordService
 from api_platform.application.data_types import DataActor
 from api_platform.application.identity_sessions import AuthenticationFailed
+from api_platform.bootstrap.data_operations import available
 from api_platform.domain.data_rules import DataPolicy, ProjectionRule
 from api_platform.infrastructure.data_crypto import AeadDataProtector
 from api_platform.infrastructure.data_json import JcsCanonicalizer
 from api_platform.infrastructure.data_records import SqlRecordRepository, SqlRecordWork
-from api_platform.infrastructure.data_schema import data_records
+from api_platform.infrastructure.data_schema import data_records, data_types
 from api_platform.infrastructure.identity_schema import auth_sessions, security_audit_events, users
 
 pytestmark = pytest.mark.integration
+
+
+async def test_real_deadlock_rolls_back_losing_record_and_audit_without_replay(
+    type_case, record_service, identity_engine
+):
+    _, actor, _ = type_case
+    types = [await activate(type_case), await activate(type_case)]
+    submissions = {value.id: uuid4() for value in types}
+    other = {types[0].id: types[1].id, types[1].id: types[0].id}
+    entered = set()
+    ready = asyncio.Event()
+    original = SqlRecordRepository.audit
+
+    async def crossed_lock(self, metadata, principal, request_id):
+        # Both real writes and audits exist provisionally before fault injection.
+        # Production never takes this reversed extra lock; only this disposable test does.
+        await original(self, metadata, principal, request_id)
+        assert metadata.type_id not in entered  # No automatic service replay.
+        entered.add(metadata.type_id)
+        if len(entered) == 2:
+            ready.set()
+        await asyncio.wait_for(ready.wait(), 5)
+        await self._work.session.execute(
+            sa.select(data_types.c.id)
+            .where(data_types.c.id == other[metadata.type_id])
+            .with_for_update()
+        )
+
+    with patch.object(SqlRecordRepository, "audit", crossed_lock):
+        results = await asyncio.wait_for(
+            asyncio.gather(
+                *(
+                    available(
+                        record_service.submit(
+                            actor, value.id, submissions[value.id], {"account": "deadlock"}, "race"
+                        )
+                    )
+                    for value in types
+                ),
+                return_exceptions=True,
+            ),
+            8,
+        )
+    winners = [result for result in results if isinstance(result, RecordMetadata)]
+    failures = [result for result in results if isinstance(result, DataUnavailableError)]
+    assert len(winners) == len(failures) == 1
+    # PostgreSQL chooses the victim; the test must not depend on task scheduling.
+    original_error = failures[0].__context__
+    assert getattr(getattr(original_error, "orig", None), "sqlstate", None) == "40P01"
+    assert str(failures[0]) == "Data protection unavailable"
+    assert len(entered) == 2
+    async with identity_engine.connect() as connection:
+        assert (await connection.scalars(sa.select(data_records.c.id))).all() == [winners[0].id]
+        audits = (
+            await connection.execute(
+                sa.select(security_audit_events.c.target_id, security_audit_events.c.outcome).where(
+                    security_audit_events.c.action == "data.submit"
+                )
+            )
+        ).all()
+        assert audits == [(winners[0].id, "success")]
+    # Explicit caller recovery with the original submission ID succeeds only after rollback.
+    loser = next(value for value in types if value.id != winners[0].type_id)
+    recovered = await record_service.submit(
+        actor, loser.id, submissions[loser.id], {"account": "deadlock"}, "recovery"
+    )
+    assert recovered.submission_id == submissions[loser.id]
+    async with identity_engine.connect() as connection:
+        assert await connection.scalar(sa.select(sa.func.count()).select_from(data_records)) == 2
+        assert (
+            await connection.scalar(
+                sa.select(sa.func.count())
+                .select_from(security_audit_events)
+                .where(security_audit_events.c.action == "data.submit")
+            )
+            == 2
+        )
 
 
 @pytest.fixture
