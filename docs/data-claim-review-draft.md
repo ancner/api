@@ -1,6 +1,6 @@
-# P5 永久领取预审草案
+# P5 永久领取推荐方案（ADR-023，待批准）
 
-日期：2026-10-15。**状态：草案，未批准，不得据此建表、迁移、接口或页面。** 本文是 P4 交接准备，不代表进入 P5 实施；实际阶段只见 [PROJECT_STATUS.md](../PROJECT_STATUS.md)。现有 ADR-022 不授权领取，完整方案仍须按 AGENTS.md 审查确认。
+日期：2026-10-15。**状态：完整推荐提案，未批准，不得据此建表、迁移、接口或页面。** 本文是 P4 交接准备，不代表进入 P5 实施；实际阶段只见 [PROJECT_STATUS.md](../PROJECT_STATUS.md)。现有 ADR-022 不授权领取。§1–7说明选择与风险，§9–13冻结本次待批准的推荐细节；批准也必须等待P4补验整批实际退出后才实施，不扩大环境/runner/生产授权。
 
 ## 1. 已确认与待确认
 
@@ -8,7 +8,7 @@
 
 | 问题 | 推荐方案与边界 |
 | --- | --- |
-| 可领取数据来源 | 超级管理员经近期密码复核，明确发布指定记录；接收成功不自动公开。用户对“明确发布/按类型自动进入”问题仍待回复，本文按明确发布作候选，不代替确认 |
+| 可领取数据来源 | 推荐超级管理员经近期密码复核，明确发布指定记录；接收成功不自动公开。该需求问题尚未单独回答，本次把手动发布明确纳入完整推荐方案供确认，不假定已获批准 |
 | 首批领取数量 | 一次一条，明确指定类型；批量和复杂筛选另行设计，避免单请求无界占用 |
 | 谁是领取者 | 当前认证主体的稳定用户 UUID，不是 Token ID、IP 或未来设备 ID；同一主体的不同 Token 共用归属，设备独立隔离留 P6 |
 | 领取资格 | 有新增领取动作的人类正式会话或 API Token；临时密码会话拒绝，机器需精确 scope，旧 Token 不自动新增权限 |
@@ -30,7 +30,7 @@
 
 沿用既有单体分层、异步工作单元和身份共享锁；新增应用用例与 Repository 端口，Route 只作契约适配。现有记录密文、owner、入库指纹及类型定义不修改。
 
-推荐独立的分发身份版本 `claim-jcs-1`：用已冻结类型的fields/content规则提取业务身份，忽略入库owner作用域；对包含版本、类型UUID和业务身份的对象做既有RFC8785规范化，再使用该类型已绑定的去重键计算HMAC-SHA256，并加固定的分发用途前缀，与入库指纹作域分离。具体字节协议须在正式方案中冻结并做向量测试，不直接把P4的owner指纹当作全局指纹，也不使用裸哈希。不同类型仍独立，字段判重只比较指定字段，不比较未参与判重的其他载荷内容。
+推荐独立的分发身份版本 `claim-jcs-1`：用已冻结类型的fields/content规则提取业务身份，忽略入库owner作用域；对包含类型UUID和业务身份的对象做既有RFC8785规范化，再使用该类型已绑定的去重键计算HMAC-SHA256，并加固定的分发用途前缀，与入库指纹作域分离。精确字节协议见§9，批准后须做向量测试；不直接把P4的owner指纹当作全局指纹，也不使用裸哈希。不同类型仍独立，字段判重只比较指定字段，不比较未参与判重的其他载荷内容。
 
 发布需先在授权读取后锁外解密/计算，随后短事务重核当前权限、类型冻结规则、记录不可变快照和密钥绑定，再落发布及审计。指纹不进入API、投影、日志或前端。保持类型原去重键，不能轮换后把旧身份变成新资源；旧分发身份及撤回记录永久保留。相同身份的不同源记录第一次成功发布者确定不可替换的代表记录，其余候选拒绝且不返回他人记录/发布编号；即使尚未领取并已撤回，也只能重新发布同一代表记录，不允许换一条同身份载荷绕过永久约束。此“首个代表固定”行为须随完整方案批准。
 
@@ -41,7 +41,7 @@
 | `data_publications` | record_id一记录一发布实体、type_id、32字节分发指纹/固定版本；唯一(type_id, distribution_fingerprint)且不按状态做部分唯一；published/withdrawn、revision、UTC时间及实际操作者；不复制载荷。复合(record_id,type_id)外键约束记录归属，候选次序索引须用查询计划验证 |
 | `data_claim_requests` | UUID主键、subject_id、request_id、requested_type_id、allocated/no_candidate终态、可空record_id、UTC时间；唯一(subject_id,request_id)，唯一非空record_id；检查allocated必须关联记录、no_candidate必须为空，通过(record_id,requested_type_id)复合外键关联发布，确保请求类型与分配类型一致 |
 
-一行记录一次请求的终态，已分配时同时表达永久归属；无需另设ACK/租约/可过期锁表。候选需在现有data_records补唯一(id,type_id)以供发布复合外键引用，发布亦需相应复合唯一供请求引用；这是拟议数据库调整，不是已执行迁移。评估冗余唯一索引的写入/存储成本、迁移锁与回退依赖顺序，不能只靠应用重验类型。最终字段、索引、约束与字节协议仍须正式审查。
+一行记录一次请求的终态，已分配时同时表达永久归属；无需另设ACK/租约/可过期锁表。推荐在现有data_records补唯一(id,type_id)以供发布复合外键引用，发布亦需相应复合唯一供请求引用；这是拟议数据库调整，不是已执行迁移。§10列明字段、索引、约束和锁成本，不能只靠应用重验类型。
 
 ## 4. 并发与幂等候选
 
@@ -66,7 +66,7 @@
 | `data.claim.read` | 只查询当前主体请求结果和分配元数据，不等于原文权限 |
 | `data.claim.payload.read` | 只读当前主体已成功分配的原文；人类需近期复核，机器需独立 scope，并逐次核验当前账号和凭据 |
 
-Token 权限继续取当前主体、机器权限和签发 scope 的交集。旧 Token scope 不扩展；是否给各既有角色赋新动作，须在完整矩阵确认，不自动从 data.read 或管理员角色推导。
+Token 权限继续取当前主体、机器权限和签发 scope 的交集。旧 Token scope 不扩展；具体角色新增动作的推荐矩阵见§11，必须随完整方案批准，不从data.read或管理员角色自动推导。
 
 领取 POST 不带回原文。原文通过分配关系单独授权，不能把 P4 的 owner 范围静默扩大，也不能仅凭知道 claim_id 访问。复用已验证的“锁外解密 → 短事务重核当前权限与不可变快照 → 实际调用者成功审计提交 → 交付”模式；失败、撤销、降权或审计失败不返回原文。原文不进入 Query/Mutation/storage/URL/日志，页面显式显示并在隐藏/导航/退出/已知权限变化时清除。
 
@@ -88,6 +88,87 @@ Token 权限继续取当前主体、机器权限和签发 scope 的交集。旧 
 
 回退候选：默认关闭新增领取入口；保留发布/请求/归属/密钥和审计，不重分配、不降级明文、不恢复旧凭据。仅无业务事实及新 scope 引用时评估结构回退，否则向前修复或受控恢复。需要另审的变化包括批量、自动发布、任意主体代领、回收/转让、设备绑定、公开池、更多依赖或生产操作。
 
-## 8. 审查前仍需补齐
+## 8. 确认状态与实施门槛
 
-先取得发布来源问题的回答，再冻结完整角色/scope矩阵、分发指纹字节协议、精确字段/约束/索引及契约、迁移锁成本、容量测试模型和迁移/回退方案。当前“永久分配/原领取者核对取回/禁止自动重新分配、按类型已配置规则跨提交者只分配一次”属于用户已确认需求，其他推荐均未获得实施批准。P4未完整签收前，不开展上述业务实现。
+“永久分配/原领取者核对取回/禁止自动重新分配、按类型已配置规则跨提交者只分配一次”属于用户已确认需求。发布来源、角色矩阵、指纹用途和字节协议、两张表及复合索引/外键、契约、迁移与恢复等为本次完整推荐方案，均未获得实施批准。用户可批准整体手动发布方案，或先指出需调整项，不必重复确认已确定的永久/跨提交者语义。实施有两个独立门槛：用户批准具体方案，以及P4补验整批实际成功；两者都满足才进入P5-01。
+
+## 9. 推荐分发身份字节协议
+
+版本固定 `claim-jcs-1`。以严格解码并通过冻结类型规则校验的载荷为输入，调用同一fields/content身份提取规则得到identity；内容模式为完整对象，字段模式为按JSON Pointer选择的标量映射。规范对象的键只有 `canonical_version`（固定`jcs-1`）、`identity`、`mode`（冻结fields/content）、`type_id`（小写带横线UUID字符串），不包含owner、record_id、提交编号或入库scope。
+
+消息字节为UTF-8前缀 `api-data-claim-dedup-v1`、一个零字节、RFC8785规范对象字节依次拼接；以该类型首次激活绑定的dedup_key_id对应材料做HMAC-SHA256，保存32字节结果。前缀和对象结构共同隔离入库用途，版本不能静默改动。继续沿用P4规范化与数值/Unicode/大小边界，不为发布扩大明文上限；规范化后超界或历史规则/键缺失则拒绝发布。
+
+无新密钥配置或依赖，不重算旧入库指纹、不创建新key purpose、不更换类型固定去重键；新加密活动键、不同提交者、记录编号或发布状态都不改变同类型业务身份。历史解密键仍由原记录决定，分发身份用类型固定去重键决定，二者不混用。业务指纹不对外返回；同身份不同非判重字段的代表记录按首次成功发布固定，后续拒绝替换，冲突不透露代表记录标识。
+
+解密始终使用原记录的owner、入库fingerprint、原key ID及既有AAD上下文，不能把分发指纹替换进P4密文上下文。分发指纹只决定共享业务身份，不改变源密文或原归属。
+
+## 10. 推荐持久化、迁移与回退
+
+所有标识UUIDv4，时间带时区UTC。无自动清理、TTL、软删除后重新占号或级联删除；全部外键ON DELETE RESTRICT。除下表注明可空字段外均NOT NULL。
+
+| 表/字段 | 定义与约束 |
+| --- | --- |
+| publications.record_id/type_id | record_id为主键；复合外键指向data_records(id,type_id)；另有唯一(record_id,type_id)供请求引用 |
+| publications.distribution_fingerprint/identity_version | bytea长度32；版本字符串固定claim-jcs-1；唯一(type_id,distribution_fingerprint)，对published/withdrawn全部行永久生效 |
+| publications.status/revision | published或withdrawn；revision整数1至2147483647，每次实际状态变化加1，溢出拒绝；不允许换代表记录/指纹/类型 |
+| publications.creator_id/last_actor_id | 外键users.id，首次发布者和最近状态操作者；不保存账号名或任何秘密 |
+| publications.created_at/updated_at/withdrawn_at | created_at为首次发布时间，不因重新发布改变；updated_at不早于created_at；withdrawn_at可空，published必须为空、withdrawn必须等于updated_at |
+| claim_requests.id/subject_id/request_id | id主键；subject_id外键users；唯一(subject_id,request_id)，归属主体不是Token或设备 |
+| claim_requests.requested_type_id/record_id | 类型外键data_types.id；record_id可空；(record_id,requested_type_id)复合外键指向publications(record_id,type_id)，采用MATCH SIMPLE；record_id唯一，保持默认NULLS DISTINCT以允许多条未分配结果 |
+| claim_requests.outcome/created_at | outcome仅allocated/no_candidate；CHECK明确allocated当且仅当record_id非空，no_candidate当且仅当record_id为空；created_at为请求终态提交前UTC时间。无pending行/后续改写接口 |
+
+以上简写publications/claim_requests的实际表名为data_publications/data_claim_requests。新增data_records唯一(id,type_id)，以及两张表上述主键/唯一约束自带的索引；仅另增候选选择索引(type_id,status,created_at,record_id)与自身历史索引(subject_id,created_at,id)。候选查询按类型/发布状态、反查请求记录和稳定(created_at,record_id)排序；用真实PG查询计划核对，不能因小表走顺序扫描就声称大表索引已验收。
+
+复合外键保证请求类型、发布类型和原记录类型一致；CHECK中不使用跨表函数。NULL与外键引用要求依据[PostgreSQL17约束文档](https://www.postgresql.org/docs/17/ddl-constraints.html)。数据库约束保证关系与唯一性；秘密指纹计算和永久事实不被应用改写还依赖受控写入路径与测试，不能声称普通CHECK验证了HMAC真实性。
+
+由一条新Alembic迁移管理结构/权限种子，不在启动时执行。现有记录补复合唯一会增加索引写放大及迁移锁/构建开销；仅隔离测试环境先实施，保持既有连接池/SQL/锁超时，超时回滚后评估，不无限等待/自动重试或直接改生产。未来大表在线迁移须单独评估并获得生产授权。
+
+降级前如任一发布/请求行（含no_candidate）、新业务审计或Token引用新增scope存在，拒绝破坏性downgrade；只有完全空且无引用时才可受控删除新增种子/表，再去掉原记录复合唯一。关闭功能优先保留永久事实，旧前端不识别新动作/scope时须保留兼容补丁，不保证任意旧版本可无损回退。
+
+## 11. 推荐精确权限与REST契约
+
+新增4动作，默认角色种子共13个新关系：super_admin具备4项；admin/user/api_user各具备claim、claim.read、claim.payload.read三项。角色仍受既有principal_type约束；页面仅人类正式会话，机器仅Bearer Token。publish.manage的范围为all；三个领取动作均self，不接受代领、不赋超级管理员通过领取接口查询他人分配的特例。原P4超级管理员读原始记录的all权限保持。
+
+机器允许列表只新增上述3个领取scope，发行Token时默认不选，当前主体权限/机器权限/scope取交集；旧Token关系不自动添加。人类领取和请求查询不要求密码复核；人类原文取回和所有发布管理要求五分钟近期复核。实际发布还须原有data.payload.read/all，允许内部解密计算并审计发布行为，不把明文返回管理接口；原文交付另记实际调用者。发布/撤回、领取终态和原文交付各用固定审计动作，details只保留状态/版本/结果等固定元数据，不存指纹、载荷或凭据；无候选也审计一次，幂等读取已有终态不重复记一次领取。
+
+| 路径 | 输入、授权与结果 |
+| --- | --- |
+| GET /api/v1/data-publications | publish.manage、超级管理员、近期复核；page/page_size，可选type_id/status；稳定created_at/record_id倒序，仅发布元数据，不含指纹/原owner/原文 |
+| GET /api/v1/data-publications/{record_id} | 同上，核对管理操作的未知结果；不可见或无发布404 |
+| PUT /api/v1/data-publications/{record_id} | expected_revision整数0至2147483647、status为published/withdrawn；首次只允许0+published，创建201；已有行必须精确版本，变更200、版本+1；版本相符且状态相同200/不加版本和审计；已分配不得撤回409 |
+| POST /api/v1/data-claims | claim/self；仅type_id/request_id两个UUIDv4；新终态201，原编号原参数200；结果allocated/no_candidate均有id、request_id、type_id、outcome、created_at，record_id仅allocated非空；新201不等于一定取到记录 |
+| GET /api/v1/data-claims | claim.read/self；page/page_size，可选request_id/type_id；稳定created_at/id倒序；request_id只在自身主体内查询，用于未知结果核对 |
+| GET /api/v1/data-claims/{id} | claim.read/self，只读自身终态；他人/不存在404 |
+| GET /api/v1/data-claims/{id}/payload | claim.payload.read/self及成功分配关系；人类近期复核，机器独立scope；成功审计提交后才返回原JSON对象，空结果/他人404 |
+
+发布元数据字段为record_id/type_id/status/revision/created_at/updated_at，不含指纹、密钥ID或源owner。统一JSON envelope/no-store/Bearer-only/无Cookie鉴权；分页从1起、默认20上限100。禁止未知/重复query、额外JSON字段、重复JSON键和不合法UUID；写入请求最大16KiB，Authorization上限沿用既有8KiB；原文响应保持P4载荷上界。
+
+固定新错误：DATA_PUBLICATION_DUPLICATE（不同源记录占用相同业务身份）、DATA_PUBLICATION_CONFLICT（版本冲突）、DATA_ALREADY_ALLOCATED（已分配撤回）、DATA_CLAIM_REQUEST_CONFLICT（原编号参数改变）均409；不返回冲突记录/主体编号。输入422、过大413、无效凭据401、动作不足403、不可见404、限流429及依赖/事务不可用503均沿用现有泛化语义；503不代表未提交，未知结果先GET核对。
+
+## 12. 推荐事务、功能开关与验收批次
+
+应用启动新增API_DATA_CLAIMS_ENABLED，默认false；开启必须同时API_DATA_ENABLED=true且既有键绑定/历史键校验成功，所需迁移由运维显式执行。关闭时不注册新路由，/me不展示新动作/ranges以避免空菜单，但不改写已存Token scope或永久关系；重新开启仍逐次校验当前权限。前后端同步兼容新增动作，不扩大旧data.read/原文权限。
+
+发布：短事务鉴权/读不可变快照→锁外解密/校验/规范化/HMAC→新短事务按用户、会话/Token、类型、发布行的顺序重验→唯一约束及发布审计同提交。修改/撤回对发布行排他锁，禁止有分配时撤回；重复业务身份以命名唯一约束冲突回滚，不能吞掉其他IntegrityError。
+
+领取：按同一身份锁序获取当前权限，查原请求；匹配则返回旧终态，不匹配409；无旧请求则按发布顺序取一个候选并仅锁发布别名FOR UPDATE SKIP LOCKED，重验状态/类型，在一个事务插入最终请求/永久分配和审计。即使首次查不到请求，也必须由唯一约束裁决；同编号冲突回滚全部候选操作，在新事务重鉴权读取已提交终态，不换候选继续领。没有候选记录no_candidate，不当作全局空库存，也不返回他人总量。
+
+仅真实40P01/40001已中止事务允许最多3次完整事务尝试，原编号不变，重试前分别等待25/50毫秒并重鉴权；新领取操作设5秒总尝试期限，取消后完成会话释放，不能越过当前连接池/SQL/锁配置。未知网络/提交异常不自动重发或改编号，返回泛化不可用并让客户端只读核对。审计失败与任何事务失败一起回滚；不自动重试有副作用的原文交付。该新重试仅新领取服务，P4接收仍保持既有无自动死锁重发语义。
+
+SQLSTATE及命名约束由基础设施识别并映射为有限的端口错误类型；应用层只处理已确认的事务中止/请求冲突分类，不导入SQLAlchemy或解析原始异常文案。取消/超时尤其在提交边界不算已知回滚，不能落入上述自动重试分支。
+
+原文取回：只读取自身已分配快照，锁外解密，随后新事务重核当前凭据/角色/复核状态和不可变归属，成功审计提交后交付；不因Token轮换、源提交者失效或入库暂停自动取消永久归属。服务故障/功能关闭可暂拒访问，但不重新分配；原提交者与超级管理员既有P4权限保留。
+
+| 批次 | 集中交付与退出条件 |
+| --- | --- |
+| P5-01 | 默认关闭的配置/领域/分发向量、迁移/13关系种子/原scope不扩权、发布管理/独立身份唯一与回退保护；真实PG并发重复发布、跨owner字段/内容、代表固定、复合约束、权限变化/解密重验及审计回滚通过 |
+| P5-02 | 单条永久领取、编号终态/恢复、SKIP LOCKED、原文独立授权；真实PG同编号/跨主体/撤回/重启/撤销/真实死锁/超时与提交中断，最终业务身份与记录守恒；HTTP精确错误/no-store/限额通过 |
+| P5-03 | 最小发布/领取/自身历史/显式原文页面及3个明确Token scope，秘密生命周期/未知结果只读核对；复用现有数据浏览器任务，在保留B17/B18后串行追加领取用例与各自新context，不新增服务/镜像/runner权限，最终SQL扩展精确事实；原23身份及全套CI仍保留 |
+
+初版有界竞争模型：64个不同业务身份，32个并发调用者分波竞争，另测8个同编号请求与跨owner同身份发布；分别报告成功/无候选/冲突/错误、延迟分位、资源/池与最终SQL。浏览器验证使用有限样本，不临时放宽限流或连接池；不宣称32请求等于1000设备验收。1000设备持续负载、容量预算/SLO与生产恢复仍在P8制定和实测，不授权新增压测依赖或宿主工具。
+
+## 13. 本次完整确认范围
+
+推荐整体确认§1–12：**手动明确发布、一次一条、稳定主体归属与旧读取权保留、首代表永久固定；独立分发HMAC协议及现有类型固定去重键用途；两表/复合唯一及外键/两个查询索引/迁移回退；13角色种子与3个机器scope/独立原文与审计；精确REST/编号终态/错误/限额；默认关闭开关、最多3次/5秒的特定新事务重试；P5-01→02→03集中实施与验收。**
+
+本次不安装任何依赖、不升级Python/Node、不安装宿主Docker/浏览器、不调整runner权限、不部署生产，不实现自动发布/批量领取/回收转让/代领/设备绑定/多租户或通用池。P4补验整批未退出前只准备材料，即使方案先获批准也不越过该门槛。若用户不同意手动发布或其中安全/数据库选择，先修订方案，不把需求确认或笼统继续当成完整批准。
