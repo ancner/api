@@ -1,13 +1,13 @@
 # API
 
-团队内部使用的单租户数据与开放 API 平台。工程基础已建立，身份结构和凭据基础按 ADR-016 分批实现；实际验收与阶段进度见状态中心。
+团队内部使用的单租户数据与开放 API 平台。工程包含身份/RBAC、API Token、可配置数据类型、加密接收与授权查询；实际验收与阶段进度见状态中心。
 
 开始协作先读 [AGENTS.md](AGENTS.md) 和 [PROJECT_STATUS.md](PROJECT_STATUS.md)，阶段计划见 [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md)，架构依据见 [DECISIONS.md](DECISIONS.md)。本文件只说明工程使用方式，不重复维护状态。
 
 ## 工程结构
 
 - `backend/`：Python src 布局，FastAPI 应用工厂、配置校验、资源生命周期、应用事务端口与 SQLAlchemy 实现、协议错误处理和测试。
-- `frontend/`：React + TypeScript + Vite + TailwindCSS，提供 Shadcn/UI 配置及样式合并基础。入口只渲染空根节点，不包含演示或业务页面。
+- `frontend/`：React + TypeScript + Vite + TailwindCSS，包含身份、用户/Token管理及数据类型、接收、查询和显式原文页面。操作说明见[数据功能指南](docs/data-platform-usage.md)。
 - `deploy/`：非 root 容器构建文件、Compose 与本地 Nginx 代理配置；当前不是生产可直接发布配置。
 - `mise.toml`：项目范围内固定 Python 3.11.16、Node.js 20.20.2、uv 0.12.15 与质量检查任务。
 
@@ -52,7 +52,7 @@ mise exec --no-deps -- npm ci --ignore-scripts
 mise run backend:dev
 ```
 
-当前应用按批准契约接入身份路由，未注册数据业务路由；文档和 OpenAPI 路由暂未开启。数据库/Redis 客户端在生命周期内创建，实际连接按需建立。**应用可启动不代表数据库或 Redis 已通过就绪验证。** 应用不会建表或执行迁移。
+当前应用按批准契约接入身份路由；数据路由仅在数据功能显式启用且密钥绑定校验通过时注册，默认关闭。文档和 OpenAPI 路由暂未开启。数据库/Redis 客户端在生命周期内创建，实际连接按需建立。**应用可启动不代表数据库或 Redis 已通过就绪验证。** 应用不会建表或执行迁移。数据启用与故障核对见[数据功能指南](docs/data-platform-usage.md)。
 
 启动任务禁用 Uvicorn 原始访问日志并使用 JSON 日志配置。日志只保留明确允许的事件、级别、环境、关联 ID、耗时、状态与异常类型，不序列化任意消息、异常值、请求路径、查询参数或输入。受控堆栈诊断与业务审计将在后续阶段单独评估。
 
@@ -135,7 +135,7 @@ docker compose --env-file backend/.env -f deploy/compose.yaml ps
 
 身份具体设计见 [docs/identity-design.md](docs/identity-design.md)，确认依据见 ADR-016。应用启动不执行迁移，也不创建默认用户。只有在获授权的隔离实例上配置 API_DATABASE_URL 后，才可在 backend 执行 `uv run --locked alembic upgrade head`；初始迁移仅创建身份结构与角色/动作种子，没有账号或秘密。已有身份/审计数据时禁止自动运行破坏性的 downgrade，生产迁移与恢复单独授权。
 
-密码/JWT/摘要凭据已接入资源生命周期，初始化仅作为显式运维命令，尚未接入登录、刷新或管理接口；不要据此认为已能登录。离线密码清单、许可及来源随 Python 包交付，启动使用该适配时验证固定 SHA-256，不联网下载。
+密码/JWT/摘要凭据已接入资源生命周期，登录、刷新、身份管理和浏览器页面均已实现；初始化仍仅作为显式运维命令，不能通过应用启动触发。离线密码清单、许可及来源随 Python 包交付，启动使用该适配时验证固定 SHA-256，不联网下载。
 
 ### 显式初始化首个管理员
 
@@ -147,7 +147,7 @@ mise exec --no-deps -- uv run --env-file .env --locked python -m api_platform.bo
 
 该命令不接受任何命令参数，用户名/展示名通过提示输入，密码与确认通过隐藏输入读取；非交互终端或隐藏输入不可用时拒绝执行。连接配置来自环境（此命令仅使用基础数据库/Redis 配置，不需要 JWT 私钥）。应用用例先验证/哈希密码，再锁定 guard，核验没有初始化标记且没有用户，用户/审计/标记同事务提交。两个实例最多一个成功，初始化不会自动迁移，也不在 HTTP 启动执行。
 
-重复初始化、已有用户、或清空用户后仍有初始化标记均拒绝。已有系统丢失管理员密码的恢复另行审查；提交或网络错误后不得盲目重试，应核对持久化结果。此命令不会打印密码，不提供匿名 HTTP 初始化接口。四个身份路由已接入，浏览器登录页尚未实现；初始化不代表完整权限或上线验收。
+重复初始化、已有用户、或清空用户后仍有初始化标记均拒绝。已有系统丢失管理员密码的恢复另行审查；提交或网络错误后不得盲目重试，应核对持久化结果。此命令不会打印密码，不提供匿名 HTTP 初始化接口。浏览器登录方式见[身份操作说明](docs/frontend-identity-usage.md)，初始化不代表上线验收。
 
 ## 公用 runner 镜像构建能力检测
 
@@ -164,7 +164,7 @@ container_acceptance 在引擎探测及质量任务通过后运行，沿用固�
 
 四个POST路径为 /api/v1/auth/context、/api/v1/auth/login、/api/v1/auth/refresh、/api/v1/auth/logout。均严格核验配置Origin，使用application/json；context另需X-CSRF-Bootstrap: 1及空对象，其余动作需相应HttpOnly Cookie及X-CSRF-Token。login接收username/password；refresh/logout接收空对象。身份响应统一envelope/no-store，不支持CORS。context返回csrf_token/expires_in；login返回访问JWT、有效期、稳定CSRF与临时标记；refresh返回新JWT。刷新原文仅在Cookie传输。客户端不得自动重试refresh，JWT/CSRF仅存内存。
 
-认证JSON最大16KiB，Authorization最大8KiB，重复JSON字段/歧义凭据/额外输入拒绝；401/403/429/503仅泛化error_code，429含Retry-After。尚无生产迁移、自动创建真实用户、浏览器页面或完整用户/RBAC管理；四接口不代表P3完成。健康检查仍是进程根路径404，容器另检查缺Origin身份请求403/no-store，不能证明外部依赖或生产容量。
+认证JSON最大16KiB，Authorization最大8KiB，重复JSON字段/歧义凭据/额外输入拒绝；401/403/429/503仅泛化error_code，429含Retry-After。用户/RBAC管理及浏览器页面均已实现，实际验收见状态中心；没有生产迁移或自动创建真实用户。健康检查仍是进程根路径404，容器另检查缺Origin身份请求403/no-store，不能证明外部依赖或生产容量。
 
 ### API Token 应用基础
 
