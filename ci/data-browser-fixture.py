@@ -7,6 +7,7 @@ import os
 import runpy
 import secrets
 import sys
+import traceback
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -47,7 +48,11 @@ async def seed_members(members: dict) -> None:
     try:
         passwords = Argon2Passwords(worker)
         for role, member in members.items():
-            password_hash = await passwords.hash(member["password"]) if role != "api_user" else None
+            password_hash = (
+                await passwords.hash(member["password"], member["username"])
+                if role != "api_user"
+                else None
+            )
             now = datetime.now(UTC)
             async with engine.begin() as connection:
                 role_id = await connection.scalar(sa.select(roles.c.id).where(roles.c.code == role))
@@ -368,11 +373,16 @@ def main() -> None:
         return
     base["configure"]()
     if mode == "initialize":
+        print("Data browser fixture step: migrate", flush=True)
         command.upgrade(Config("alembic.ini"), "head")
         admin = json.loads(Path("/credentials/admin.json").read_text())
+        print("Data browser fixture step: administrator", flush=True)
         asyncio.run(initialize(admin["username"], "Data browser administrator", admin["password"]))
+        print("Data browser fixture step: register-bindings", flush=True)
         asyncio.run(register())
+        print("Data browser fixture step: seed-members", flush=True)
         asyncio.run(seed_members(json.loads(Path("/credentials/data-members.json").read_text())))
+        print("Data browser fixture step: initialized", flush=True)
     elif mode == "verify":
         secret = json.loads(Path("/credentials/data.json").read_text())["secret"]
         members = json.loads(Path("/credentials/data-members.json").read_text())
@@ -392,8 +402,23 @@ if __name__ == "__main__":
             and str(error) in {f"D{number:02}" for number in range(1, 17)}
             else "unclassified"
         )
+        locations = [
+            entry.lineno
+            for entry in traceback.extract_tb(error.__traceback__)
+            if Path(entry.filename).name == "data-browser-fixture.py"
+        ]
+        kind = type(error).__name__
+        if kind not in {
+            "TypeError",
+            "IntegrityError",
+            "InvalidPassword",
+            "OperationalError",
+            "ValueError",
+        }:
+            kind = "unclassified"
         print(
-            f"Data browser fixture step failed: {code}; sensitive details suppressed.",
+            f"Data browser fixture step failed: {code}; kind={kind}; "
+            f"line={locations[-1] if locations else 0}; sensitive details suppressed.",
             file=sys.stderr,
         )
         raise SystemExit(1) from None
