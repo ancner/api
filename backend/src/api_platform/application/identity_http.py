@@ -119,6 +119,10 @@ def profile_summary(
                 scope = ["self", "machine"]
             elif action == "data.type.manage" and role == "super_admin":
                 scope = ["all"]
+            elif (action == "data.read" and role in {"admin", "super_admin"}) or (
+                action == "data.payload.read" and role == "super_admin"
+            ):
+                scope = ["all"]
             elif action.startswith("user.") or action in {
                 "token.revoke",
                 "session.read",

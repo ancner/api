@@ -16,10 +16,36 @@ from api_platform.bootstrap.data_record_operations import ComposedRecordOperatio
 from api_platform.infrastructure.data_crypto import AeadDataProtector
 from api_platform.infrastructure.data_json import JcsCanonicalizer
 from api_platform.infrastructure.data_schema import data_records
+from api_platform.infrastructure.identity_schema import roles, users
 from api_platform.infrastructure.token_limiter import RedisTokenLimiter
 from api_platform.presentation.data_records import router
 
 pytestmark = pytest.mark.integration
+
+
+@pytest.mark.parametrize(
+    "role,metadata_scope,payload_scope",
+    [("super_admin", "all", "all"), ("admin", "all", "self"), ("user", "self", "self")],
+)
+async def test_live_jwt_profile_advertises_current_data_boundaries(
+    real_http, identity_engine, role, metadata_scope, payload_scope
+):
+    client, case, headers = await prepare(real_http)
+    # Assign the test subject's current human role; the existing JWT must read current grants.
+    async with identity_engine.begin() as connection:
+        role_id = await connection.scalar(sa.select(roles.c.id).where(roles.c.code == role))
+        await connection.execute(
+            users.update().where(users.c.id == case["user"]).values(role_id=role_id)
+        )
+    response = await client.get("/api/v1/me", headers=headers)
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["role"] == role
+    assert data["ranges"]["data.read"] == [metadata_scope]
+    assert data["ranges"]["data.payload.read"] == [payload_scope]
+    assert data["ranges"]["data.submit"] == ["self"]
+    assert response.headers["cache-control"] == "no-store"
+    assert "set-cookie" not in response.headers
 
 
 async def test_real_jwt_and_submit_only_token_reject_duplicates_without_secret_echo(

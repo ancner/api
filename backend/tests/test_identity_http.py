@@ -166,3 +166,45 @@ def test_machine_and_temporary_profile_ranges():
     )
     assert "token.issue" not in temporary["actions"]
     assert all(scope == ["self"] for scope in temporary["ranges"].values())
+
+
+@pytest.mark.parametrize(
+    "role,machine,metadata_scope,payload_scope",
+    [
+        ("super_admin", False, "all", "all"),
+        ("admin", False, "all", "self"),
+        ("user", False, "self", "self"),
+        ("api_user", True, "self", "self"),
+        ("super_admin", True, "self", "self"),
+        ("admin", True, "self", "self"),
+    ],
+)
+def test_data_profile_ranges_match_approved_role_and_credential_boundaries(
+    role, machine, metadata_scope, payload_scope
+):
+    allowed = frozenset({"data.read", "data.payload.read", "data.type.read", "data.submit"})
+    summary = profile_summary(
+        uuid4(), "machine" if machine else "human", role, allowed, machine=machine
+    )
+    assert summary["actions"] == sorted(allowed)
+    assert summary["ranges"] == {
+        "data.read": [metadata_scope],
+        "data.payload.read": [payload_scope],
+        "data.type.read": ["all"],
+        "data.submit": ["self"],
+    }
+
+
+@pytest.mark.parametrize("temporary", [False, True])
+def test_privileged_data_ranges_do_not_create_ungranted_or_temporary_actions(temporary):
+    summary = profile_summary(
+        uuid4(),
+        "human",
+        "super_admin",
+        frozenset({"profile.read", "data.read"}),
+        machine=False,
+        temporary=temporary,
+    )
+    assert summary["actions"] == (["profile.read"] if temporary else ["data.read", "profile.read"])
+    assert "data.payload.read" not in summary["ranges"]
+    assert summary["ranges"]["profile.read"] == ["self"]

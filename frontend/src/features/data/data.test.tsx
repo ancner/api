@@ -192,6 +192,25 @@ describe('data workspace', () => {
     expect(screen.queryByRole('button', { name: '查看数据原文' })).toBeNull();
     expect(calls.some((v) => v.url?.endsWith('/payload'))).toBe(false);
   });
+  it('shows authorized foreign metadata in an administrator list without loading originals', async () => {
+    const admin = {
+      ...profile,
+      role: 'admin' as const,
+      ranges: { ...profile.ranges, 'data.read': ['all' as const] },
+    };
+    const { handlers, calls } = fixture('/data', admin);
+    handlers.set('get /data-records', () =>
+      ok({
+        items: [row, { ...row, id: other, owner_id: other }],
+        total: 2,
+        page: 1,
+        page_size: 20,
+      }),
+    );
+    await screen.findByRole('link', { name: rid });
+    await screen.findByRole('link', { name: other });
+    expect(calls.some((v) => v.url?.endsWith('/payload'))).toBe(false);
+  });
   it('discards a late original after navigating to another record', async () => {
     const { handlers, user } = fixture(`/data/${rid}`);
     let release!: (value: Reply) => void;
