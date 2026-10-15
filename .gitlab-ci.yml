@@ -8,6 +8,7 @@ workflow:
 stages:
   - discover
   - quality
+  - data_acceptance
   - containers
 
 runner_probe:
@@ -61,7 +62,7 @@ identity_browser_acceptance:
 
 data_browser_acceptance:
   extends: .rootless_docker
-  stage: containers
+  stage: data_acceptance
   timeout: 30m
   variables:
     BROWSER_SUITE: data

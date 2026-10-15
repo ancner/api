@@ -7,7 +7,9 @@ import os
 import runpy
 import secrets
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from alembic import command
@@ -22,7 +24,16 @@ from api_platform.domain.data_definition import decode_definition
 from api_platform.infrastructure.data_crypto import AeadDataProtector
 from api_platform.infrastructure.data_json import JcsCanonicalizer, decode_payload
 from api_platform.infrastructure.data_schema import data_key_bindings, data_records, data_types
-from api_platform.infrastructure.identity_schema import auth_sessions, security_audit_events, users
+from api_platform.infrastructure.identity_schema import (
+    api_token_permissions,
+    api_tokens,
+    auth_sessions,
+    permissions,
+    roles,
+    security_audit_events,
+    users,
+)
+from api_platform.infrastructure.passwords import Argon2Passwords, PasswordWorker
 
 
 def check(condition: bool, code: str) -> None:
@@ -30,7 +41,37 @@ def check(condition: bool, code: str) -> None:
         raise RuntimeError(code)
 
 
-async def verify(secret: str) -> None:
+async def seed_members(members: dict) -> None:
+    worker = PasswordWorker()
+    engine = create_async_engine(os.environ["API_DATABASE_URL"], hide_parameters=True)
+    try:
+        passwords = Argon2Passwords(worker)
+        for role, member in members.items():
+            password_hash = await passwords.hash(member["password"]) if role != "api_user" else None
+            now = datetime.now(UTC)
+            async with engine.begin() as connection:
+                role_id = await connection.scalar(sa.select(roles.c.id).where(roles.c.code == role))
+                await connection.execute(
+                    users.insert().values(
+                        id=UUID(member["id"]),
+                        username=member["username"],
+                        display_name=member["username"],
+                        role_id=role_id,
+                        principal_type="machine" if role == "api_user" else "human",
+                        status="active",
+                        password_hash=password_hash,
+                        must_change_password=False,
+                        auth_epoch=1,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+    finally:
+        await engine.dispose()
+        await worker.aclose()
+
+
+async def verify(secret: str, members: dict) -> None:
     keys = DataSettings().key_ring()
     engine = create_async_engine(os.environ["API_DATABASE_URL"], hide_parameters=True)
     try:
@@ -48,7 +89,8 @@ async def verify(secret: str) -> None:
                 ),
                 "D01",
             )
-            types = (await connection.execute(sa.select(data_types))).mappings().all()
+            all_types = (await connection.execute(sa.select(data_types))).mappings().all()
+            types = [item for item in all_types if item["code"] == "browser_dataset"]
             check(
                 len(types) == 1
                 and types[0]["status"] == "paused"
@@ -57,7 +99,8 @@ async def verify(secret: str) -> None:
                 and types[0]["dedup_key_id"] == "data-browser-dedup",
                 "D02",
             )
-            records = (await connection.execute(sa.select(data_records))).mappings().all()
+            all_records = (await connection.execute(sa.select(data_records))).mappings().all()
+            records = [item for item in all_records if item["type_id"] == types[0]["id"]]
             check(len(records) == 3, "D03")
             check(
                 all(
@@ -102,7 +145,7 @@ async def verify(secret: str) -> None:
                 )
                 accounts.add(decoded["account"])
             check(accounts == {"first", "lost", "race"}, "D08")
-            audits = (
+            all_audits = (
                 (
                     await connection.execute(
                         sa.select(security_audit_events).where(
@@ -113,6 +156,8 @@ async def verify(secret: str) -> None:
                 .mappings()
                 .all()
             )
+            first_targets = {types[0]["id"], *(item["id"] for item in records)}
+            audits = [item for item in all_audits if item["target_id"] in first_targets]
             expected = {
                 "data.type.create": 1,
                 "data.type.activate": 1,
@@ -152,12 +197,143 @@ async def verify(secret: str) -> None:
             )
             sessions = (await connection.execute(sa.select(auth_sessions))).mappings().all()
             check(
-                len(sessions) == 1
-                and sessions[0]["revocation_reason"] == "logout"
-                and sessions[0]["revoked_at"] is not None
-                and sessions[0]["reauthenticated_at"] is not None,
+                len(sessions) == 4
+                and sum(item["user_id"] == owner for item in sessions) == 2
+                and all(
+                    item["revocation_reason"] == "logout"
+                    and item["revoked_at"] is not None
+                    and item["reauthenticated_at"] is not None
+                    for item in sessions
+                ),
                 "D06",
             )
+            matrix_types = [item for item in all_types if item["code"] == "browser_matrix"]
+            check(
+                len(all_types) == 2
+                and len(matrix_types) == 1
+                and matrix_types[0]["status"] == "active"
+                and matrix_types[0]["revision"] == 2
+                and matrix_types[0]["frozen_at"] is not None
+                and matrix_types[0]["dedup_key_id"] == "data-browser-dedup",
+                "D09",
+            )
+            matrix_type = matrix_types[0]
+            matrix_records = [item for item in all_records if item["type_id"] == matrix_type["id"]]
+            member_ids = {UUID(item["id"]) for item in members.values()}
+            check(
+                len(all_records) == 6
+                and len(matrix_records) == 3
+                and {item["owner_id"] for item in matrix_records} == member_ids
+                and len({item["fingerprint"] for item in matrix_records}) == 3
+                and len({item["nonce"] for item in all_records}) == 6,
+                "D10",
+            )
+            for item in matrix_records:
+                context = PayloadContext(
+                    item["id"],
+                    item["type_id"],
+                    item["owner_id"],
+                    item["fingerprint"],
+                    item["encryption_key_id"],
+                    matrix_type["dedup_key_id"],
+                )
+                decoded = decode_payload(
+                    protector.decrypt(EncryptedPayload(item["nonce"], item["ciphertext"]), context)
+                )
+                check(
+                    decoded == {"account": "matrix", "region": "test", "secret": secret}
+                    and item["projection"] == {"region": "test"}
+                    and protector.fingerprint(
+                        decode_definition(matrix_type["definition"]),
+                        decoded,
+                        item["type_id"],
+                        item["owner_id"],
+                        matrix_type["dedup_key_id"],
+                    )
+                    == item["fingerprint"],
+                    "D11",
+                )
+                record_audits = [audit for audit in all_audits if audit["target_id"] == item["id"]]
+                expected_reads = [item["owner_id"]]
+                if item["owner_id"] == UUID(members["admin"]["id"]):
+                    expected_reads *= 3
+                if item["owner_id"] == UUID(members["api_user"]["id"]):
+                    expected_reads.append(owner)
+                check(
+                    sorted(audit["action"] for audit in record_audits)
+                    == ["data.payload.read"] * len(expected_reads) + ["data.submit"]
+                    and sorted(
+                        audit["actor_id"]
+                        for audit in record_audits
+                        if audit["action"] == "data.payload.read"
+                    )
+                    == sorted(expected_reads)
+                    and all(
+                        audit["actor_id"] == item["owner_id"]
+                        for audit in record_audits
+                        if audit["action"] == "data.submit"
+                    )
+                    and all(
+                        audit["outcome"] == "success" and audit["details"] == {}
+                        for audit in record_audits
+                    ),
+                    "D12",
+                )
+            matrix_audits = [item for item in all_audits if item["target_id"] == matrix_type["id"]]
+            check(
+                len(all_audits) == 21
+                and sorted(item["action"] for item in matrix_audits)
+                == ["data.type.activate", "data.type.create"]
+                and all(
+                    item["actor_id"] == owner
+                    and item["outcome"] == "success"
+                    and item["details"]
+                    == {
+                        "revision": 1 if item["action"] == "data.type.create" else 2,
+                        "status": "draft" if item["action"] == "data.type.create" else "active",
+                    }
+                    for item in matrix_audits
+                ),
+                "D13",
+            )
+            tokens = (await connection.execute(sa.select(api_tokens))).mappings().all()
+            check(
+                len(tokens) == 2
+                and {item["name"] for item in tokens} == {"data-matrix-full", "data-matrix-read"}
+                and all(
+                    item["user_id"] == UUID(members["api_user"]["id"])
+                    and item["created_by"] == owner
+                    and item["revoked_at"] is not None
+                    and len(item["secret_digest"]) == 32
+                    for item in tokens
+                ),
+                "D14",
+            )
+            for item in tokens:
+                scopes = set(
+                    (
+                        await connection.execute(
+                            sa.select(permissions.c.code)
+                            .select_from(api_token_permissions.join(permissions))
+                            .where(api_token_permissions.c.token_id == item["id"])
+                        )
+                    ).scalars()
+                )
+                check(
+                    scopes
+                    == (
+                        {"data.type.read", "data.submit", "data.read", "data.payload.read"}
+                        if item["name"] == "data-matrix-full"
+                        else {"data.read"}
+                    ),
+                    "D15",
+                )
+            final_admin_role = await connection.scalar(
+                sa.select(roles.c.code)
+                .select_from(users.join(roles, users.c.role_id == roles.c.id))
+                .where(users.c.id == UUID(members["admin"]["id"]))
+            )
+            check(final_admin_role == "user", "D16")
     finally:
         await engine.dispose()
     print("Data browser final SQL checks passed.")
@@ -182,6 +358,13 @@ def main() -> None:
         )
         base["write"]("/auth/environment.json", json.dumps(environment), owner=10001)
         base["write"]("/credentials/data.json", json.dumps({"secret": secrets.token_urlsafe(32)}))
+        members = {}
+        for role in ("user", "admin", "api_user"):
+            password = secrets.token_urlsafe(36)
+            while "api" in password.casefold():
+                password = secrets.token_urlsafe(36)
+            members[role] = {"id": str(uuid4()), "username": f"data_{role}", "password": password}
+        base["write"]("/credentials/data-members.json", json.dumps(members))
         return
     base["configure"]()
     if mode == "initialize":
@@ -189,9 +372,11 @@ def main() -> None:
         admin = json.loads(Path("/credentials/admin.json").read_text())
         asyncio.run(initialize(admin["username"], "Data browser administrator", admin["password"]))
         asyncio.run(register())
+        asyncio.run(seed_members(json.loads(Path("/credentials/data-members.json").read_text())))
     elif mode == "verify":
         secret = json.loads(Path("/credentials/data.json").read_text())["secret"]
-        asyncio.run(verify(secret))
+        members = json.loads(Path("/credentials/data-members.json").read_text())
+        asyncio.run(verify(secret, members))
     else:
         raise RuntimeError("Invalid fixture mode")
 
@@ -204,7 +389,7 @@ if __name__ == "__main__":
         code = (
             str(error)
             if type(error) is RuntimeError
-            and str(error) in {"D01", "D02", "D03", "D04", "D05", "D06", "D07", "D08"}
+            and str(error) in {f"D{number:02}" for number in range(1, 17)}
             else "unclassified"
         )
         print(

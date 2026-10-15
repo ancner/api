@@ -181,7 +181,7 @@ export function IssueToken({
             <p role="alert">{form.formState.errors.scopes.message}</p>
           )}
           <p className="text-xs text-muted-foreground">
-            当前仅开放此机器权限；不能签发用户管理或尚未实现的数据操作权限。服务端会核对签发者与目标权限的交集。
+            仅开放上列机器权限；不能签发用户管理或数据类型管理权限。服务端会核对签发者与目标权限的交集。
           </p>
         </fieldset>
         <div className="flex gap-3">

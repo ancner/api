@@ -232,6 +232,7 @@ test('B17-DATA encrypted receive reject reconcile and clear', async ({
   ).toBeEnabled();
   expect(reads).toBe(0);
   for (let index = 0; index < 2; index += 1) {
+    phase('data-hide');
     await page
       .getByRole('button', { name: '查看数据原文', exact: true })
       .click();
@@ -250,7 +251,12 @@ test('B17-DATA encrypted receive reject reconcile and clear', async ({
   expect(reads).toBe(2);
   await page.getByRole('button', { name: '查看数据原文', exact: true }).click();
   await expect(page.getByLabel('数据原文', { exact: true })).toBeVisible();
+  phase('data-navigation');
   await page.getByRole('link', { name: '返回数据中心', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: '数据中心', exact: true }),
+  ).toBeVisible();
+  await expect(page.getByLabel('数据原文', { exact: true })).toHaveCount(0);
   await clearSecrets(page);
 
   phase('data-pause');
@@ -278,7 +284,9 @@ test('B17-DATA encrypted receive reject reconcile and clear', async ({
           payload: data,
         }),
       });
-      const history = await fetch('/api/v1/data-records', { headers });
+      const history = await fetch(`/api/v1/data-records?type_id=${typeId}`, {
+        headers,
+      });
       return { write: result.status, total: (await history.json()).data.total };
     },
     { access, typeId, data: payload('paused'), submission: randomUUID() },
@@ -296,4 +304,390 @@ test('B17-DATA encrypted receive reject reconcile and clear', async ({
     page.getByRole('button', { name: '登录', exact: true }),
   ).toBeVisible();
   await clearSecrets(page);
+});
+
+test('B18-MATRIX real owner boundaries machine scopes and role reduction', async ({
+  page: rootPage,
+  browser,
+}) => {
+  let page = rootPage;
+  const memberContext = await browser.newContext({
+    baseURL: 'https://api.test:8443',
+    ignoreHTTPSErrors: false,
+  });
+  try {
+    test.setTimeout(180_000);
+    const phase = (description: string) => {
+      test.info().annotations.length = 0;
+      test.info().annotations.push({ type: 'phase', description });
+    };
+    const root: { username: string; password: string } = JSON.parse(
+      readFileSync('/credentials/admin.json', 'utf8'),
+    );
+    const members: Record<
+      string,
+      { id: string; username: string; password: string }
+    > = JSON.parse(readFileSync('/credentials/data-members.json', 'utf8'));
+    const secret: string = JSON.parse(
+      readFileSync('/credentials/data.json', 'utf8'),
+    ).secret;
+    async function login(member: { username: string; password: string }) {
+      await page.goto('/login');
+      await page.getByLabel('账号', { exact: true }).fill(member.username);
+      await page.getByLabel('密码', { exact: true }).fill(member.password);
+      const received = page.waitForResponse(
+        (r) =>
+          r.url().endsWith('/auth/login') && r.request().method() === 'POST',
+      );
+      await page.getByRole('button', { name: '登录', exact: true }).click();
+      const value: string = (await (await received).json()).data.access_token;
+      await expect(
+        page.getByRole('heading', { name: '个人资料', exact: true }),
+      ).toBeVisible();
+      return value;
+    }
+    async function reauth(password: string) {
+      await page.getByLabel('当前密码', { exact: true }).fill(password);
+      await page.getByRole('button', { name: '验证密码', exact: true }).click();
+      await expect(
+        page.getByText('密码验证完成，可以继续操作。', { exact: true }),
+      ).toBeVisible();
+    }
+    async function http(
+      access: string,
+      path: string,
+      method = 'GET',
+      body?: unknown,
+    ) {
+      return page.evaluate(
+        async ({ access, path, method, body }) => {
+          const response = await fetch(`/api/v1${path}`, {
+            method,
+            headers: {
+              Authorization: `Bearer ${access}`,
+              ...(body === undefined
+                ? {}
+                : { 'Content-Type': 'application/json' }),
+            },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          });
+          return { status: response.status, body: await response.json() };
+        },
+        { access, path, method, body },
+      );
+    }
+    async function logout() {
+      await page.getByRole('button', { name: '退出登录', exact: true }).click();
+      await expect(
+        page.getByRole('button', { name: '登录', exact: true }),
+      ).toBeVisible();
+    }
+    phase('data-matrix-setup');
+    const rootAccess = await login(root);
+    await reauth(root.password);
+    const foreignRecord: string = (await http(rootAccess, '/data-records')).body
+      .data.items[0].id;
+    const definition = {
+      mode: 'fields',
+      scope: 'owner',
+      pointers: ['/account'],
+      projections: [
+        { code: 'region', pointer: '/region', low_sensitivity: true },
+      ],
+    };
+    const created = await http(rootAccess, '/data-types', 'POST', {
+      code: 'browser_matrix',
+      name: 'Matrix',
+      definition,
+    });
+    expect(created.status).toBe(201);
+    const typeId: string = created.body.data.id;
+    expect(
+      (
+        await http(rootAccess, `/data-types/${typeId}/status`, 'PUT', {
+          expected_revision: 1,
+          status: 'active',
+        })
+      ).status,
+    ).toBe(200);
+    const data = { account: 'matrix', region: 'test', secret };
+    const submit = (access: string) =>
+      http(access, '/data-records', 'POST', {
+        type_id: typeId,
+        submission_id: randomUUID(),
+        payload: data,
+      });
+    const machine = members.api_user!;
+    phase('data-machine');
+    await page.goto(`/users/${machine.id}/tokens`);
+    await page.getByRole('button', { name: '签发 Token', exact: true }).click();
+    const scopeLabels = [
+      '读取安全数据类型目录',
+      '提交自身数据',
+      '查询自身数据元信息',
+      '读取自身数据原文（敏感内容）',
+    ];
+    for (const label of ['读取自身资料', ...scopeLabels])
+      await expect(page.getByLabel(label, { exact: true })).not.toBeChecked();
+    await page
+      .getByLabel('Token 名称', { exact: true })
+      .fill('data-matrix-full');
+    await page.getByLabel('有效期（天）', { exact: true }).fill('1');
+    for (const label of scopeLabels)
+      await page.getByLabel(label, { exact: true }).check();
+    await page.getByRole('button', { name: '确认签发', exact: true }).click();
+    const tokenField = page.getByLabel('API Token 原文', { exact: true });
+    await expect(tokenField).toBeVisible();
+    const token = await tokenField.inputValue();
+    await page
+      .getByRole('button', { name: '完成并清除 Token 原文', exact: true })
+      .click();
+    await expect(tokenField).toHaveCount(0);
+    expect((await http(token, '/data-types')).status).toBe(200);
+    const accepted = await submit(token);
+    expect(accepted.status).toBe(201);
+    const machineRecord: string = accepted.body.data.id;
+    expect(accepted.body.data.owner_id).toBe(machine.id);
+    expect((await http(token, '/data-records')).body.data.total).toBe(1);
+    expect((await http(token, `/data-records/${foreignRecord}`)).status).toBe(
+      404,
+    );
+    expect(
+      (await http(token, `/data-records/${foreignRecord}/payload`)).status,
+    ).toBe(404);
+    expect(
+      (await http(token, `/data-records/${machineRecord}/payload`)).status,
+    ).toBe(200);
+    expect(
+      (await http(rootAccess, `/data-records/${machineRecord}/payload`)).status,
+    ).toBe(200);
+    expect(
+      (
+        await http(token, '/data-types', 'POST', {
+          code: 'forbidden_type',
+          name: 'Denied',
+          definition,
+        })
+      ).status,
+    ).toBe(403);
+    const limited = await http(
+      rootAccess,
+      `/users/${machine.id}/tokens`,
+      'POST',
+      { name: 'data-matrix-read', scopes: ['data.read'], expires_in_days: 1 },
+    );
+    expect(limited.status).toBe(201);
+    const limitedToken: string = limited.body.data.token;
+    expect((await http(limitedToken, '/data-types')).status).toBe(403);
+    expect(
+      (await http(limitedToken, `/data-records/${machineRecord}`)).status,
+    ).toBe(200);
+    expect(
+      (await http(limitedToken, `/data-records/${machineRecord}/payload`))
+        .status,
+    ).toBe(403);
+    expect((await submit(limitedToken)).status).toBe(403);
+    expect(
+      (
+        await http(
+          rootAccess,
+          `/users/${machine.id}/tokens/${limited.body.data.id}`,
+          'DELETE',
+        )
+      ).status,
+    ).toBe(200);
+    expect((await http(limitedToken, '/data-records')).status).toBe(401);
+    // The actual one-time UI token's identifier is encoded in its public middle segment.
+    expect(
+      (
+        await http(
+          rootAccess,
+          `/users/${machine.id}/tokens/${token.split('.')[1]}`,
+          'DELETE',
+        )
+      ).status,
+    ).toBe(200);
+    expect((await http(token, `/data-records/${machineRecord}`)).status).toBe(
+      401,
+    );
+    page = await memberContext.newPage();
+
+    phase('data-member');
+    const member = members.user!;
+    const memberAccess = await login(member);
+    const own = await submit(memberAccess);
+    expect(own.status).toBe(201);
+    const memberRecord: string = own.body.data.id;
+    const ownPage = await http(memberAccess, '/data-records');
+    expect(ownPage.body.data.total).toBe(1);
+    expect(
+      ownPage.body.data.items.every(
+        (item: { owner_id: string }) => item.owner_id === member.id,
+      ),
+    ).toBe(true);
+    expect(
+      (await http(memberAccess, `/data-records/${machineRecord}`)).status,
+    ).toBe(404);
+    expect(
+      (await http(memberAccess, `/data-records?owner_id=${machine.id}`)).status,
+    ).toBe(403);
+    expect(
+      (await http(memberAccess, `/data-records/${memberRecord}/payload`))
+        .status,
+    ).toBe(403);
+    await reauth(member.password);
+    expect(
+      (await http(memberAccess, `/data-records/${machineRecord}/payload`))
+        .status,
+    ).toBe(404);
+    await page.getByRole('link', { name: '数据类型', exact: true }).click();
+    await expect(
+      page.getByRole('heading', { name: '数据类型', exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: '创建草稿', exact: true }),
+    ).toHaveCount(0);
+    await page.getByRole('link', { name: '数据中心', exact: true }).click();
+    await page.getByRole('link', { name: memberRecord, exact: true }).click();
+    await page
+      .getByRole('button', { name: '查看数据原文', exact: true })
+      .click();
+    await expect(page.getByLabel('数据原文', { exact: true })).toBeVisible();
+    expect(
+      (
+        await page.getByLabel('数据原文', { exact: true }).textContent()
+      )?.includes(secret),
+    ).toBe(true);
+    await logout();
+    expect(
+      await page.evaluate(
+        (value) => document.body.textContent?.includes(value),
+        secret,
+      ),
+    ).toBe(false);
+
+    phase('data-admin');
+    const admin = members.admin!;
+    const adminAccess = await login(admin);
+    const adminResult = await submit(adminAccess);
+    expect(adminResult.status).toBe(201);
+    const adminRecord: string = adminResult.body.data.id;
+    expect(
+      (await http(adminAccess, `/data-records?type_id=${typeId}`)).body.data
+        .total,
+    ).toBe(3);
+    expect(
+      (await http(adminAccess, `/data-records/${memberRecord}`)).status,
+    ).toBe(200);
+    await reauth(admin.password);
+    expect(
+      (await http(adminAccess, `/data-records/${memberRecord}/payload`)).status,
+    ).toBe(404);
+    await page.getByRole('link', { name: '数据中心', exact: true }).click();
+    await page.getByRole('link', { name: memberRecord, exact: true }).click();
+    await expect(
+      page.getByRole('heading', { name: '数据详情', exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: '查看数据原文', exact: true }),
+    ).toHaveCount(0);
+    await page.getByRole('link', { name: '返回数据中心', exact: true }).click();
+    await page.getByRole('link', { name: adminRecord, exact: true }).click();
+    await page
+      .getByRole('button', { name: '查看数据原文', exact: true })
+      .click();
+    await expect(page.getByLabel('数据原文', { exact: true })).toBeVisible();
+    phase('data-late');
+    await page
+      .getByRole('button', { name: '隐藏并清除原文', exact: true })
+      .click();
+    let release = () => {};
+    let started = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fetched = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const rawPath = `**/api/v1/data-records/${adminRecord}/payload`;
+    await page.route(
+      rawPath,
+      async (route) => {
+        const actual = await route.fetch();
+        expect(actual.status()).toBe(200);
+        started();
+        await gate;
+        await route.fulfill({ response: actual });
+      },
+      { times: 1 },
+    );
+    try {
+      const delivered = page.waitForResponse((item) =>
+        item.url().endsWith(`/data-records/${adminRecord}/payload`),
+      );
+      await page
+        .getByRole('button', { name: '查看数据原文', exact: true })
+        .click();
+      await fetched;
+      await page.goBack();
+      await expect(
+        page.getByRole('heading', { name: '数据中心', exact: true }),
+      ).toBeVisible();
+      release();
+      await (await delivered).finished();
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+      await expect(page.getByLabel('数据原文', { exact: true })).toHaveCount(0);
+      expect(
+        await page.evaluate(
+          (value) => document.body.textContent?.includes(value),
+          secret,
+        ),
+      ).toBe(false);
+    } finally {
+      release();
+      await page.unroute(rawPath);
+    }
+    await page.getByRole('link', { name: adminRecord, exact: true }).click();
+    await page
+      .getByRole('button', { name: '查看数据原文', exact: true })
+      .click();
+    await expect(page.getByLabel('数据原文', { exact: true })).toBeVisible();
+    phase('data-role-change');
+    expect(
+      (
+        await http(rootAccess, `/users/${admin.id}/role`, 'PUT', {
+          role_code: 'user',
+        })
+      ).status,
+    ).toBe(200);
+    await page.getByRole('button', { name: '更新权限', exact: true }).click();
+    await expect(page.getByLabel('数据原文', { exact: true })).toHaveCount(0);
+    expect(
+      (await http(adminAccess, `/data-records/${memberRecord}`)).status,
+    ).toBe(404);
+    await page.getByRole('link', { name: '返回数据中心', exact: true }).click();
+    await expect(
+      page.getByRole('heading', { name: '数据中心', exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('link', { name: memberRecord, exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole('link', { name: adminRecord, exact: true }),
+    ).toBeVisible();
+    expect((await http(adminAccess, '/data-records')).body.data.total).toBe(1);
+    await logout();
+    expect(
+      await page.evaluate(() => localStorage.length + sessionStorage.length),
+    ).toBe(0);
+    page = rootPage;
+    await logout();
+  } finally {
+    await memberContext.close();
+  }
 });
