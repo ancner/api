@@ -55,6 +55,15 @@ compose up --detach --wait --wait-timeout 180 backend frontend
 # Test startup configuration before serving requests; no native request logs enabled.
 compose run --rm --no-deps entry nginx -t
 compose up --detach --wait --wait-timeout 60 entry
+if [ "$BROWSER_SUITE" = data ]; then
+  test "$(compose ps --status running -q backend | wc -l | tr -d ' ')" = 1
+  for service in backend postgres redis; do
+    container_id=$(compose ps -q "$service")
+    test "$(docker inspect --format '{{.HostConfig.Memory}}' "$container_id")" = 536870912
+    test "$(docker inspect --format '{{.HostConfig.NanoCpus}}' "$container_id")" = 1000000000
+  done
+  echo 'Data measurement runtime validated: one backend container; backend/PostgreSQL/Redis each 1 CPU and 512 MiB.'
+fi
 # Browser requests only four fixed fault actions through its private /tmp.
 # The job CLI retains all Docker access; no socket or controller is exposed to tests.
 browser_name="$project-browser"

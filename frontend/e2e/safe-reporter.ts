@@ -6,6 +6,7 @@ import type {
   TestResult,
   Suite,
 } from '@playwright/test/reporter';
+import { safeMeasurements } from './data-metrics';
 
 // Never print failure errors, DOM, locators, request bodies or credentials.
 export default class SafeReporter implements Reporter {
@@ -29,6 +30,7 @@ export default class SafeReporter implements Reporter {
       'data-duplicate',
       'data-reconcile',
       'data-concurrent',
+      'data-measurements',
       'data-payload',
       'data-hide',
       'data-navigation',
@@ -197,6 +199,19 @@ export default class SafeReporter implements Reporter {
     console.log(
       JSON.stringify({ case: id, status: result.status, phase, diagnostic }),
     );
+    if (id === 'B17-DATA' && result.status === 'passed') {
+      const annotation = test.annotations.find(
+        (item) => item.type === 'data-measurements',
+      );
+      const rows = safeMeasurements(annotation?.description ?? '');
+      if (!rows) {
+        this.incomplete = true;
+        console.log('Data measurements invalid; details suppressed.');
+      } else {
+        for (const row of rows)
+          console.log(JSON.stringify({ data_measurement: row }));
+      }
+    }
   }
   onError() {
     console.log('Browser execution error; sensitive details suppressed.');

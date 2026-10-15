@@ -1,12 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
+import { measurement, type DataMeasurement } from './data-metrics';
 
 test('B17-DATA encrypted receive reject reconcile and clear', async ({
   page,
 }) => {
   test.setTimeout(180_000);
   page.setDefaultTimeout(15_000);
+  expect(process.getuid?.()).toBe(1000);
+  expect(process.version).toBe('v20.20.2');
+  expect(page.context().browser()?.version().startsWith('156.')).toBe(true);
+  const measurements: DataMeasurement[] = [];
   const phase = (description: string) => {
     test.info().annotations.length = 0;
     test.info().annotations.push({ type: 'phase', description });
@@ -194,11 +199,21 @@ test('B17-DATA encrypted receive reject reconcile and clear', async ({
   expect(posts).toBe(3);
 
   phase('data-concurrent');
-  const statuses = await page.evaluate(
+  const wave = await page.evaluate(
     async ({ access, typeId, data }) => {
-      return Promise.all(
+      const headers = { Authorization: `Bearer ${access}` };
+      const before = await fetch('/api/v1/data-records', {
+        headers,
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (before.status !== 200 || (await before.json()).data.total !== 2)
+        throw new Error('Invalid measurement baseline');
+      const start = performance.now();
+      const samples = await Promise.all(
         Array.from({ length: 8 }, async () => {
+          const began = performance.now();
           const result = await fetch('/api/v1/data-records', {
+            signal: AbortSignal.timeout(15_000),
             method: 'POST',
             headers: {
               Authorization: `Bearer ${access}`,
@@ -210,14 +225,132 @@ test('B17-DATA encrypted receive reject reconcile and clear', async ({
               payload: data,
             }),
           });
-          return result.status;
+          await result.json();
+          return { status: result.status, ms: performance.now() - began };
         }),
       );
+      return {
+        samples,
+        window: performance.now() - start,
+        bytes: new TextEncoder().encode(JSON.stringify(data)).length,
+      };
     },
     { access, typeId, data: payload('race') },
   );
-  expect(statuses.filter((status) => status === 201)).toHaveLength(1);
-  expect(statuses.filter((status) => status === 409)).toHaveLength(7);
+  expect(wave.samples.filter((sample) => sample.status === 201)).toHaveLength(
+    1,
+  );
+  expect(wave.samples.filter((sample) => sample.status === 409)).toHaveLength(
+    7,
+  );
+  for (const status of [201, 409] as const)
+    measurements.push(
+      measurement(
+        {
+          name: status === 201 ? 'write_race_success' : 'write_race_duplicate',
+          status,
+          concurrency: 8,
+          wave_requests: 8,
+          records_before: 2,
+          records_after: 3,
+          payload_bytes: wave.bytes,
+          warmup_requests: 0,
+          window_ms: wave.window,
+        },
+        wave.samples
+          .filter((sample) => sample.status === status)
+          .map((sample) => sample.ms),
+      ),
+    );
+
+  phase('data-measurements');
+  for (const concurrency of [1, 4, 8] as const) {
+    const measured = await page.evaluate(
+      async ({ access, concurrency }) => {
+        const headers = { Authorization: `Bearer ${access}` };
+        const read = async () => {
+          const began = performance.now();
+          const result = await fetch('/api/v1/data-records', {
+            headers,
+            signal: AbortSignal.timeout(15_000),
+          });
+          const body = await result.json();
+          if (
+            result.status !== 200 ||
+            body.data.total !== 3 ||
+            body.data.items.length !== 3
+          )
+            throw new Error('Invalid measured metadata response');
+          return performance.now() - began;
+        };
+        await read();
+        const start = performance.now();
+        const samples: number[] = [];
+        // Fixed batches: 32 requests per cohort, never more than eight in flight.
+        for (let offset = 0; offset < 32; offset += concurrency)
+          samples.push(
+            ...(await Promise.all(Array.from({ length: concurrency }, read))),
+          );
+        return { samples, window: performance.now() - start };
+      },
+      { access, concurrency },
+    );
+    measurements.push(
+      measurement(
+        {
+          name: `metadata_c${concurrency}`,
+          status: 200,
+          concurrency,
+          wave_requests: 32,
+          records_before: 3,
+          records_after: 3,
+          payload_bytes: 0,
+          warmup_requests: 1,
+          window_ms: measured.window,
+        },
+        measured.samples,
+      ),
+    );
+  }
+  const originals = await page.evaluate(
+    async ({ access, id, secret }) => {
+      const samples: number[] = [];
+      const start = performance.now();
+      for (let index = 0; index < 8; index += 1) {
+        const began = performance.now();
+        const response = await fetch(`/api/v1/data-records/${id}/payload`, {
+          headers: { Authorization: `Bearer ${access}` },
+          signal: AbortSignal.timeout(15_000),
+        });
+        const body = await response.json();
+        if (
+          response.status !== 200 ||
+          body.data.secret !== secret ||
+          body.data.account !== 'first'
+        )
+          throw new Error('Invalid measured payload response');
+        samples.push(performance.now() - began);
+      }
+      return { samples, window: performance.now() - start };
+    },
+    { access, id: first.id as string, secret: fixture.secret },
+  );
+  measurements.push(
+    measurement(
+      {
+        name: 'payload_c1',
+        status: 200,
+        concurrency: 1,
+        wave_requests: 8,
+        records_before: 3,
+        records_after: 3,
+        payload_bytes: 0,
+        warmup_requests: 0,
+        window_ms: originals.window,
+      },
+      originals.samples,
+    ),
+  );
 
   phase('data-payload');
   await page.getByRole('link', { name: '查看已接收记录', exact: true }).click();
@@ -310,6 +443,10 @@ test('B17-DATA encrypted receive reject reconcile and clear', async ({
     page.getByRole('button', { name: '登录', exact: true }),
   ).toBeVisible();
   await clearSecrets(page);
+  test.info().annotations.push({
+    type: 'data-measurements',
+    description: JSON.stringify(measurements),
+  });
 });
 
 test('B18-MATRIX real owner boundaries machine scopes and role reduction', async ({

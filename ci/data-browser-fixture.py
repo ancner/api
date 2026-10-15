@@ -21,6 +21,7 @@ from api_platform.application.data_crypto import EncryptedPayload, PayloadContex
 from api_platform.bootstrap.data_settings import DataSettings
 from api_platform.bootstrap.initialize_admin import initialize
 from api_platform.bootstrap.register_data_keys import register
+from api_platform.bootstrap.settings import Settings
 from api_platform.domain.data_definition import decode_definition
 from api_platform.infrastructure.data_crypto import AeadDataProtector
 from api_platform.infrastructure.data_json import JcsCanonicalizer, decode_payload
@@ -168,7 +169,7 @@ async def verify(secret: str, members: dict) -> None:
                 "data.type.activate": 1,
                 "data.type.pause": 1,
                 "data.submit": 3,
-                "data.payload.read": 4,
+                "data.payload.read": 12,
             }
             check(
                 {action: sum(item["action"] == action for item in audits) for action in expected}
@@ -286,7 +287,7 @@ async def verify(secret: str, members: dict) -> None:
                 )
             matrix_audits = [item for item in all_audits if item["target_id"] == matrix_type["id"]]
             check(
-                len(all_audits) == 21
+                len(all_audits) == 29
                 and sorted(item["action"] for item in matrix_audits)
                 == ["data.type.activate", "data.type.create"]
                 and all(
@@ -383,6 +384,22 @@ def main() -> None:
         print("Data browser fixture step: seed-members", flush=True)
         asyncio.run(seed_members(json.loads(Path("/credentials/data-members.json").read_text())))
         print("Data browser fixture step: initialized", flush=True)
+        settings = Settings()
+        print(
+            json.dumps(
+                {
+                    "data_measurement_environment": {
+                        "python": ".".join(str(value) for value in sys.version_info[:3]),
+                        "db_pool_size": settings.db_pool_size,
+                        "db_max_overflow": settings.db_max_overflow,
+                        "db_pool_timeout_seconds": settings.db_pool_timeout_seconds,
+                        "db_statement_timeout_ms": settings.db_statement_timeout_ms,
+                        "db_lock_timeout_ms": settings.db_lock_timeout_ms,
+                    }
+                }
+            ),
+            flush=True,
+        )
     elif mode == "verify":
         secret = json.loads(Path("/credentials/data.json").read_text())["secret"]
         members = json.loads(Path("/credentials/data-members.json").read_text())
