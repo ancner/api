@@ -14,6 +14,7 @@ P4-04B 的数据开启 HTTPS、B17/B18、最终 SQL、秘密清理以及全部�
 | 接收、拒重与未知结果 | `test_data_records_integration.py`、`test_data_record_http_integration.py`、B17 | owner/type 与 submission 约束独立；并发仅一记录/成功审计；响应丢失只按自身编号核对，零自动重发 |
 | 事务和当前权限 | `test_data_records_integration.py`、`test_data_queries_integration.py` | 权限/状态变化、审计失败、凭据撤销和共享锁竞争实际拒绝或回滚，不泄露未提交/未审计结果 |
 | 查询、范围与分页 | `test_data_queries_integration.py`、`test_data_records_http.py`、B18 | count/items 同语句与范围；稳定分页与时间过滤；self 不访问他人，管理员元数据 all 不等于他人原文权限 |
+| 权限声明与执行一致 | `test_identity_http.py`、`test_data_record_http_integration.py`、管理员列表组件回归、B18 | `/me` 声明须与当前角色和凭据的实际数据边界一致；不得把人类特权范围赋给 API Token，不得因范围声明生成未授予动作；角色缩减后同步收窄 |
 | 加密与密钥绑定 | `test_data_foundation.py`、`test_data_persistence.py`、`test_data_queries_integration.py`、最终 SQL | 密文认证/AAD/缺键失败拒绝；新加密键不破坏旧读；原类型去重键固定；同 ID 误换/跨 ID 别名拒绝；启动不自动注册 |
 | 凭据与原文独立授权 | 数据 HTTP/Query 测试、B18 | 近期复核、临时身份、独立 scope/最小交集、归属与撤销；成功原文审计的 actor 是实际调用者 |
 | 页面秘密生命周期 | `frontend/src/features/data/data.test.tsx`、B17/B18 | 不自动请求原文；输入提交清空；隐藏/导航/退出/已知降权清理；迟到响应不回填；不入 Query/Mutation/storage/URL/日志 |
