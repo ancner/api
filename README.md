@@ -2,6 +2,8 @@
 
 团队内部使用的单租户数据与开放 API 平台。工程包含身份/RBAC、API Token、可配置数据类型、加密接收与授权查询；实际验收与阶段进度见状态中心。
 
+已批准的手动发布与永久领取后端契约、编号核对和独立原文使用方式见[永久领取说明](docs/permanent-claims-usage.md)，实际阶段与未完成项仍只见状态中心。
+
 开始协作先读 [AGENTS.md](AGENTS.md) 和 [PROJECT_STATUS.md](PROJECT_STATUS.md)，阶段计划见 [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md)，架构依据见 [DECISIONS.md](DECISIONS.md)。本文件只说明工程使用方式，不重复维护状态。
 
 ## 工程结构
