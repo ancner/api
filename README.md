@@ -8,7 +8,7 @@
 
 P5本次必要增量已由#203完整签收，实际证据见状态中心。用户选择的下一增量见[现有数据管理体验与统计计划](docs/data-management-experience-plan.md)，具体授权与实际结果以状态中心最新记录为准。
 
-UX-01列表体验已由#207签收。ADR-024统计方案已明确批准，新增`GET /api/v1/data-statistics/records`、`/publications`、`/claims`复用既有读取/发布管理权限，仅提供源记录总数、发布状态及自身领取终态计数；参数必须包含含时区的`created_from`和`created_to`，UTC半开窗口最多31天。统计概览在原有页面显式查询，不代表实时可领取库存。具体范围见[统计契约](docs/data-statistics-review.md)，实际验收见状态中心。
+UX-01列表体验已由#207签收，ADR-024统计增量已由#220完整验收。三个`GET /api/v1/data-statistics/{records|publications|claims}`接口复用既有读取/发布管理权限，仅提供源记录总数、发布状态及自身领取终态计数；参数必须包含含时区的`created_from`和`created_to`，UTC半开窗口最多31天。统计概览在原有页面显式查询，不代表实时可领取库存。具体范围见[统计契约](docs/data-statistics-review.md)，实际验收见状态中心。
 
 后台操作、统计口径、原文清理及未知响应核对见[团队使用指南](docs/team-data-workspace-guide.md)。
 

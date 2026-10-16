@@ -1,6 +1,6 @@
-# 数据统计首批契约审查（ADR-024 提案）
+# 数据统计首批契约（ADR-024 已批准）
 
-日期：2026-10-16。状态：用户已明确批准0b6a155完整方案；须#207完整验收通过后实施，不提前编写统计实现。实际实现/验收唯一见[状态中心](../PROJECT_STATUS.md)。本方案落实[体验与统计计划](data-management-experience-plan.md)的UX-02，先做有界概览，不做全局库存、趋势或任意敏感字段统计。
+日期：2026-10-16。用户明确批准0b6a155完整方案，#207完整通过后才实施，最终#220完整验收；以下是已接受的契约，实际证据与限制唯一见[状态中心](../PROJECT_STATUS.md)。本方案落实[体验与统计计划](data-management-experience-plan.md)的UX-02，先做有界概览，不做全局库存、趋势或任意敏感字段统计。
 
 ## 1. 背景、备选与建议
 
@@ -10,7 +10,7 @@
 
 ## 2. 指标和授权
 
-| 候选接口（GET） | 必须具备的既有动作 | 范围与指标 |
+| 接口（GET） | 必须具备的既有动作 | 范围与指标 |
 | --- | --- | --- |
 | `/api/v1/data-statistics/records` | `data.read` | 源记录的total。人类管理员/超级管理员沿用现有获准all上界；普通用户及机器沿用self；可获准使用owner_id进一步收窄 |
 | `/api/v1/data-statistics/publications` | `data.publish.manage` | 仅既有超级管理员人类身份/all、同会话5分钟内密码复核；total/published/withdrawn，满足total=published+withdrawn |
