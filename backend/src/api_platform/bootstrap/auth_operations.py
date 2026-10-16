@@ -86,7 +86,8 @@ async def _available(operation: Awaitable[T]) -> T:
 
 
 class ComposedAuthOperations:
-    def __init__(self, resources: Resources) -> None:
+    def __init__(self, resources: Resources, *, publications_enabled: bool = False) -> None:
+        self._publications_enabled = publications_enabled
         identity = resources.identity
         if identity is None:
             raise AuthenticationLimiterUnavailable
@@ -302,6 +303,7 @@ class ComposedAuthOperations:
             user.permissions,
             machine=False,
             temporary=user.state.must_change_password,
+            publications_enabled=self._publications_enabled,
         )
 
     async def reauth_preflight(

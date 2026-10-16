@@ -108,10 +108,13 @@ def profile_summary(
     machine: bool,
     temporary: bool = False,
     claims_enabled: bool = False,
+    publications_enabled: bool = False,
 ) -> dict[str, object]:
     if not claims_enabled:
-        permissions -= CLAIM_ACTIONS
-    elif machine or role != "super_admin":
+        permissions -= CLAIM_ACTIONS - (
+            frozenset({"data.publish.manage"}) if publications_enabled else frozenset()
+        )
+    if machine or role != "super_admin":
         permissions -= frozenset({"data.publish.manage"})
     if temporary:
         permissions &= frozenset({"profile.read", "profile.password.change", "session.revoke"})

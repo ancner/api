@@ -94,15 +94,19 @@ echo 'Checking graceful shutdown.'
 echo 'Checking scoped data request limits at the proxy.'
 compose exec -T backend python -c '
 import http.client, json
-for path in ("/api/v1/data-types", "/api/v1/data-records"):
+for path, method, limit, error in (
+    ("/api/v1/data-types", "POST", 65536, "PAYLOAD_TOO_LARGE"),
+    ("/api/v1/data-records", "POST", 65536, "PAYLOAD_TOO_LARGE"),
+    ("/api/v1/data-publications/00000000-0000-4000-8000-000000000001", "PUT", 16384, "REQUEST_TOO_LARGE"),
+):
     connection = http.client.HTTPConnection("frontend", 8080, timeout=5)
-    connection.request("POST", path, b"x" * 65537, {"Content-Type": "application/json"})
+    connection.request(method, path, b"x" * (limit + 1), {"Content-Type": "application/json"})
     response = connection.getresponse()
     assert response.status == 413
     assert response.getheader("Content-Type").startswith("application/json")
     assert response.getheader("Cache-Control") == "no-store"
     assert response.getheader("Set-Cookie") is None
-    assert json.loads(response.read()) == {"code": 413, "message": "Request rejected", "data": {"error_code": "PAYLOAD_TOO_LARGE"}}
+    assert json.loads(response.read()) == {"code": 413, "message": "Request rejected", "data": {"error_code": error}}
     connection.close()
 '
 echo 'Scoped data request limits and no-store JSON rejection validated.'

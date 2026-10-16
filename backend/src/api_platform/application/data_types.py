@@ -82,7 +82,12 @@ async def authorize(
     *,
     manage: bool = False,
     action: Literal[
-        "data.type.read", "data.type.manage", "data.submit", "data.read", "data.payload.read"
+        "data.type.read",
+        "data.type.manage",
+        "data.submit",
+        "data.read",
+        "data.payload.read",
+        "data.publish.manage",
     ]
     | None = None,
 ) -> TokenUser:
@@ -93,6 +98,7 @@ async def authorize(
         "data.submit",
         "data.read",
         "data.payload.read",
+        "data.publish.manage",
     } or (manage and action not in {None, "data.type.manage"}):
         raise IdentityForbidden()
     user, credential = await repo.identity(actor)
@@ -126,8 +132,11 @@ async def authorize(
     if user.state.must_change_password:
         raise IdentityPasswordChangeRequired()
     action = action or ("data.type.manage" if manage else "data.type.read")
-    manage = action == "data.type.manage"
-    if action not in allowed or (manage and (actor.token or user.role != "super_admin")):
+    manage = action in {"data.type.manage", "data.publish.manage"}
+    if action not in allowed or (
+        manage
+        and (actor.token or user.role != "super_admin" or user.state.principal_type != "human")
+    ):
         raise IdentityForbidden()
     if manage or (action == "data.payload.read" and not actor.token):
         assert isinstance(credential, TokenSession)

@@ -119,9 +119,7 @@ def test_temporary_or_ungranted_claim_actions_are_not_created():
     )["actions"] == ["profile.read"]
 
 
-def test_claim_switch_defaults_off_and_foundation_refuses_uncomposed_services(
-    settings, monkeypatch
-):
+def test_claim_switch_defaults_off_and_requires_data_enabled(settings, monkeypatch):
     monkeypatch.delenv("API_DATA_CLAIMS_ENABLED", raising=False)
     assert DataSettings().claims_enabled is False
     monkeypatch.setenv("API_DATA_CLAIMS_ENABLED", "true")
