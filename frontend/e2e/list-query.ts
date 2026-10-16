@@ -7,6 +7,10 @@ export async function verifyStatisticOverview(
 ) {
   const panel = page.getByRole('region', { name: '数据统计概览' });
   await expect(panel.getByText('尚未查询统计。')).toBeVisible();
+  // The form is prefilled on mount; fixtures may submit records afterwards.
+  await panel
+    .getByLabel('统计结束时间（含时区）', { exact: true })
+    .fill(new Date().toISOString());
   const start = await panel
     .getByLabel('统计开始时间（含时区）', { exact: true })
     .inputValue();

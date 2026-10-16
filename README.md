@@ -10,6 +10,8 @@ P5本次必要增量已由#203完整签收，实际证据见状态中心。用�
 
 UX-01列表体验已由#207签收。ADR-024统计方案已明确批准，新增`GET /api/v1/data-statistics/records`、`/publications`、`/claims`复用既有读取/发布管理权限，仅提供源记录总数、发布状态及自身领取终态计数；参数必须包含含时区的`created_from`和`created_to`，UTC半开窗口最多31天。统计概览在原有页面显式查询，不代表实时可领取库存。具体范围见[统计契约](docs/data-statistics-review.md)，实际验收见状态中心。
 
+后台操作、统计口径、原文清理及未知响应核对见[团队使用指南](docs/team-data-workspace-guide.md)。
+
 开始协作先读 [AGENTS.md](AGENTS.md) 和 [PROJECT_STATUS.md](PROJECT_STATUS.md)，阶段计划见 [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md)，架构依据见 [DECISIONS.md](DECISIONS.md)。本文件只说明工程使用方式，不重复维护状态。
 
 ## 工程结构
