@@ -25,6 +25,7 @@ export function MetadataPagination({
       </p>
       <div className="flex gap-2">
         <Button
+          type="button"
           variant="outline"
           size="sm"
           disabled={disabled || page === 1}
@@ -33,6 +34,7 @@ export function MetadataPagination({
           上一页
         </Button>
         <Button
+          type="button"
           variant="outline"
           size="sm"
           disabled={disabled || page * pageSize >= total}

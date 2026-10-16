@@ -169,6 +169,85 @@ function noSecrets(application: ApplicationSession) {
   );
 }
 describe('permanent claim workspace', () => {
+  it('selects a catalogue type without claiming and freezes selection after an unknown result', async () => {
+    const { handlers, user, calls } = fixture('/claims', {
+      ...profile,
+      actions: [...profile.actions, 'data.type.read'],
+      ranges: { ...profile.ranges, 'data.type.read': ['all'] },
+    });
+    await screen.findByLabelText('领取类型编号');
+    const requestId = (
+      screen.getByLabelText('领取编号（请保留用于核对）') as HTMLInputElement
+    ).value;
+    handlers.set('get /data-types', () =>
+      ok(
+        page([
+          {
+            id: tid,
+            code: 'fixture_type',
+            name: 'Fixture type',
+            status: 'paused',
+            revision: 2,
+            created_at: created,
+            updated_at: created,
+            frozen_at: created,
+            definition: {
+              mode: 'content',
+              scope: 'owner',
+              canonical_version: 'jcs-1',
+              pointers: [],
+              fields: [],
+              projections: [],
+            },
+          },
+        ]),
+      ),
+    );
+    expect(calls.some((v) => v.url === '/data-types')).toBe(false);
+    await user.click(screen.getByRole('button', { name: '从目录选择类型' }));
+    await user.click(
+      await screen.findByRole('button', {
+        name: '选择：Fixture type · fixture_type · 已暂停',
+      }),
+    );
+    expect(
+      (screen.getByLabelText('领取类型编号') as HTMLInputElement).value,
+    ).toBe(tid);
+    expect(
+      (screen.getByLabelText('领取编号（请保留用于核对）') as HTMLInputElement)
+        .value,
+    ).toBe(requestId);
+    expect(
+      calls.some((v) => v.url === '/data-claims' && v.method === 'post'),
+    ).toBe(false);
+    handlers.set('post /data-claims', () => fail(503, 'DATA_UNAVAILABLE'));
+    await user.click(screen.getByRole('button', { name: '确认领取一条' }));
+    await screen.findByRole('button', { name: '核对领取结果' });
+    expect(screen.queryByRole('button', { name: '从目录选择类型' })).toBeNull();
+    expect(
+      (screen.getByLabelText('领取类型编号') as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByLabelText('领取编号（请保留用于核对）') as HTMLInputElement)
+        .value,
+    ).toBe(requestId);
+    const post = calls.filter(
+      (v) => v.url === '/data-claims' && v.method === 'post',
+    );
+    expect(post).toHaveLength(1);
+    expect(JSON.parse(post[0]?.data)).toEqual({
+      type_id: tid,
+      request_id: requestId,
+    });
+  });
+
+  it('retains manual claim entry without requesting an unauthorized catalogue', async () => {
+    const { calls } = fixture();
+    await screen.findByLabelText('领取类型编号');
+    expect(screen.queryByRole('button', { name: '从目录选择类型' })).toBeNull();
+    expect(calls.some((v) => v.url === '/data-types')).toBe(false);
+  });
+
   it.each([
     {
       path: '/claims',

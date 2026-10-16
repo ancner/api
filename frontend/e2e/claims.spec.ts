@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
 import { claimMetrics } from './claim-metrics';
 import { verifyListFilters, verifyStatisticOverview } from './list-query';
+import { verifyTypeSelection } from './type-selection';
 
 type Member = { id: string; username: string; password: string };
 const credentials = () => ({
@@ -260,7 +261,10 @@ test('B19-CLAIMS explicit publication permanent recovery raw boundaries and exac
         posted++;
     });
     await member.goto('/claims');
-    await member.getByLabel('领取类型编号', { exact: true }).fill(typeId);
+    phase('claim-type-picker');
+    await verifyTypeSelection(member, '领取类型编号', typeId);
+    expect(posted).toBe(0);
+    phase('claim-loss');
     await expect(
       member.getByText('当前条件下没有领取记录。', { exact: true }),
     ).toBeVisible();

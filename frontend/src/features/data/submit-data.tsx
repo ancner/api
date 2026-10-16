@@ -18,6 +18,7 @@ import {
   recordSchema,
 } from './contracts';
 import { JsonField } from './json-field';
+import { TypePicker } from './type-picker';
 const formSchema = z.object({
   type_id: z.string().uuid('请输入有效类型编号'),
   payload: z.string().refine(jsonObject, '请输入JSON对象'),
@@ -172,6 +173,16 @@ export function SubmitData({
               disabled={busy}
               error={form.formState.errors.type_id?.message}
               {...form.register('type_id')}
+            />
+            <TypePicker
+              profile={profile}
+              disabled={busy}
+              onSelect={(id) =>
+                form.setValue('type_id', id, {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                })
+              }
             />
             <JsonField
               id="submit-payload"

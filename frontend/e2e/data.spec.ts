@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
 import { measurement, type DataMeasurement } from './data-metrics';
 import { verifyListFilters, verifyStatisticOverview } from './list-query';
+import { verifyTypeSelection } from './type-selection';
 
 test('B17-DATA encrypted receive reject reconcile and clear', async ({
   page,
@@ -115,6 +116,9 @@ test('B17-DATA encrypted receive reject reconcile and clear', async ({
 
   phase('data-submit');
   await page.getByRole('link', { name: '数据中心', exact: true }).click();
+  phase('data-type-picker');
+  await verifyTypeSelection(page, '类型编号', typeId);
+  phase('data-submit');
   let posts = 0;
   page.on('request', (item) => {
     if (

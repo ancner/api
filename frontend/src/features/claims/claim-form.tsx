@@ -5,6 +5,7 @@ import type { Profile } from '@/features/auth/profile';
 import { useSecretOperation } from '@/features/auth/use-secret-operation';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/field';
+import { TypePicker } from '@/features/data/type-picker';
 import {
   claimError,
   claimPageSchema,
@@ -117,6 +118,9 @@ export function ClaimForm({
         disabled={busy || unknown || Boolean(result)}
         onChange={(e) => setTypeId(e.target.value.trim())}
       />
+      {!unknown && !result && (
+        <TypePicker profile={profile} disabled={busy} onSelect={setTypeId} />
+      )}
       {(message ?? operation.message) && (
         <p role="alert">{message ?? operation.message}</p>
       )}

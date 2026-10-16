@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { StrictMode } from 'react';
 import { MemoryRouter, useNavigate } from 'react-router';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -141,6 +148,180 @@ function fixture(path = '/data', authority = profile) {
   return { calls, handlers, application, user: userEvent.setup() };
 }
 describe('data workspace', () => {
+  it('browses a bounded type catalogue and selects without submitting or clearing payload', async () => {
+    const { calls, handlers, user } = fixture();
+    await screen.findByLabelText('类型编号');
+    const submission = (
+      screen.getByLabelText('提交编号（请保留用于核对）') as HTMLInputElement
+    ).value;
+    await user.type(screen.getByLabelText('类型编号'), tid);
+    await user.click(screen.getByLabelText('数据内容（JSON对象）'));
+    await user.paste('{"value":1}');
+    expect(calls.some((v) => v.url === '/data-types')).toBe(false);
+    handlers.set('get /data-types', (config) =>
+      ok({
+        items:
+          config.params.page === 1
+            ? [dtype]
+            : [{ ...dtype, id: other, name: 'Second type' }],
+        total: 21,
+        page: config.params.page,
+        page_size: 20,
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: '从目录选择类型' }));
+    await screen.findByRole('button', {
+      name: '选择：Data type · dataset · 草稿',
+    });
+    await user.click(
+      within(
+        screen.getByRole('navigation', { name: '可选类型分页' }),
+      ).getByRole('button', { name: '下一页' }),
+    );
+    await screen.findByRole('button', {
+      name: '选择：Second type · dataset · 草稿',
+    });
+    expect(
+      calls.filter((v) => v.method === 'post' && v.url === '/data-records'),
+    ).toHaveLength(0);
+    await user.click(
+      screen.getByRole('button', {
+        name: '选择：Second type · dataset · 草稿',
+      }),
+    );
+    expect(screen.queryByRole('region', { name: '选择数据类型' })).toBeNull();
+    expect((screen.getByLabelText('类型编号') as HTMLInputElement).value).toBe(
+      other,
+    );
+    expect(
+      (screen.getByLabelText('数据内容（JSON对象）') as HTMLTextAreaElement)
+        .value,
+    ).toBe('{"value":1}');
+    expect(
+      (screen.getByLabelText('提交编号（请保留用于核对）') as HTMLInputElement)
+        .value,
+    ).toBe(submission);
+    expect(
+      calls.filter((v) => v.method === 'post' && v.url === '/data-records'),
+    ).toHaveLength(0);
+    const pages = calls.filter((v) => v.url === '/data-types');
+    // StrictMode may cancel the initial observer's read and mount it again.
+    // Only cancelled reads may repeat; the live requests remain page-bounded.
+    expect(
+      pages.filter((v) => !v.signal?.aborted).map((v) => v.params),
+    ).toEqual([
+      { page: 1, page_size: 20 },
+      { page: 2, page_size: 20 },
+    ]);
+  });
+
+  it('hides stale type choices during refresh and retains manual input after a failure', async () => {
+    const { handlers, user, calls } = fixture();
+    await user.type(await screen.findByLabelText('类型编号'), tid);
+    await user.click(screen.getByRole('button', { name: '从目录选择类型' }));
+    await screen.findByRole('button', {
+      name: '选择：Data type · dataset · 草稿',
+    });
+    let finish!: (reply: Reply) => void;
+    handlers.set(
+      'get /data-types',
+      () =>
+        new Promise<Reply>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await user.click(screen.getByRole('button', { name: '刷新可选类型' }));
+    await screen.findByText('正在读取可选类型…');
+    expect(
+      screen.queryByRole('button', {
+        name: '选择：Data type · dataset · 草稿',
+      }),
+    ).toBeNull();
+    await act(async () =>
+      finish({ status: 503, data: { error_code: 'DATA_UNAVAILABLE' } }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText('正在读取可选类型…')).toBeNull(),
+    );
+    expect(
+      screen.queryByRole('button', {
+        name: '选择：Data type · dataset · 草稿',
+      }),
+    ).toBeNull();
+    expect((screen.getByLabelText('类型编号') as HTMLInputElement).value).toBe(
+      tid,
+    );
+    handlers.set('get /data-types', () =>
+      ok({ items: [dtype], total: 1, page: 1, page_size: 20 }),
+    );
+    await user.click(screen.getByRole('button', { name: '刷新可选类型' }));
+    await screen.findByRole('button', {
+      name: '选择：Data type · dataset · 草稿',
+    });
+    expect(
+      calls.filter((v) => v.method === 'post' && v.url === '/data-records'),
+    ).toHaveLength(0);
+  });
+
+  it.each(['action', 'range'])(
+    'keeps manual entry without loading types when the catalogue %s is missing',
+    async (missing) => {
+      const { calls } = fixture('/data', {
+        ...profile,
+        actions:
+          missing === 'action'
+            ? profile.actions.filter((v) => v !== 'data.type.read')
+            : profile.actions,
+        ranges:
+          missing === 'range'
+            ? { ...profile.ranges, 'data.type.read': [] }
+            : profile.ranges,
+      });
+      await screen.findByLabelText('类型编号');
+      expect(
+        screen.queryByRole('button', { name: '从目录选择类型' }),
+      ).toBeNull();
+      expect(calls.some((v) => v.url === '/data-types')).toBe(false);
+    },
+  );
+
+  it('discards late catalogue choices after authority reduction', async () => {
+    const { handlers, user, application } = fixture();
+    await screen.findByLabelText('类型编号');
+    let finish!: (reply: Reply) => void;
+    handlers.set(
+      'get /data-types',
+      () =>
+        new Promise<Reply>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await user.click(screen.getByRole('button', { name: '从目录选择类型' }));
+    await screen.findByText('正在读取可选类型…');
+    handlers.set('get /me', () =>
+      ok({
+        ...profile,
+        actions: profile.actions.filter((v) => v !== 'data.type.read'),
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: '更新权限' }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: '从目录选择类型' }),
+      ).toBeNull(),
+    );
+    await act(async () =>
+      finish(ok({ items: [dtype], total: 1, page: 1, page_size: 20 })),
+    );
+    expect(screen.queryByRole('region', { name: '选择数据类型' })).toBeNull();
+    expect(
+      application.queries
+        .getQueryCache()
+        .getAll()
+        .filter((v) => v.queryKey.includes('type-picker') && v.state.data),
+    ).toHaveLength(0);
+  });
+
   it('fills a fresh seven-day draft without querying or changing applied filters', async () => {
     const { calls, handlers, user } = fixture();
     await screen.findByText('尚未查询统计。');
