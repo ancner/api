@@ -16,6 +16,7 @@ import {
 } from './contracts';
 import { SubmitData } from './submit-data';
 import { ListSummary } from './list-summary';
+import { StatisticsPanel } from './statistics-panel';
 export function RecordsPage() {
   const profile = useOutletContext<Profile>();
   const authority = useDataBoundary(profile);
@@ -217,6 +218,7 @@ export function RecordsPage() {
           )}
         </section>
       )}
+      <StatisticsPanel profile={profile} kind="records" />
     </main>
   );
 }

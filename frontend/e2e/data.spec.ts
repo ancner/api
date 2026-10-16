@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
 import { measurement, type DataMeasurement } from './data-metrics';
-import { verifyListFilters } from './list-query';
+import { verifyListFilters, verifyStatisticOverview } from './list-query';
 
 test('B17-DATA encrypted receive reject reconcile and clear', async ({
   page,
@@ -158,6 +158,8 @@ test('B17-DATA encrypted receive reject reconcile and clear', async ({
     count: 1,
     unit: '数据记录',
   });
+  phase('data-statistics');
+  await verifyStatisticOverview(page, 'records', { total: 1 });
   await clearSecrets(page);
   await page
     .getByRole('button', { name: '开始新的数据提交', exact: true })

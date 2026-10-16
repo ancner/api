@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
 import { claimMetrics } from './claim-metrics';
-import { verifyListFilters } from './list-query';
+import { verifyListFilters, verifyStatisticOverview } from './list-query';
 
 type Member = { id: string; username: string; password: string };
 const credentials = () => ({
@@ -242,6 +242,12 @@ test('B19-CLAIMS explicit publication permanent recovery raw boundaries and exac
       count: 2,
       unit: '发布记录',
     });
+    phase('publication-statistics');
+    await verifyStatisticOverview(page, 'publications', {
+      total: 2,
+      published: 2,
+      withdrawn: 0,
+    });
     await clearSecrets(page, [secret]);
 
     phase('claim-loss');
@@ -357,6 +363,12 @@ test('B19-CLAIMS explicit publication permanent recovery raw boundaries and exac
       typeId,
       count: 1,
       unit: '领取请求',
+    });
+    phase('claim-statistics');
+    await verifyStatisticOverview(member, 'claims', {
+      total: 1,
+      allocated: 1,
+      no_candidate: 0,
     });
 
     phase('claim-late');
@@ -495,6 +507,20 @@ test('B19-CLAIMS explicit publication permanent recovery raw boundaries and exac
     expect(machineClaim.record_id).toBe(second);
     const empty = results.find((v) => v.body.data.outcome === 'no_candidate')!
       .body.data;
+    const statisticParams = new URLSearchParams({
+      created_from: new Date(Date.now() - 7 * 86400000).toISOString(),
+      created_to: new Date(Date.now() + 1000).toISOString(),
+      type_id: typeId,
+    });
+    const statisticPath = `/data-statistics/claims?${statisticParams}`;
+    expect(
+      (await http(page, read.token, statisticPath)).body.data.counts,
+    ).toEqual({ total: 8, allocated: 1, no_candidate: 7 });
+    expect((await http(page, allocate.token, statisticPath)).status).toBe(403);
+    expect((await http(page, raw.token, statisticPath)).status).toBe(403);
+    expect(
+      (await http(page, access, statisticPath)).body.data.counts.total,
+    ).toBe(0);
     expect(
       (await http(page, allocate.token, `/data-claims/${machineClaim.id}`))
         .status,

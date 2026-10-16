@@ -141,6 +141,136 @@ function fixture(path = '/data', authority = profile) {
   return { calls, handlers, application, user: userEvent.setup() };
 }
 describe('data workspace', () => {
+  it('discards a late statistic result after the known authority is reduced', async () => {
+    const { handlers, user, application } = fixture();
+    await screen.findByText('尚未查询统计。');
+    let finish!: (reply: Reply) => void;
+    let selected!: Record<string, string>;
+    handlers.set('get /data-statistics/records', (config) => {
+      selected = config.params;
+      return new Promise<Reply>((resolve) => {
+        finish = resolve;
+      });
+    });
+    await user.click(screen.getByRole('button', { name: '查询统计' }));
+    await screen.findByText('正在读取统计…');
+    handlers.set('get /me', () =>
+      ok({ ...profile, actions: ['profile.read'] }),
+    );
+    await user.click(screen.getByRole('button', { name: '更新权限' }));
+    await screen.findByText('当前账号没有数据查看或接收权限。');
+    await act(async () =>
+      finish(
+        ok({
+          scope: 'self',
+          created_from: selected.created_from,
+          created_to: selected.created_to,
+          as_of: new Date().toISOString(),
+          counts: { total: 999 },
+        }),
+      ),
+    );
+    expect(screen.queryByLabelText('统计结果')).toBeNull();
+    expect(
+      application.queries
+        .getQueryCache()
+        .getAll()
+        .filter(
+          (query) =>
+            query.queryKey.includes('statistics') &&
+            query.state.data !== undefined,
+        ),
+    ).toHaveLength(0);
+  });
+  it('requires an explicit bounded statistic query and hides old results during refresh and failure', async () => {
+    const { calls, handlers, user } = fixture();
+    await screen.findByText('尚未查询统计。');
+    expect(calls.some((v) => v.url?.startsWith('/data-statistics'))).toBe(
+      false,
+    );
+    handlers.set('get /data-statistics/records', (config) =>
+      ok({
+        scope: 'self',
+        created_from: config.params.created_from,
+        created_to: config.params.created_to,
+        as_of: new Date().toISOString(),
+        counts: { total: 0 },
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: '查询统计' }));
+    await screen.findByLabelText('统计结果');
+    expect(screen.getByLabelText('统计结果').textContent).toContain('合计0');
+    const count = calls.filter(
+      (v) => v.url === '/data-statistics/records',
+    ).length;
+    await user.clear(screen.getByLabelText('统计开始时间（含时区）'));
+    await user.type(
+      screen.getByLabelText('统计开始时间（含时区）'),
+      '2020-01-01T00:00:00Z',
+    );
+    await user.click(screen.getByRole('button', { name: '查询统计' }));
+    await screen.findByText(/时间窗口须大于零且不超过31天/);
+    expect(
+      calls.filter((v) => v.url === '/data-statistics/records'),
+    ).toHaveLength(count);
+    const previous = calls.filter(
+      (v) => v.url === '/data-statistics/records',
+    )[0]?.params as { created_from: string };
+    await user.clear(screen.getByLabelText('统计开始时间（含时区）'));
+    await user.type(
+      screen.getByLabelText('统计开始时间（含时区）'),
+      previous.created_from,
+    );
+    let finish!: (reply: Reply) => void;
+    handlers.set(
+      'get /data-statistics/records',
+      () =>
+        new Promise<Reply>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await user.click(screen.getByRole('button', { name: '查询统计' }));
+    await screen.findByText('正在读取统计…');
+    expect(screen.queryByLabelText('统计结果')).toBeNull();
+    await act(async () =>
+      finish({ status: 503, data: { error_code: 'DATA_UNAVAILABLE' } }),
+    );
+    await screen.findByRole('alert');
+    expect(screen.queryByLabelText('统计结果')).toBeNull();
+  });
+  it('clears statistics after a known permission change and rejects a mismatched scope response', async () => {
+    const { handlers, user } = fixture();
+    await screen.findByText('尚未查询统计。');
+    handlers.set('get /data-statistics/records', (config) =>
+      ok({
+        scope: 'all',
+        created_from: config.params.created_from,
+        created_to: config.params.created_to,
+        as_of: new Date().toISOString(),
+        counts: { total: 12 },
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: '查询统计' }));
+    await screen.findByRole('alert');
+    expect(screen.queryByLabelText('统计结果')).toBeNull();
+    handlers.set('get /data-statistics/records', (config) =>
+      ok({
+        scope: 'self',
+        created_from: config.params.created_from,
+        created_to: config.params.created_to,
+        as_of: new Date().toISOString(),
+        counts: { total: 7 },
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: '查询统计' }));
+    await screen.findByLabelText('统计结果');
+    handlers.set('get /me', () =>
+      ok({ ...profile, actions: ['profile.read'] }),
+    );
+    await user.click(screen.getByRole('button', { name: '更新权限' }));
+    await screen.findByText('当前账号没有数据查看或接收权限。');
+    expect(screen.queryByLabelText('统计结果')).toBeNull();
+  });
   it('keeps draft filters separate and resets inputs, applied filters and pagination without writes', async () => {
     const { calls, handlers, user } = fixture();
     handlers.set('get /data-records', (config) =>

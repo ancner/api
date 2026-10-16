@@ -172,6 +172,56 @@ describe('permanent claim workspace', () => {
   it.each([
     {
       path: '/claims',
+      api: '/data-statistics/claims',
+      authority: profile,
+      scope: 'self',
+      counts: { total: 2, allocated: 1, no_candidate: 1 },
+    },
+    {
+      path: '/publications',
+      api: '/data-statistics/publications',
+      authority: admin,
+      scope: 'all',
+      counts: { total: 2, published: 1, withdrawn: 1 },
+    },
+  ])(
+    'validates outcome totals for the $path overview without writes',
+    async ({ path, api, authority, scope, counts }) => {
+      const { calls, handlers, user } = fixture(path, authority);
+      await screen.findByText('尚未查询统计。');
+      expect(calls.some((v) => v.url === api)).toBe(false);
+      handlers.set(`get ${api}`, (config) =>
+        ok({
+          scope,
+          created_from: config.params.created_from,
+          created_to: config.params.created_to,
+          as_of: created,
+          counts,
+        }),
+      );
+      await user.click(screen.getByRole('button', { name: '查询统计' }));
+      await screen.findByLabelText('统计结果');
+      expect(screen.getByLabelText('统计结果').textContent).toContain('合计2');
+      handlers.set(`get ${api}`, (config) =>
+        ok({
+          scope,
+          created_from: config.params.created_from,
+          created_to: config.params.created_to,
+          as_of: created,
+          counts: { ...counts, total: 3 },
+        }),
+      );
+      await user.click(screen.getByRole('button', { name: '查询统计' }));
+      await screen.findByRole('alert');
+      expect(screen.queryByLabelText('统计结果')).toBeNull();
+      expect(
+        calls.some((v) => v.method !== 'get' && !v.url?.startsWith('/auth/')),
+      ).toBe(false);
+    },
+  );
+  it.each([
+    {
+      path: '/claims',
       api: '/data-claims',
       authority: profile,
       item: claim,

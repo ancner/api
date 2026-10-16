@@ -56,6 +56,7 @@ def identity_path(path: str) -> bool:
         or path.startswith("/api/v1/data-publications/")
         or path == "/api/v1/data-claims"
         or path.startswith("/api/v1/data-claims/")
+        or path.startswith("/api/v1/data-statistics/")
     )
 
 

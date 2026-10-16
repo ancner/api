@@ -8,6 +8,7 @@ import { MetadataPagination } from '@/features/identity/metadata-pagination';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/field';
 import { ListSummary } from '@/features/data/list-summary';
+import { StatisticsPanel } from '@/features/data/statistics-panel';
 import { ClaimForm } from './claim-form';
 import {
   claimError,
@@ -195,6 +196,7 @@ export function ClaimsPage() {
           )}
         </section>
       )}
+      <StatisticsPanel profile={profile} kind="claims" />
     </main>
   );
 }

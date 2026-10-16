@@ -8,6 +8,7 @@ import { MetadataPagination } from '@/features/identity/metadata-pagination';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/field';
 import { ListSummary } from '@/features/data/list-summary';
+import { StatisticsPanel } from '@/features/data/statistics-panel';
 import {
   claimError,
   identifier,
@@ -189,6 +190,7 @@ export function PublicationsPage() {
           </>
         )}
       </section>
+      <StatisticsPanel profile={profile} kind="publications" />
     </main>
   );
 }
