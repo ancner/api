@@ -27,6 +27,7 @@ export default class SafeReporter implements Reporter {
     const phase = [
       'claim-login',
       'data-type-picker',
+      'data-definition-assistant',
       'claim-type-picker',
       'data-list-filters',
       'publication-list-filters',

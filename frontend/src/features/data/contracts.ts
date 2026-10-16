@@ -120,7 +120,7 @@ export function rawEnvelope(
   if (!jsonObject(text)) throw new ApiError(422, 'VALIDATION_FAILED');
   return body;
 }
-function validText(value: string) {
+export function validText(value: string) {
   if (value.includes('\u0000')) return false;
   for (let i = 0; i < value.length; i++) {
     const unit = value.charCodeAt(i);

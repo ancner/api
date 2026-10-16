@@ -4,6 +4,7 @@ import { MemoryRouter, useNavigate } from 'react-router';
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -73,6 +74,14 @@ const dtype = {
     projections: [],
   },
 };
+const typeManager: Profile = {
+  ...profile,
+  role: 'super_admin',
+  actions: [...profile.actions, 'data.type.manage'],
+  ranges: { ...profile.ranges, 'data.type.manage': ['all'] },
+};
+const creationConfirmation =
+  '已确认去重范围及激活后冻结；type范围跨提交者拒重可能透露数据已存在';
 type Reply = { status: number; data: unknown };
 const ok = (data: unknown): Reply => ({ status: 200, data });
 const apps: ApplicationSession[] = [];
@@ -148,6 +157,326 @@ function fixture(path = '/data', authority = profile) {
   return { calls, handlers, application, user: userEvent.setup() };
 }
 describe('data workspace', () => {
+  it('rejects lossy multiline paste and drop in assistant inputs while preserving the original JSON fallback', async () => {
+    const { user, calls } = fixture('/data-types', typeManager);
+    await user.click(
+      await screen.findByRole('button', { name: '打开配置助手' }),
+    );
+    await user.selectOptions(screen.getByLabelText('去重方式'), 'fields');
+    await user.selectOptions(screen.getByLabelText('去重范围'), 'owner');
+    await user.click(screen.getByRole('button', { name: '添加判重字段' }));
+    const pointer = screen.getByLabelText('判重字段路径 1');
+    await user.type(pointer, '/safe');
+    await user.click(screen.getByRole('button', { name: '生成JSON预览' }));
+    await user.click(pointer);
+    await user.paste('/has\nnewline');
+    expect((pointer as HTMLInputElement).value).toBe('/safe');
+    expect(screen.getByRole('alert').textContent).toContain('拒绝粘贴');
+    expect(screen.queryByLabelText('定义预览')).toBeNull();
+    expect(
+      fireEvent.drop(pointer, {
+        dataTransfer: { getData: () => '/has\r\nnewline' },
+      }),
+    ).toBe(false);
+    expect(screen.getByRole('alert').textContent).toContain('拒绝拖入');
+    expect((pointer as HTMLInputElement).value).toBe('/safe');
+    expect(
+      calls.some((v) => v.method === 'post' && v.url === '/data-types'),
+    ).toBe(false);
+  });
+
+  it('removes the assistant after an unknown create result without issuing another write', async () => {
+    const { calls, handlers, user } = fixture('/data-types', typeManager);
+    await user.type(await screen.findByLabelText('类型代码'), 'dataset');
+    await user.type(screen.getByLabelText('类型名称'), 'Data type');
+    await user.click(screen.getByRole('button', { name: '打开配置助手' }));
+    await user.selectOptions(screen.getByLabelText('去重方式'), 'content');
+    await user.selectOptions(screen.getByLabelText('去重范围'), 'owner');
+    await user.click(screen.getByRole('button', { name: '生成JSON预览' }));
+    await user.click(screen.getByLabelText('已核对预览，确认替换当前JSON草稿'));
+    await user.click(screen.getByRole('button', { name: '填入JSON草稿' }));
+    await user.click(screen.getByLabelText(creationConfirmation));
+    handlers.set('post /data-types', () => ({
+      status: 503,
+      data: { error_code: 'DATA_UNAVAILABLE' },
+    }));
+    await user.click(screen.getByRole('button', { name: '创建草稿' }));
+    await screen.findByText(
+      '创建结果尚未确认。请按代码刷新目录核对，不要直接重复创建。',
+    );
+    expect(screen.queryByRole('button', { name: '打开配置助手' })).toBeNull();
+    expect(screen.queryByLabelText('定义预览')).toBeNull();
+    expect(screen.queryByRole('button', { name: '创建草稿' })).toBeNull();
+    expect(
+      calls.filter((v) => v.method === 'post' && v.url === '/data-types'),
+    ).toHaveLength(1);
+  });
+
+  it('does not provide an assistant to a catalogue-only user', async () => {
+    const { user } = fixture('/data-types');
+    await user.click(
+      await screen.findByRole('button', { name: 'Data type · draft · 版本1' }),
+    );
+    await screen.findByRole('heading', { name: '类型定义：Data type' });
+    expect(screen.queryByRole('button', { name: '打开配置助手' })).toBeNull();
+    expect(screen.queryByLabelText('修订草稿定义')).toBeNull();
+  });
+
+  it('previews a guided definition without writing, requires low-sensitivity and resets creation confirmation', async () => {
+    const { calls, handlers, user } = fixture('/data-types', typeManager);
+    await user.type(await screen.findByLabelText('类型代码'), 'dataset');
+    await user.type(screen.getByLabelText('类型名称'), 'Data type');
+    const raw = screen.getByLabelText('类型定义（JSON对象）');
+    const original = '{"mode":"content","scope":"owner"}';
+    await user.click(raw);
+    await user.paste(original);
+    await user.click(screen.getByLabelText(creationConfirmation));
+    expect(screen.queryByRole('region', { name: '类型配置助手' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '打开配置助手' }));
+    const assistant = within(
+      screen.getByRole('region', { name: '类型配置助手' }),
+    );
+    await user.selectOptions(assistant.getByLabelText('去重方式'), 'fields');
+    await user.selectOptions(assistant.getByLabelText('去重范围'), 'owner');
+    await user.click(assistant.getByRole('button', { name: '添加判重字段' }));
+    await user.type(assistant.getByLabelText('判重字段路径 1'), '/key{Enter}');
+    await user.click(assistant.getByRole('button', { name: '添加字段校验' }));
+    await user.type(assistant.getByLabelText('校验字段路径 1'), '/key');
+    await user.click(assistant.getByLabelText('字符串'));
+    await user.click(assistant.getByRole('button', { name: '添加查询投影' }));
+    await user.type(assistant.getByLabelText('投影代码 1'), 'label');
+    await user.type(assistant.getByLabelText('投影字段路径 1'), '/label');
+    await user.click(assistant.getByRole('button', { name: '生成JSON预览' }));
+    expect(assistant.getByRole('alert').textContent).toContain('明确确认低敏');
+    expect(assistant.queryByLabelText('定义预览')).toBeNull();
+    await user.click(
+      assistant.getByLabelText('投影 1 已确认低敏，不含密码、Token或API Key'),
+    );
+    await user.click(assistant.getByRole('button', { name: '生成JSON预览' }));
+    const generated = assistant.getByLabelText('定义预览').textContent ?? '';
+    expect(JSON.parse(generated)).toEqual({
+      mode: 'fields',
+      scope: 'owner',
+      canonical_version: 'jcs-1',
+      pointers: ['/key'],
+      fields: [
+        {
+          pointer: '/key',
+          kinds: ['string'],
+          required: true,
+          min_length: 0,
+          max_length: 65536,
+        },
+      ],
+      projections: [
+        { code: 'label', pointer: '/label', low_sensitivity: true },
+      ],
+    });
+    expect((raw as HTMLTextAreaElement).value).toBe(original);
+    expect(
+      (
+        assistant.getByRole('button', {
+          name: '填入JSON草稿',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    expect(
+      calls.filter(
+        (v) =>
+          ['post', 'put'].includes(v.method ?? '') &&
+          v.url?.startsWith('/data-types'),
+      ),
+    ).toHaveLength(0);
+    await user.click(
+      assistant.getByLabelText('已核对预览，确认替换当前JSON草稿'),
+    );
+    await user.click(assistant.getByRole('button', { name: '填入JSON草稿' }));
+    expect((raw as HTMLTextAreaElement).value).toBe(generated);
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: '打开配置助手' }),
+    );
+    expect(
+      (screen.getByLabelText(creationConfirmation) as HTMLInputElement).checked,
+    ).toBe(false);
+    await user.click(screen.getByRole('button', { name: '创建草稿' }));
+    await screen.findByText('请确认去重范围及冻结规则');
+    expect(
+      calls.some((v) => v.method === 'post' && v.url === '/data-types'),
+    ).toBe(false);
+    handlers.set('post /data-types', (config) => ({
+      status: 201,
+      data: { ...dtype, definition: JSON.parse(config.data).definition },
+    }));
+    await user.click(screen.getByLabelText(creationConfirmation));
+    await user.click(screen.getByRole('button', { name: '创建草稿' }));
+    await screen.findByText(`草稿已创建：${tid}`);
+    const writes = calls.filter(
+      (v) =>
+        ['post', 'put'].includes(v.method ?? '') &&
+        v.url?.startsWith('/data-types'),
+    );
+    expect(writes).toHaveLength(1);
+    expect(JSON.parse(writes[0]?.data)).toEqual({
+      code: 'dataset',
+      name: 'Data type',
+      definition: JSON.parse(generated),
+    });
+  });
+
+  it('invalidates a preview after option edits, raw editing and closing without replacing the raw definition', async () => {
+    const { user, calls } = fixture('/data-types', typeManager);
+    await user.click(
+      await screen.findByRole('button', { name: '打开配置助手' }),
+    );
+    await user.selectOptions(screen.getByLabelText('去重方式'), 'content');
+    await user.selectOptions(screen.getByLabelText('去重范围'), 'owner');
+    await user.click(screen.getByRole('button', { name: '生成JSON预览' }));
+    await user.click(screen.getByLabelText('已核对预览，确认替换当前JSON草稿'));
+    await user.selectOptions(screen.getByLabelText('去重范围'), 'type');
+    expect(screen.queryByLabelText('定义预览')).toBeNull();
+    await user.click(screen.getByRole('button', { name: '生成JSON预览' }));
+    expect(
+      (
+        screen.getByLabelText(
+          '已核对预览，确认替换当前JSON草稿',
+        ) as HTMLInputElement
+      ).checked,
+    ).toBe(false);
+    await user.click(screen.getByLabelText('类型定义（JSON对象）'));
+    await user.paste('{"mode":"content","scope":"owner"}');
+    expect(screen.queryByRole('region', { name: '类型配置助手' })).toBeNull();
+    expect(screen.queryByLabelText('定义预览')).toBeNull();
+    await user.click(screen.getByRole('button', { name: '打开配置助手' }));
+    expect((screen.getByLabelText('去重方式') as HTMLSelectElement).value).toBe(
+      '',
+    );
+    await user.selectOptions(screen.getByLabelText('去重方式'), 'content');
+    await user.click(
+      screen.getByRole('button', { name: '关闭并清空配置助手' }),
+    );
+    await user.click(screen.getByRole('button', { name: '打开配置助手' }));
+    expect((screen.getByLabelText('去重方式') as HTMLSelectElement).value).toBe(
+      '',
+    );
+    expect(
+      calls.some((v) => v.method === 'post' && v.url === '/data-types'),
+    ).toBe(false);
+  });
+
+  it('fills a draft revision without saving or activating and requires the original version confirmation again', async () => {
+    const { user, handlers, calls } = fixture('/data-types', typeManager);
+    await user.click(
+      await screen.findByRole('button', { name: 'Data type · draft · 版本1' }),
+    );
+    const section = screen
+      .getByRole('heading', { name: '类型定义：Data type' })
+      .closest('section');
+    if (!section) throw new Error('Missing draft detail');
+    const detail = within(section);
+    const confirm = detail.getByLabelText(
+      '确认当前版本、去重范围和本次状态变更影响',
+    );
+    await user.click(confirm);
+    await user.click(detail.getByRole('button', { name: '打开配置助手' }));
+    await user.selectOptions(detail.getByLabelText('去重方式'), 'content');
+    await user.selectOptions(detail.getByLabelText('去重范围'), 'type');
+    await user.click(detail.getByRole('button', { name: '生成JSON预览' }));
+    const generated = detail.getByLabelText('定义预览').textContent ?? '';
+    await user.click(detail.getByLabelText('已核对预览，确认替换当前JSON草稿'));
+    await user.click(detail.getByRole('button', { name: '填入JSON草稿' }));
+    expect((confirm as HTMLInputElement).checked).toBe(false);
+    expect(
+      (
+        detail.getByRole('button', {
+          name: '保存草稿定义',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    expect(
+      (detail.getByLabelText('修订草稿定义') as HTMLTextAreaElement).value,
+    ).toBe(generated);
+    expect(calls.some((v) => v.method === 'put')).toBe(false);
+    handlers.set(`put /data-types/${tid}/definition`, () =>
+      ok({ ...dtype, revision: 2, definition: JSON.parse(generated) }),
+    );
+    await user.click(confirm);
+    await user.click(detail.getByRole('button', { name: '保存草稿定义' }));
+    await waitFor(() =>
+      expect(calls.filter((v) => v.method === 'put')).toHaveLength(1),
+    );
+    expect(JSON.parse(calls.find((v) => v.method === 'put')?.data)).toEqual({
+      expected_revision: 1,
+      definition: JSON.parse(generated),
+    });
+  });
+
+  it.each(['active', 'paused'] as const)(
+    'does not offer definition editing for a frozen %s type',
+    async (status) => {
+      const { handlers, user } = fixture('/data-types', typeManager);
+      handlers.set('get /data-types', () =>
+        ok({
+          items: [{ ...dtype, status, frozen_at: row.created_at }],
+          total: 1,
+          page: 1,
+          page_size: 20,
+        }),
+      );
+      await user.click(
+        await screen.findByRole('button', {
+          name: `Data type · ${status} · 版本1`,
+        }),
+      );
+      const section = screen
+        .getByRole('heading', { name: '类型定义：Data type' })
+        .closest('section');
+      if (!section) throw new Error('Missing frozen detail');
+      expect(
+        within(section).queryByRole('button', { name: '打开配置助手' }),
+      ).toBeNull();
+      expect(within(section).queryByLabelText('修订草稿定义')).toBeNull();
+    },
+  );
+
+  it('clears a local preview after management permission is reduced and never caches it', async () => {
+    const { user, handlers, calls, application } = fixture(
+      '/data-types',
+      typeManager,
+    );
+    await user.click(
+      await screen.findByRole('button', { name: '打开配置助手' }),
+    );
+    await user.selectOptions(screen.getByLabelText('去重方式'), 'fields');
+    await user.selectOptions(screen.getByLabelText('去重范围'), 'owner');
+    await user.click(screen.getByRole('button', { name: '添加判重字段' }));
+    await user.type(
+      screen.getByLabelText('判重字段路径 1'),
+      '/local-preview-only',
+    );
+    await user.click(screen.getByRole('button', { name: '生成JSON预览' }));
+    expect(screen.getByLabelText('定义预览').textContent).toContain(
+      '/local-preview-only',
+    );
+    expect(
+      JSON.stringify(
+        application.queries
+          .getQueryCache()
+          .getAll()
+          .map((v) => v.state.data),
+      ),
+    ).not.toContain('/local-preview-only');
+    expect(application.queries.getMutationCache().getAll()).toHaveLength(0);
+    handlers.set('get /me', () => ok(profile));
+    await user.click(screen.getByRole('button', { name: '更新权限' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: '打开配置助手' })).toBeNull(),
+    );
+    expect(screen.queryByLabelText('定义预览')).toBeNull();
+    expect(
+      calls.some((v) => v.method === 'post' && v.url === '/data-types'),
+    ).toBe(false);
+  });
+
   it('browses a bounded type catalogue and selects without submitting or clearing payload', async () => {
     const { calls, handlers, user } = fixture();
     await screen.findByLabelText('类型编号');

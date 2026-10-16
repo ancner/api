@@ -4,6 +4,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { measurement, type DataMeasurement } from './data-metrics';
 import { verifyListFilters, verifyStatisticOverview } from './list-query';
 import { verifyTypeSelection } from './type-selection';
+import { verifyDefinitionAssistant } from './definition-assistant';
 
 test('B17-DATA encrypted receive reject reconcile and clear', async ({
   page,
@@ -73,17 +74,9 @@ test('B17-DATA encrypted receive reject reconcile and clear', async ({
   await page.getByRole('link', { name: '数据类型', exact: true }).click();
   await page.getByLabel('类型代码', { exact: true }).fill('browser_dataset');
   await page.getByLabel('类型名称', { exact: true }).fill('浏览器数据验收');
-  await page.getByLabel('类型定义（JSON对象）', { exact: true }).fill(
-    JSON.stringify({
-      mode: 'fields',
-      scope: 'owner',
-      pointers: ['/account'],
-      fields: [{ pointer: '/account', kinds: ['string'] }],
-      projections: [
-        { code: 'region', pointer: '/region', low_sensitivity: true },
-      ],
-    }),
-  );
+  phase('data-definition-assistant');
+  await verifyDefinitionAssistant(page);
+  phase('data-type');
   await page
     .getByLabel(
       '已确认去重范围及激活后冻结；type范围跨提交者拒重可能透露数据已存在',

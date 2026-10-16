@@ -2,7 +2,7 @@ import { useDataBoundary } from './use-data-boundary';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useOutletContext } from 'react-router';
-import { useForm } from 'react-hook-form';
+import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useApplication } from '@/app/context';
@@ -22,6 +22,7 @@ import {
   type DataType,
 } from './contracts';
 import { JsonField } from './json-field';
+import { DefinitionAssistant } from './definition-assistant';
 const createForm = z.object({
   code: z
     .string()
@@ -144,6 +145,7 @@ function CreateType({ refresh }: { refresh: () => void }) {
   const operation = useSecretOperation();
   const [blocked, setBlocked] = useState(false);
   const [message, setMessage] = useState<string>();
+  const [definitionEpoch, setDefinitionEpoch] = useState(0);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -155,6 +157,7 @@ function CreateType({ refresh }: { refresh: () => void }) {
     resolver: zodResolver(createForm),
     defaultValues: { code: '', name: '', definition: '' },
   });
+  const definition = useWatch({ control: form.control, name: 'definition' });
   async function submit(values: z.infer<typeof createForm>) {
     if (blocked) return;
     await operation.run(async () => {
@@ -228,7 +231,23 @@ function CreateType({ refresh }: { refresh: () => void }) {
             label="类型定义（JSON对象）"
             disabled={busy}
             error={form.formState.errors.definition?.message}
-            {...form.register('definition')}
+            {...form.register('definition', {
+              onChange: () => setDefinitionEpoch((v) => v + 1),
+            })}
+          />
+          <DefinitionAssistant
+            key={definitionEpoch}
+            id="create-definition-assistant"
+            value={definition}
+            disabled={busy}
+            onApply={(text) => {
+              form.setValue('definition', text, {
+                shouldDirty: true,
+                shouldValidate: true,
+              });
+              form.resetField('confirmed');
+              setMessage(undefined);
+            }}
           />
           <label className="flex items-center gap-2">
             <input
@@ -263,6 +282,7 @@ function TypeDetail({
   const [definition, setDefinition] = useState(
     JSON.stringify(value.definition, null, 2),
   );
+  const [definitionEpoch, setDefinitionEpoch] = useState(0);
   const [confirmed, setConfirmed] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [message, setMessage] = useState<string>();
@@ -325,13 +345,29 @@ function TypeDetail({
           ) : (
             <>
               {value.status === 'draft' && (
-                <JsonField
-                  id="edit-definition"
-                  label="修订草稿定义"
-                  value={definition}
-                  disabled={busy}
-                  onChange={(e) => setDefinition(e.target.value)}
-                />
+                <>
+                  <JsonField
+                    id="edit-definition"
+                    label="修订草稿定义"
+                    value={definition}
+                    disabled={busy}
+                    onChange={(e) => {
+                      setDefinition(e.target.value);
+                      setDefinitionEpoch((v) => v + 1);
+                    }}
+                  />
+                  <DefinitionAssistant
+                    key={definitionEpoch}
+                    id={`edit-definition-assistant-${value.id}`}
+                    value={definition}
+                    disabled={busy}
+                    onApply={(text) => {
+                      setDefinition(text);
+                      setConfirmed(false);
+                      setMessage(undefined);
+                    }}
+                  />
+                </>
               )}
               <label className="flex items-center gap-2">
                 <input
