@@ -2,7 +2,7 @@
 
 日期：2026-10-16。用户已选择本方向；实际进度唯一见[状态中心](../PROJECT_STATUS.md)，阶段依赖见[路线图](../PROJECT_ROADMAP.md)。这不是设备、任务或生产部署计划，也不将方向选择当作新的统计权限或接口契约批准。
 
-后续具体授权：用户已对0b6a155的[ADR-024完整§1–6](data-statistics-review.md)明确回复“批准完整方案，验收通过后实施”。UX-02已定案；以下待确认描述为准备阶段，UX-03仍须#207完整成功后才实施。
+后续具体授权：用户已对0b6a155的[ADR-024完整§1–6](data-statistics-review.md)明确回复“批准完整方案，验收通过后实施”。UX-03在#207完整成功后才实施，并由#220完整签收；以下候选/待确认描述保留为原始规划依据，不是当前审批或实施状态。现有统计查询操作补充沿用该契约，仅增加最近7天的显式草稿填入和结果条件摘要，验收状态唯一见状态中心。
 
 ## 1. 已有能力与问题
 
@@ -12,7 +12,7 @@
 - `frontend/src/features/claims/publications-page.tsx`：类型及发布/撤回状态筛选、源记录发布入口。
 - `frontend/src/features/claims/claims-page.tsx`：类型及原请求编号筛选、自身领取历史和原编号恢复。
 - `frontend/src/features/identity/metadata-pagination.tsx`：分页与服务端返回的total；上述列表目前固定每页20项。
-- `backend/src/api_platform/application/data_queries.py`、既有发布/领取服务及Repository：后端控制当前动作和资源范围，列表已有服务端过滤及计数。当前没有独立聚合统计接口。
+- `backend/src/api_platform/application/data_queries.py`、既有发布/领取服务及Repository：后端控制当前动作和资源范围，列表已有服务端过滤及计数。初始评估时尚无独立聚合统计接口，后续按ADR-024单独实施并验收。
 
 增量前基线：输入框与已应用筛选没有独立摘要或一键重置，列表total主要出现在分页处；用户需要理解UUID、权限范围、空结果与库存的区别。分页total是该次授权查询匹配数量，不能由当前页items数量替代；不能根据单页结果生成全量饼图或趋势。UX-01实际实施与验收状态以状态中心为准。
 
