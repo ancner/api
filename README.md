@@ -6,6 +6,8 @@
 
 本次永久领取增量的验收对应与退出条件见[P5退出核对](docs/p5-exit-checklist.md)；测试清单和代码存在不代表实际验收通过。
 
+P5本次必要增量已由#203完整签收，实际证据见状态中心。用户选择的下一增量见[现有数据管理体验与统计计划](docs/data-management-experience-plan.md)，其中新增统计契约仍需审查。
+
 开始协作先读 [AGENTS.md](AGENTS.md) 和 [PROJECT_STATUS.md](PROJECT_STATUS.md)，阶段计划见 [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md)，架构依据见 [DECISIONS.md](DECISIONS.md)。本文件只说明工程使用方式，不重复维护状态。
 
 ## 工程结构
