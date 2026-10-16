@@ -141,6 +141,97 @@ function fixture(path = '/data', authority = profile) {
   return { calls, handlers, application, user: userEvent.setup() };
 }
 describe('data workspace', () => {
+  it('fills a fresh seven-day draft without querying or changing applied filters', async () => {
+    const { calls, handlers, user } = fixture();
+    await screen.findByText('尚未查询统计。');
+    const from = screen.getByLabelText('统计开始时间（含时区）');
+    const to = screen.getByLabelText('统计结束时间（含时区）');
+    const type = screen.getByLabelText('统计类型编号（可选）');
+    const statisticCalls = () =>
+      calls.filter((v) => v.url === '/data-statistics/records');
+    await user.clear(from);
+    await user.type(from, '2026-01-01T00:00:00Z');
+    await user.clear(to);
+    await user.type(to, '2026-01-02T00:00:00Z');
+    await user.type(type, tid);
+    handlers.set('get /data-statistics/records', (config) =>
+      ok({
+        scope: 'self',
+        created_from: config.params.created_from,
+        created_to: config.params.created_to,
+        as_of: new Date().toISOString(),
+        counts: { total: 1 },
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: '查询统计' }));
+    await screen.findByLabelText('统计结果');
+    const original = screen.getByLabelText('统计结果').textContent;
+    await user.clear(type);
+    await user.type(type, other);
+    const before = Date.now();
+    await user.click(
+      screen.getByRole('button', { name: '填入最近7天（截至现在）' }),
+    );
+    const end = Date.parse((to as HTMLInputElement).value);
+    expect(end).toBeGreaterThanOrEqual(before);
+    expect(end).toBeLessThanOrEqual(Date.now());
+    expect(end - Date.parse((from as HTMLInputElement).value)).toBe(
+      7 * 86400000,
+    );
+    expect((type as HTMLInputElement).value).toBe(other);
+    expect(statisticCalls()).toHaveLength(1);
+    expect(screen.getByLabelText('统计结果').textContent).toBe(original);
+    await user.click(screen.getByRole('button', { name: '查询统计' }));
+    await waitFor(() =>
+      expect(screen.getByLabelText('统计结果').textContent).toContain(
+        `已应用统计类型：${other}`,
+      ),
+    );
+    expect(statisticCalls()).toHaveLength(2);
+    const selected = statisticCalls()[1];
+    if (!selected) throw new Error('Missing explicit statistic query');
+    expect(selected.params.type_id).toBe(other);
+    expect(Date.parse(selected.params.created_to)).toBe(end);
+  });
+
+  it('keeps an administrator applied owner visible while editing a new draft', async () => {
+    const { handlers, user } = fixture('/data', {
+      ...profile,
+      role: 'admin',
+      ranges: { ...profile.ranges, 'data.read': ['all'] },
+    });
+    await screen.findByText('尚未查询统计。');
+    const owner = screen.getByLabelText('统计提交者编号（可选）');
+    await user.type(owner, id);
+    handlers.set('get /data-statistics/records', (config) =>
+      ok({
+        scope: config.params.owner_id ? 'self' : 'all',
+        created_from: config.params.created_from,
+        created_to: config.params.created_to,
+        as_of: new Date().toISOString(),
+        counts: { total: 0 },
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: '查询统计' }));
+    await screen.findByLabelText('统计结果');
+    await user.clear(owner);
+    await user.click(
+      screen.getByRole('button', { name: '填入最近7天（截至现在）' }),
+    );
+    expect(screen.getByLabelText('统计结果').textContent).toContain(
+      `已应用统计提交者：${id}`,
+    );
+    await user.click(screen.getByRole('button', { name: '查询统计' }));
+    await waitFor(() =>
+      expect(screen.getByLabelText('统计结果').textContent).toContain(
+        '已应用统计提交者：未指定（限当前授权范围）',
+      ),
+    );
+    expect(screen.getByLabelText('统计结果').textContent).toContain(
+      '当前获准全部范围',
+    );
+  });
+
   it('discards a late statistic result after the known authority is reduced', async () => {
     const { handlers, user, application } = fixture();
     await screen.findByText('尚未查询统计。');

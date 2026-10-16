@@ -7,16 +7,18 @@ export async function verifyStatisticOverview(
 ) {
   const panel = page.getByRole('region', { name: '数据统计概览' });
   await expect(panel.getByText('尚未查询统计。')).toBeVisible();
-  // The form is prefilled on mount; fixtures may submit records afterwards.
+  // Fixtures may submit after mount; explicitly refresh the draft window.
   await panel
-    .getByLabel('统计结束时间（含时区）', { exact: true })
-    .fill(new Date().toISOString());
+    .getByRole('button', { name: '填入最近7天（截至现在）', exact: true })
+    .click();
+  await expect(panel.getByText('尚未查询统计。')).toBeVisible();
   const start = await panel
     .getByLabel('统计开始时间（含时区）', { exact: true })
     .inputValue();
   const end = await panel
     .getByLabel('统计结束时间（含时区）', { exact: true })
     .inputValue();
+  expect(Date.parse(end) - Date.parse(start)).toBe(7 * 86400000);
   const received = page.waitForResponse(
     (item) =>
       new URL(item.url()).pathname === `/api/v1/data-statistics/${kind}` &&
@@ -31,6 +33,11 @@ export async function verifyStatisticOverview(
   expect(Date.parse(value.created_from)).toBe(Date.parse(start));
   expect(Date.parse(value.created_to)).toBe(Date.parse(end));
   await expect(panel.getByLabel('统计结果', { exact: true })).toBeVisible();
+  await expect(
+    panel.getByText('已应用统计类型：未指定（限当前授权范围）', {
+      exact: true,
+    }),
+  ).toBeVisible();
   expect((await panel.locator('dd').allTextContents()).sort()).toEqual(
     Object.values(counts).map(String).sort(),
   );

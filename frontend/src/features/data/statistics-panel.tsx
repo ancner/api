@@ -64,7 +64,7 @@ export function StatisticsPanel({
   kind: Kind;
 }) {
   const { session, busy } = useApplication();
-  const [initial] = useState(() => {
+  const [window, setWindow] = useState(() => {
     const now = Date.now();
     return {
       created_from: new Date(now - 7 * 86400000).toISOString(),
@@ -109,7 +109,7 @@ export function StatisticsPanel({
     <section className="panel space-y-4" aria-label="数据统计概览">
       <h2 className="text-xl font-semibold">统计概览</h2>
       <p className="text-sm">
-        与列表筛选独立；按创建时间统计，开始包含、结束不包含，最多31天。预填最近7天，点击查询后读取。数量不代表实时可领取库存。
+        与列表筛选独立；按创建时间统计，开始包含、结束不包含，最多31天。预填最近7天；修改条件或快捷填入后，点击查询才应用。数量不代表实时可领取库存。
       </p>
       {kind === 'publications' && (
         <p>
@@ -153,14 +153,20 @@ export function StatisticsPanel({
           id={`${kind}-stats-from`}
           name="created_from"
           label="统计开始时间（含时区）"
-          defaultValue={initial.created_from}
+          value={window.created_from}
+          onChange={(event) =>
+            setWindow({ ...window, created_from: event.target.value })
+          }
           disabled={busy}
         />
         <Field
           id={`${kind}-stats-to`}
           name="created_to"
           label="统计结束时间（含时区）"
-          defaultValue={initial.created_to}
+          value={window.created_to}
+          onChange={(event) =>
+            setWindow({ ...window, created_to: event.target.value })
+          }
           disabled={busy}
         />
         <Field
@@ -177,6 +183,21 @@ export function StatisticsPanel({
             disabled={busy}
           />
         )}
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy || rows.isFetching}
+          onClick={() => {
+            const now = Date.now();
+            setWindow({
+              created_from: new Date(now - 7 * 86400000).toISOString(),
+              created_to: new Date(now).toISOString(),
+            });
+            setMessage(undefined);
+          }}
+        >
+          填入最近7天（截至现在）
+        </Button>
         <Button type="submit" disabled={busy || rows.isFetching}>
           查询统计
         </Button>
@@ -199,6 +220,14 @@ export function StatisticsPanel({
             已应用时间：{rows.data.created_from} 至 {rows.data.created_to}
             （结束不含边界）
           </p>
+          <p className="break-all">
+            已应用统计类型：{applied.type_id ?? '未指定（限当前授权范围）'}
+          </p>
+          {kind === 'records' && all && (
+            <p className="break-all">
+              已应用统计提交者：{applied.owner_id ?? '未指定（限当前授权范围）'}
+            </p>
+          )}
           <dl className="flex flex-wrap gap-6">
             {Object.entries(rows.data.counts).map(([key, value]) => (
               <div key={key}>
