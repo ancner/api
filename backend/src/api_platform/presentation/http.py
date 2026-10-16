@@ -10,6 +10,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from api_platform.application.data_claims import ClaimRequestConflict
 from api_platform.application.data_crypto import DataUnavailableError
 from api_platform.application.data_publications import PublicationConflict
 from api_platform.application.data_records import DataConflict
@@ -53,11 +54,15 @@ def identity_path(path: str) -> bool:
         or path.startswith("/api/v1/data-records/")
         or path == "/api/v1/data-publications"
         or path.startswith("/api/v1/data-publications/")
+        or path == "/api/v1/data-claims"
+        or path.startswith("/api/v1/data-claims/")
     )
 
 
 def register_error_handlers(app: FastAPI) -> None:
     async def auth_error(request: Request, exc: Exception) -> JSONResponse:
+        if isinstance(exc, ClaimRequestConflict):
+            return failure(409, "DATA_CLAIM_REQUEST_CONFLICT")
         if isinstance(exc, (DataConflict, PublicationConflict)):
             return failure(409, exc.code)
         if isinstance(exc, DataUnavailableError):
@@ -97,6 +102,7 @@ def register_error_handlers(app: FastAPI) -> None:
     for error_type in (
         DataConflict,
         PublicationConflict,
+        ClaimRequestConflict,
         DataUnavailableError,
         DataPolicyChanged,
         DataValidationError,

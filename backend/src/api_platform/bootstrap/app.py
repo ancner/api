@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from api_platform.application.data_crypto import DataUnavailableError
 from api_platform.bootstrap.auth_operations import ComposedAuthOperations
 from api_platform.bootstrap.auth_resources import open_app_resources
+from api_platform.bootstrap.data_claim_operations import ComposedClaimOperations
 from api_platform.bootstrap.data_operations import ComposedDataTypeOperations
 from api_platform.bootstrap.data_publication_operations import ComposedPublicationOperations
 from api_platform.bootstrap.data_record_operations import ComposedRecordOperations
@@ -17,6 +18,7 @@ from api_platform.bootstrap.resources import Resources
 from api_platform.bootstrap.settings import Settings
 from api_platform.infrastructure.data_json import decode_payload
 from api_platform.presentation.auth import router as auth_router
+from api_platform.presentation.data_claims import router as data_claims_router
 from api_platform.presentation.data_publications import router as data_publications_router
 from api_platform.presentation.data_records import router as data_records_router
 from api_platform.presentation.data_types import router as data_types_router
@@ -42,7 +44,11 @@ def create_app(
         async with resource_factory(config) as resources:
             app.state.resources = resources
             app.state.authentication = (
-                ComposedAuthOperations(resources, publications_enabled=data_config.claims_enabled)
+                ComposedAuthOperations(
+                    resources,
+                    publications_enabled=data_config.claims_enabled,
+                    claims_enabled=data_config.claims_enabled,
+                )
                 if getattr(resources, "identity", None)
                 else None
             )
@@ -64,6 +70,11 @@ def create_app(
             )
             if data_config.claims_enabled and app.state.data_publications is None:
                 raise DataUnavailableError()
+            app.state.data_claims = (
+                ComposedClaimOperations(resources, app.state.data_types)
+                if data_config.claims_enabled
+                else None
+            )
             logger.info("application_started", extra={"event": "application_started"})
             try:
                 yield
@@ -74,6 +85,7 @@ def create_app(
                 del app.state.data_records
                 del app.state.data_decoder
                 del app.state.data_publications
+                del app.state.data_claims
                 logger.info("application_stopped", extra={"event": "application_stopped"})
 
     app = FastAPI(title="API", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -88,4 +100,5 @@ def create_app(
         app.include_router(data_records_router)
         if data_config.claims_enabled:
             app.include_router(data_publications_router)
+            app.include_router(data_claims_router)
     return app

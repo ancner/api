@@ -86,8 +86,15 @@ async def _available(operation: Awaitable[T]) -> T:
 
 
 class ComposedAuthOperations:
-    def __init__(self, resources: Resources, *, publications_enabled: bool = False) -> None:
+    def __init__(
+        self,
+        resources: Resources,
+        *,
+        publications_enabled: bool = False,
+        claims_enabled: bool = False,
+    ) -> None:
         self._publications_enabled = publications_enabled
+        self._claims_enabled = claims_enabled
         identity = resources.identity
         if identity is None:
             raise AuthenticationLimiterUnavailable
@@ -294,6 +301,7 @@ class ComposedAuthOperations:
                 identity.role,
                 identity.permissions,
                 machine=True,
+                claims_enabled=self._claims_enabled,
             )
         user = await _available(current_user(self._resources.token_work, self._reference(value)))
         return profile_summary(
@@ -304,6 +312,7 @@ class ComposedAuthOperations:
             machine=False,
             temporary=user.state.must_change_password,
             publications_enabled=self._publications_enabled,
+            claims_enabled=self._claims_enabled,
         )
 
     async def reauth_preflight(

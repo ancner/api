@@ -7,6 +7,7 @@ from uuid import UUID
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from api_platform.application.data_claims import ClaimRequestRace, ClaimTransactionAborted
 from api_platform.application.data_crypto import DataUnavailableError
 from api_platform.application.data_types import DataActor, DataType, DataTypeService
 from api_platform.application.identity_sessions import AuthenticationFailed
@@ -24,7 +25,7 @@ T = TypeVar("T")
 async def available(operation: Awaitable[T]) -> T:
     try:
         return await operation
-    except (SQLAlchemyError, TimeoutError, OSError):
+    except (SQLAlchemyError, TimeoutError, OSError, ClaimRequestRace, ClaimTransactionAborted):
         raise DataUnavailableError() from None
 
 

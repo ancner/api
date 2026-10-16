@@ -88,6 +88,9 @@ async def authorize(
         "data.read",
         "data.payload.read",
         "data.publish.manage",
+        "data.claim",
+        "data.claim.read",
+        "data.claim.payload.read",
     ]
     | None = None,
 ) -> TokenUser:
@@ -99,6 +102,9 @@ async def authorize(
         "data.read",
         "data.payload.read",
         "data.publish.manage",
+        "data.claim",
+        "data.claim.read",
+        "data.claim.payload.read",
     } or (manage and action not in {None, "data.type.manage"}):
         raise IdentityForbidden()
     user, credential = await repo.identity(actor)
@@ -138,7 +144,7 @@ async def authorize(
         and (actor.token or user.role != "super_admin" or user.state.principal_type != "human")
     ):
         raise IdentityForbidden()
-    if manage or (action == "data.payload.read" and not actor.token):
+    if manage or (action in {"data.payload.read", "data.claim.payload.read"} and not actor.token):
         assert isinstance(credential, TokenSession)
         checked = credential.reauthenticated_at
         if checked is None or checked > now or now - checked >= timedelta(minutes=5):

@@ -81,7 +81,7 @@ async def test_real_jwt_publication_reauthentication_and_recovery(real_http):
     assert (await client.get(path + "/payload", headers=headers)).status_code == 404
 
 
-async def test_enabled_startup_composes_publication_only(real_http, settings, monkeypatch):
+async def test_enabled_startup_composes_publication_and_claims(real_http, settings, monkeypatch):
     _, _, headers = await prepare(real_http)
     resources = replace(
         real_http[3].state.resources, data=AeadDataProtector(keys(), JcsCanonicalizer())
@@ -101,8 +101,10 @@ async def test_enabled_startup_composes_publication_only(real_http, settings, mo
         ) as client:
             profile = (await client.get("/api/v1/me", headers=headers)).json()["data"]
             assert profile["ranges"]["data.publish.manage"] == ["all"]
-            assert not any(action.startswith("data.claim") for action in profile["actions"])
+            for action in ("data.claim", "data.claim.read", "data.claim.payload.read"):
+                assert profile["ranges"][action] == ["self"]
             assert (
                 await client.get("/api/v1/data-publications", headers=headers)
             ).status_code == 403
-            assert (await client.get("/api/v1/data-claims", headers=headers)).status_code == 404
+            history = await client.get("/api/v1/data-claims", headers=headers)
+            assert history.status_code == 200 and history.json()["data"]["total"] == 0
