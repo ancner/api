@@ -97,11 +97,44 @@ async def test_digest_scope_and_concurrent_idempotent_revocation(identity_engine
 
 @pytest.mark.parametrize(
     "scopes",
-    [frozenset({"token.issue"}), frozenset({"*"}), frozenset({"profile.read", "data.claim"})],
+    [
+        frozenset({"token.issue"}),
+        frozenset({"*"}),
+        frozenset({"profile.read", "data.unknown"}),
+        frozenset({"data.publish.manage"}),
+    ],
 )
 async def test_ungrantable_scopes(session_case, scopes):
     with pytest.raises(IdentityForbidden):
         await issue(session_case, scopes=scopes)
+
+
+@pytest.mark.parametrize("scope", ["data.claim", "data.claim.read", "data.claim.payload.read"])
+async def test_claim_scopes_are_explicit_and_rechecked(identity_engine, session_case, scope):
+    legacy = await issue(session_case)
+    explicit = await issue(session_case, scopes=frozenset({scope}))
+    assert (await authenticate(session_case, legacy.token)).permissions == frozenset(
+        {"profile.read"}
+    )
+    assert (await authenticate(session_case, explicit.token)).permissions == frozenset({scope})
+    async with identity_engine.begin() as conn:
+        role = await conn.scalar(
+            sa.select(users.c.role_id).where(users.c.id == session_case["user"])
+        )
+        permission = await conn.scalar(
+            sa.select(permissions.c.id).where(permissions.c.code == scope)
+        )
+        await conn.execute(
+            role_permissions.delete().where(
+                role_permissions.c.role_id == role, role_permissions.c.permission_id == permission
+            )
+        )
+    identity = await authenticate(session_case, explicit.token)
+    assert not identity.permissions
+    with pytest.raises(IdentityForbidden):
+        require_token_permission(identity, scope)
+    with pytest.raises(IdentityForbidden):
+        await issue(session_case, scopes=frozenset({scope}))
 
 
 @pytest.mark.parametrize("failure", ["audit", "commit"])
