@@ -7,6 +7,7 @@ import { useDataBoundary } from '@/features/data/use-data-boundary';
 import { MetadataPagination } from '@/features/identity/metadata-pagination';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/field';
+import { ListSummary } from '@/features/data/list-summary';
 import {
   claimError,
   identifier,
@@ -86,6 +87,11 @@ export function PublicationsPage() {
         <h2 className="text-xl font-semibold">发布记录</h2>
         <form
           className="grid gap-3 sm:grid-cols-2"
+          onReset={() => {
+            setMessage(undefined);
+            setFilters({});
+            setPage(1);
+          }}
           onSubmit={(e) => {
             e.preventDefault();
             const checked = publicationFilters.safeParse(
@@ -125,8 +131,20 @@ export function PublicationsPage() {
           <Button type="submit" disabled={busy}>
             查询发布记录
           </Button>
+          <Button type="reset" variant="outline" disabled={busy}>
+            重置发布筛选
+          </Button>
         </form>
         {message && <p role="alert">{message}</p>}
+        <ListSummary
+          filters={filters}
+          labels={{ type_id: '类型编号', status: '发布状态' }}
+          scope="查询范围：当前获准管理的发布记录；已发布不等于尚未领取。"
+          total={
+            !rows.isFetching && !rows.isError ? rows.data?.total : undefined
+          }
+          unit="发布记录"
+        />
         <Button
           variant="outline"
           disabled={busy || rows.isFetching}
@@ -134,7 +152,7 @@ export function PublicationsPage() {
         >
           刷新发布记录
         </Button>
-        {rows.isPending ? (
+        {rows.isPending || rows.isFetching ? (
           <p role="status">正在读取发布记录…</p>
         ) : rows.isError ? (
           <p role="alert">{claimError(rows.error)}</p>

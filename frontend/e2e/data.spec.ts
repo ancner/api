@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
 import { measurement, type DataMeasurement } from './data-metrics';
+import { verifyListFilters } from './list-query';
 
 test('B17-DATA encrypted receive reject reconcile and clear', async ({
   page,
@@ -147,6 +148,16 @@ test('B17-DATA encrypted receive reject reconcile and clear', async ({
   await expect(
     page.getByText('数据已接收，未执行数据领取。', { exact: true }),
   ).toBeVisible();
+  phase('data-list-filters');
+  await verifyListFilters(page, {
+    path: '/data-records',
+    input: '筛选类型编号',
+    query: '查询记录',
+    reset: '重置记录筛选',
+    typeId,
+    count: 1,
+    unit: '数据记录',
+  });
   await clearSecrets(page);
   await page
     .getByRole('button', { name: '开始新的数据提交', exact: true })

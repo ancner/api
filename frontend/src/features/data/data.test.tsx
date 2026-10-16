@@ -91,12 +91,15 @@ function NavigationProbe() {
 }
 function fixture(path = '/data', authority = profile) {
   const calls: InternalAxiosRequestConfig[] = [];
-  const handlers = new Map<string, () => Reply | Promise<Reply>>();
+  const handlers = new Map<
+    string,
+    (config: InternalAxiosRequestConfig) => Reply | Promise<Reply>
+  >();
   const adapter: AxiosAdapter = async (config) => {
     calls.push(config);
     const custom = handlers.get(`${config.method} ${config.url}`);
     let reply: Reply;
-    if (custom) reply = await custom();
+    if (custom) reply = await custom(config);
     else if (config.url === '/auth/context')
       reply = ok({ csrf_token: 'synthetic-csrf', expires_in: 300 });
     else if (config.url === '/auth/refresh')
@@ -138,6 +141,73 @@ function fixture(path = '/data', authority = profile) {
   return { calls, handlers, application, user: userEvent.setup() };
 }
 describe('data workspace', () => {
+  it('keeps draft filters separate and resets inputs, applied filters and pagination without writes', async () => {
+    const { calls, handlers, user } = fixture();
+    handlers.set('get /data-records', (config) =>
+      ok({
+        items: [row],
+        total: config.params.type_id ? 23 : 41,
+        page: config.params.page,
+        page_size: 20,
+      }),
+    );
+    await screen.findByText(/当前筛选匹配41项数据记录/);
+    await user.click(screen.getByRole('button', { name: '下一页' }));
+    await screen.findByText('第2页 · 共41项');
+    const count = calls.filter((v) => v.url === '/data-records').length;
+    await user.type(screen.getByLabelText('筛选类型编号'), tid);
+    expect(calls.filter((v) => v.url === '/data-records')).toHaveLength(count);
+    expect(screen.getByText('已应用筛选：无附加条件。')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: '查询记录' }));
+    await screen.findByText(/当前筛选匹配23项数据记录/);
+    expect(screen.getByText('第1页 · 共23项')).toBeTruthy();
+    expect(screen.getByText(`已应用类型编号：${tid}`)).toBeTruthy();
+    await user.type(screen.getByLabelText('核对提交编号'), 'invalid');
+    await user.click(screen.getByRole('button', { name: '查询记录' }));
+    await screen.findByText(/编号或时间格式有误/);
+    expect(screen.getByText(`已应用类型编号：${tid}`)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: '重置记录筛选' }));
+    await screen.findByText(/当前筛选匹配41项数据记录/);
+    expect(
+      (screen.getByLabelText('筛选类型编号') as HTMLInputElement).value,
+    ).toBe('');
+    expect(
+      (screen.getByLabelText('核对提交编号') as HTMLInputElement).value,
+    ).toBe('');
+    expect(screen.queryByText(/编号或时间格式有误/)).toBeNull();
+    expect(screen.getByText('第1页 · 共41项')).toBeTruthy();
+    expect(
+      calls.filter((v) => v.url === '/data-records').at(-1)?.params,
+    ).toEqual({ page: 1, page_size: 20 });
+    expect(
+      calls.some((v) => v.method !== 'get' && !v.url?.startsWith('/auth/')),
+    ).toBe(false);
+  });
+  it('hides an old count during refresh and failure, and displays a successful zero count', async () => {
+    const { handlers, user } = fixture();
+    await screen.findByText(/当前筛选匹配1项数据记录/);
+    let finish!: (reply: Reply) => void;
+    handlers.set(
+      'get /data-records',
+      () =>
+        new Promise<Reply>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await user.click(screen.getByRole('button', { name: '刷新数据记录' }));
+    expect(screen.queryByText(/当前筛选匹配\d+项数据记录/)).toBeNull();
+    await act(async () =>
+      finish({ status: 503, data: { error_code: 'data_unavailable' } }),
+    );
+    await screen.findByRole('alert');
+    expect(screen.queryByText(/当前筛选匹配\d+项数据记录/)).toBeNull();
+    handlers.set('get /data-records', () =>
+      ok({ items: [], total: 0, page: 1, page_size: 20 }),
+    );
+    await user.click(screen.getByRole('button', { name: '刷新数据记录' }));
+    await screen.findByText(/当前筛选匹配0项数据记录/);
+    expect(screen.getByText('查询范围：仅当前账号提交的记录。')).toBeTruthy();
+  });
   it('denies direct data route without action and does not request metadata', async () => {
     const { calls } = fixture('/data', {
       ...profile,

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
 import { claimMetrics } from './claim-metrics';
+import { verifyListFilters } from './list-query';
 
 type Member = { id: string; username: string; password: string };
 const credentials = () => ({
@@ -230,6 +231,17 @@ test('B19-CLAIMS explicit publication permanent recovery raw boundaries and exac
         })
       ).status,
     ).toBe(201);
+    phase('publication-list-filters');
+    await page.goto('/publications');
+    await verifyListFilters(page, {
+      path: '/data-publications',
+      input: '筛选发布类型编号',
+      query: '查询发布记录',
+      reset: '重置发布筛选',
+      typeId,
+      count: 2,
+      unit: '发布记录',
+    });
     await clearSecrets(page, [secret]);
 
     phase('claim-loss');
@@ -335,6 +347,17 @@ test('B19-CLAIMS explicit publication permanent recovery raw boundaries and exac
     // Actual browser navigation clears displayed plaintext, not just a synthetic DOM event.
     await member.goto('/claims');
     await clearSecrets(member, [secret]);
+
+    phase('claim-list-filters');
+    await verifyListFilters(member, {
+      path: '/data-claims',
+      input: '筛选领取类型编号',
+      query: '查询自身领取记录',
+      reset: '重置领取筛选',
+      typeId,
+      count: 1,
+      unit: '领取请求',
+    });
 
     phase('claim-late');
     await member.goto(`/claims/${allocatedId}`);

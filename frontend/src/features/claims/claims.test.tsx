@@ -169,6 +169,62 @@ function noSecrets(application: ApplicationSession) {
   );
 }
 describe('permanent claim workspace', () => {
+  it.each([
+    {
+      path: '/claims',
+      api: '/data-claims',
+      authority: profile,
+      item: claim,
+      input: '筛选领取类型编号',
+      query: '查询自身领取记录',
+      reset: '重置领取筛选',
+      unit: '领取请求',
+    },
+    {
+      path: '/publications',
+      api: '/data-publications',
+      authority: admin,
+      item: publication,
+      input: '筛选发布类型编号',
+      query: '查询发布记录',
+      reset: '重置发布筛选',
+      unit: '发布记录',
+    },
+  ])(
+    'resets $path filters and page without changing permanent facts',
+    async ({ path, api, authority, item, input, query, reset, unit }) => {
+      const { calls, handlers, user } = fixture(path, authority);
+      handlers.set(`get ${api}`, (config) =>
+        ok({
+          items: [item],
+          total: config.params.type_id ? 21 : 45,
+          page: config.params.page,
+          page_size: 20,
+        }),
+      );
+      await screen.findByText(new RegExp(`当前筛选匹配45项${unit}`));
+      await user.click(screen.getByRole('button', { name: '下一页' }));
+      await screen.findByText('第2页 · 共45项');
+      await user.type(screen.getByLabelText(input), tid);
+      expect(screen.getByText('已应用筛选：无附加条件。')).toBeTruthy();
+      await user.click(screen.getByRole('button', { name: query }));
+      await screen.findByText(new RegExp(`当前筛选匹配21项${unit}`));
+      expect(screen.getByText('第1页 · 共21项')).toBeTruthy();
+      expect(screen.getByText(`已应用类型编号：${tid}`)).toBeTruthy();
+      await user.click(screen.getByRole('button', { name: reset }));
+      await screen.findByText(new RegExp(`当前筛选匹配45项${unit}`));
+      expect((screen.getByLabelText(input) as HTMLInputElement).value).toBe('');
+      expect(screen.getByText('已应用筛选：无附加条件。')).toBeTruthy();
+      expect(screen.getByText('第1页 · 共45项')).toBeTruthy();
+      expect(calls.filter((v) => v.url === api).at(-1)?.params).toEqual({
+        page: 1,
+        page_size: 20,
+      });
+      expect(
+        calls.some((v) => v.method !== 'get' && !v.url?.startsWith('/auth/')),
+      ).toBe(false);
+    },
+  );
   it('offers three independent claim scopes unchecked when currently authorized', async () => {
     const p = {
       ...profile,

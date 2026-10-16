@@ -7,6 +7,7 @@ import { useDataBoundary } from '@/features/data/use-data-boundary';
 import { MetadataPagination } from '@/features/identity/metadata-pagination';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/field';
+import { ListSummary } from '@/features/data/list-summary';
 import { ClaimForm } from './claim-form';
 import {
   claimError,
@@ -96,6 +97,11 @@ export function ClaimsPage() {
           </p>
           <form
             className="grid gap-3 sm:grid-cols-2"
+            onReset={() => {
+              setMessage(undefined);
+              setFilters({});
+              setPage(1);
+            }}
             onSubmit={(e) => {
               e.preventDefault();
               const checked = claimFilters.safeParse(
@@ -129,7 +135,19 @@ export function ClaimsPage() {
             <Button type="submit" disabled={busy}>
               查询自身领取记录
             </Button>
+            <Button type="reset" variant="outline" disabled={busy}>
+              重置领取筛选
+            </Button>
           </form>
+          <ListSummary
+            filters={filters}
+            labels={{ type_id: '类型编号', request_id: '请求编号' }}
+            scope="查询范围：仅当前账号的永久领取请求终态；本次未分配不表示全局无库存。"
+            total={
+              !rows.isFetching && !rows.isError ? rows.data?.total : undefined
+            }
+            unit="领取请求"
+          />
           <Button
             variant="outline"
             disabled={busy || rows.isFetching}
@@ -137,7 +155,7 @@ export function ClaimsPage() {
           >
             刷新领取记录
           </Button>
-          {rows.isPending ? (
+          {rows.isPending || rows.isFetching ? (
             <p role="status">正在读取领取记录…</p>
           ) : rows.isError ? (
             <p role="alert">{claimError(rows.error)}</p>

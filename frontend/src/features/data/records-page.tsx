@@ -15,6 +15,7 @@ import {
   recordFiltersSchema,
 } from './contracts';
 import { SubmitData } from './submit-data';
+import { ListSummary } from './list-summary';
 export function RecordsPage() {
   const profile = useOutletContext<Profile>();
   const authority = useDataBoundary(profile);
@@ -66,6 +67,11 @@ export function RecordsPage() {
           <h2 className="text-xl font-semibold">数据记录</h2>
           <form
             className="grid gap-3 sm:grid-cols-2"
+            onReset={() => {
+              setFilterError(undefined);
+              setFilters({});
+              setPage(1);
+            }}
             onSubmit={(e) => {
               e.preventDefault();
               const values = new FormData(e.currentTarget);
@@ -130,8 +136,35 @@ export function RecordsPage() {
             <Button type="submit" disabled={busy}>
               查询记录
             </Button>
+            <Button type="reset" variant="outline" disabled={busy}>
+              重置记录筛选
+            </Button>
           </form>
           {filterError && <p role="alert">{filterError}</p>}
+          <ListSummary
+            filters={filters}
+            labels={{
+              type_id: '类型编号',
+              owner_id: '提交者编号',
+              submission_id: '提交编号',
+              created_from: '开始时间（含边界）',
+              created_to: '结束时间（不含边界）',
+            }}
+            scope={
+              profile.principal_type === 'human' &&
+              (profile.role === 'admin' || profile.role === 'super_admin') &&
+              profile.ranges['data.read']?.includes('all') &&
+              (!filters.submission_id || filters.owner_id)
+                ? '查询范围：当前获准范围；提交者条件可进一步缩小范围。'
+                : '查询范围：仅当前账号提交的记录。'
+            }
+            total={
+              !records.isFetching && !records.isError
+                ? records.data?.total
+                : undefined
+            }
+            unit="数据记录"
+          />
           <Button
             variant="outline"
             disabled={busy || records.isFetching}
@@ -139,7 +172,7 @@ export function RecordsPage() {
           >
             刷新数据记录
           </Button>
-          {records.isPending ? (
+          {records.isPending || records.isFetching ? (
             <p role="status">正在读取数据记录…</p>
           ) : records.isError ? (
             <p role="alert">
