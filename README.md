@@ -4,6 +4,8 @@
 
 已批准的手动发布与永久领取后端契约、编号核对和独立原文使用方式见[永久领取说明](docs/permanent-claims-usage.md)，实际阶段与未完成项仍只见状态中心。
 
+本次永久领取增量的验收对应与退出条件见[P5退出核对](docs/p5-exit-checklist.md)；测试清单和代码存在不代表实际验收通过。
+
 开始协作先读 [AGENTS.md](AGENTS.md) 和 [PROJECT_STATUS.md](PROJECT_STATUS.md)，阶段计划见 [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md)，架构依据见 [DECISIONS.md](DECISIONS.md)。本文件只说明工程使用方式，不重复维护状态。
 
 ## 工程结构
