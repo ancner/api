@@ -201,7 +201,7 @@ export default class SafeReporter implements Reporter {
     const failure = result.errors[0];
     const raw = `${failure?.message ?? ''} ${failure?.stack ?? ''}`;
     const location =
-      /(?:claims|data|management|security|authority|concurrency|identity|resilience|outages|password-delivery|rate-limit|reauth-expiry|logout-race|response-race|routes|cookie-order)\.spec\.ts:(\d+)/.exec(
+      /(?:definition-assistant\.ts|(?:claims|data|management|security|authority|concurrency|identity|resilience|outages|password-delivery|rate-limit|reauth-expiry|logout-race|response-race|routes|cookie-order)\.spec\.ts):(\d+)/.exec(
         raw,
       );
     const diagnostic =

@@ -117,8 +117,8 @@ function DraftBuilder({ id, value, onApply }: Props) {
       </p>
       <div className="space-y-4" onChangeCapture={invalidate}>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="grid gap-2" htmlFor={`${id}-mode`}>
-            去重方式
+          <div className="grid gap-2">
+            <label htmlFor={`${id}-mode`}>去重方式</label>
             <select
               id={`${id}-mode`}
               className={selectClass}
@@ -130,9 +130,9 @@ function DraftBuilder({ id, value, onApply }: Props) {
               <option value="content">完整内容去重</option>
               <option value="fields">指定字段去重</option>
             </select>
-          </label>
-          <label className="grid gap-2" htmlFor={`${id}-scope`}>
-            去重范围
+          </div>
+          <div className="grid gap-2">
+            <label htmlFor={`${id}-scope`}>去重范围</label>
             <select
               id={`${id}-scope`}
               className={selectClass}
@@ -142,7 +142,7 @@ function DraftBuilder({ id, value, onApply }: Props) {
               <option value="owner">同类型、同提交者（owner）</option>
               <option value="type">同类型、跨提交者（type）</option>
             </select>
-          </label>
+          </div>
         </div>
         <p className="text-sm">
           内容去重仅比较业务内容；字段去重要求字段存在、非null且为非空字符串、布尔或数值，不做trim或大小写折叠。type范围的重复拒绝可能透露数据已存在，但不会增加他人读取权。首次激活后定义永久冻结。

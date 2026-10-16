@@ -236,6 +236,11 @@ describe('data workspace', () => {
     const assistant = within(
       screen.getByRole('region', { name: '类型配置助手' }),
     );
+    for (const name of ['去重方式', '去重范围']) {
+      const select = assistant.getByLabelText(name) as HTMLSelectElement;
+      expect(select.labels?.[0]?.textContent).toBe(name);
+      expect(select.labels?.[0]?.contains(select)).toBe(false);
+    }
     await user.selectOptions(assistant.getByLabelText('去重方式'), 'fields');
     await user.selectOptions(assistant.getByLabelText('去重范围'), 'owner');
     await user.click(assistant.getByRole('button', { name: '添加判重字段' }));
