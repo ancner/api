@@ -13,10 +13,12 @@ import { issuedTokenSchema, tokenForm, tokenScopes } from './token-contracts';
 export function IssueToken({
   owner,
   actor,
+  actions,
   onClose,
 }: {
   owner: string;
   actor: string;
+  actions: string[];
   onClose: () => Promise<void>;
 }) {
   const { session } = useApplication();
@@ -164,18 +166,26 @@ export function IssueToken({
         />
         <fieldset className="space-y-3" disabled={operation.pending}>
           <legend className="mb-3 text-sm font-medium">最小访问权限</legend>
-          {Object.entries(tokenScopes).map(([scope, label]) => (
-            <label key={scope} className="flex items-center gap-3 text-sm">
-              <input
-                type="checkbox"
-                value={scope}
-                {...form.register('scopes')}
-              />
-              {label}
-            </label>
-          ))}
+          {Object.entries(tokenScopes)
+            .filter(
+              ([scope]) =>
+                !scope.startsWith('data.claim') || actions.includes(scope),
+            )
+            .map(([scope, label]) => (
+              <label key={scope} className="flex items-center gap-3 text-sm">
+                <input
+                  type="checkbox"
+                  value={scope}
+                  {...form.register('scopes')}
+                />
+                {label}
+              </label>
+            ))}
           <p className="text-xs text-muted-foreground">
             提交结果核对需同时选择提交与元信息查询；原文读取独立授权，所有数据范围仅限自身。
+          </p>
+          <p className="text-xs text-muted-foreground">
+            领取、领取记录查询、领取原文是三项独立权限，均不默认勾选；旧Token不会自动增加权限。
           </p>
           {form.formState.errors.scopes && (
             <p role="alert">{form.formState.errors.scopes.message}</p>

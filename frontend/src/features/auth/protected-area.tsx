@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { hasScope, permits, profileBoundary, profileSchema } from './profile';
 import { publicError } from './feedback';
 import { allows } from '@/features/data/permissions';
+import { permitsClaim } from '@/features/claims/permissions';
 
 export function ProtectedArea() {
   const { session, notice, busy, ending, logout } = useApplication();
@@ -171,6 +172,36 @@ export function ProtectedArea() {
                 }}
               >
                 数据中心
+              </NavLink>
+            )}
+          {!required &&
+            authority &&
+            permitsClaim(authority, 'data.publish.manage') && (
+              <NavLink
+                to="/publications"
+                className="nav-item"
+                aria-disabled={busy || ending}
+                onClick={(event) => {
+                  if (busy || ending) event.preventDefault();
+                }}
+              >
+                发布管理
+              </NavLink>
+            )}
+          {!required &&
+            authority &&
+            (permitsClaim(authority, 'data.claim') ||
+              permitsClaim(authority, 'data.claim.read') ||
+              permitsClaim(authority, 'data.claim.payload.read')) && (
+              <NavLink
+                to="/claims"
+                className="nav-item"
+                aria-disabled={busy || ending}
+                onClick={(event) => {
+                  if (busy || ending) event.preventDefault();
+                }}
+              >
+                我的领取
               </NavLink>
             )}
           {!required &&

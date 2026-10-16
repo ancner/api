@@ -23,13 +23,16 @@ export const issuedTokenSchema = tokenSchema
   })
   .refine((value) => value.token.split('.')[1] === value.id);
 
-// ADR-022 scopes are explicit grants, never implicit upgrades of existing tokens.
+// ADR-022/023 scopes are explicit grants, never upgrades of existing tokens.
 export const tokenScopes = {
   'profile.read': '读取自身资料',
   'data.type.read': '读取安全数据类型目录',
   'data.submit': '提交自身数据',
   'data.read': '查询自身数据元信息',
   'data.payload.read': '读取自身数据原文（敏感内容）',
+  'data.claim': '领取一条数据（永久归属自身）',
+  'data.claim.read': '查询自身领取记录与核对结果',
+  'data.claim.payload.read': '读取自身领取原文（敏感内容）',
 } as const;
 export const tokenForm = z.object({
   name: z
@@ -51,10 +54,13 @@ export const tokenForm = z.object({
         'data.submit',
         'data.read',
         'data.payload.read',
+        'data.claim',
+        'data.claim.read',
+        'data.claim.payload.read',
       ]),
     )
     .min(1, '请明确选择最小访问权限')
-    .max(5)
+    .max(8)
     .refine((values) => new Set(values).size === values.length, '权限不得重复'),
 });
 export const auditPageSchema = z.object({

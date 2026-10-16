@@ -45,6 +45,19 @@ const RecordsPage = lazy(async () => ({
 const RecordPage = lazy(async () => ({
   default: (await import('@/features/data/record-page')).RecordPage,
 }));
+const PublicationsPage = lazy(async () => ({
+  default: (await import('@/features/claims/publications-page'))
+    .PublicationsPage,
+}));
+const PublicationPage = lazy(async () => ({
+  default: (await import('@/features/claims/publication-page')).PublicationPage,
+}));
+const ClaimsPage = lazy(async () => ({
+  default: (await import('@/features/claims/claims-page')).ClaimsPage,
+}));
+const ClaimPage = lazy(async () => ({
+  default: (await import('@/features/claims/claim-page')).ClaimPage,
+}));
 
 function ApplicationRoutes() {
   const { ready } = useApplication();
@@ -72,6 +85,10 @@ function ApplicationRoutes() {
         <Route path="/data-types" element={<TypesPage />} />
         <Route path="/data" element={<RecordsPage />} />
         <Route path="/data/:id" element={<RecordPage />} />
+        <Route path="/publications" element={<PublicationsPage />} />
+        <Route path="/publications/:id" element={<PublicationPage />} />
+        <Route path="/claims" element={<ClaimsPage />} />
+        <Route path="/claims/:id" element={<ClaimPage />} />
         <Route path="*" element={<Navigate to="/account" replace />} />
       </Route>
     </Routes>

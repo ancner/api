@@ -191,7 +191,16 @@ function TokenList({
         </p>
       )}
       {issuing && canIssue ? (
-        <IssueToken owner={owner.id} actor={profile.id} onClose={reread} />
+        <IssueToken
+          owner={owner.id}
+          actor={profile.id}
+          actions={profile.actions.filter(
+            (action) =>
+              !action.startsWith('data.claim') ||
+              profile.ranges[action]?.includes('self'),
+          )}
+          onClose={reread}
+        />
       ) : (
         <>
           {canIssue && (
