@@ -103,6 +103,14 @@ fi
 fixture verify
 if [ "$BROWSER_SUITE" = data ]; then
   echo 'Data browser batch: trusted HTTPS receive deduplication reconciliation payload and persistence passed.'
+  compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /claims-browser-fixture.py initialize
+  # Restart only existing disposable application services so the approved default-off
+  # feature becomes enabled after the original P4 facts have been checked.
+  for service in backend frontend entry; do
+    compose up --detach --no-deps --force-recreate --wait --wait-timeout 180 "$service"
+  done
+  compose run --rm --no-deps --name "$browser_name" -e BROWSER_SUITE=claims browser
+  compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /claims-browser-fixture.py verify
 else
   echo 'B01/B02/B05/B07/B08/B10/B11/B13 batch: trusted HTTPS security cross-site unknown-write and cross-tab persistence passed.'
 fi

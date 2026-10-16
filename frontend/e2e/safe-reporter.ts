@@ -7,6 +7,7 @@ import type {
   Suite,
 } from '@playwright/test/reporter';
 import { safeMeasurements } from './data-metrics';
+import { safeClaimMetrics } from './claim-metrics';
 
 // Never print failure errors, DOM, locators, request bodies or credentials.
 export default class SafeReporter implements Reporter {
@@ -24,6 +25,17 @@ export default class SafeReporter implements Reporter {
       (item) => item.type === 'phase',
     )?.description;
     const phase = [
+      'claim-login',
+      'claim-publication',
+      'claim-loss',
+      'claim-original',
+      'claim-late',
+      'claim-scopes',
+      'claim-replacement',
+      'claim-logout',
+      'claim-capacity-setup',
+      'claim-capacity',
+      'claim-capacity-logout',
       'data-login',
       'data-type',
       'data-submit',
@@ -180,7 +192,7 @@ export default class SafeReporter implements Reporter {
     const failure = result.errors[0];
     const raw = `${failure?.message ?? ''} ${failure?.stack ?? ''}`;
     const location =
-      /(?:data|management|security|authority|concurrency|identity|resilience|outages|password-delivery|rate-limit|reauth-expiry|logout-race|response-race|routes|cookie-order)\.spec\.ts:(\d+)/.exec(
+      /(?:claims|data|management|security|authority|concurrency|identity|resilience|outages|password-delivery|rate-limit|reauth-expiry|logout-race|response-race|routes|cookie-order)\.spec\.ts:(\d+)/.exec(
         raw,
       );
     const diagnostic =
@@ -211,6 +223,16 @@ export default class SafeReporter implements Reporter {
         for (const row of rows)
           console.log(JSON.stringify({ data_measurement: row }));
       }
+    }
+    if (id === 'B20-CAPACITY' && result.status === 'passed') {
+      const annotation = test.annotations.find(
+        (item) => item.type === 'claim-measurements',
+      );
+      const measured = safeClaimMetrics(annotation?.description ?? '');
+      if (!measured) {
+        this.incomplete = true;
+        console.log('Claims measurements invalid; details suppressed.');
+      } else console.log(JSON.stringify({ claim_measurement: measured }));
     }
   }
   onError() {

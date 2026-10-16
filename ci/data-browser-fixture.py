@@ -371,6 +371,8 @@ def main() -> None:
                 password = secrets.token_urlsafe(36)
             members[role] = {"id": str(uuid4()), "username": f"data_{role}", "password": password}
         base["write"]("/credentials/data-members.json", json.dumps(members))
+        claims = runpy.run_path("/claims-browser-fixture.py", run_name="fixture_library")
+        claims["prepare"](base["write"])
         return
     base["configure"]()
     if mode == "initialize":
