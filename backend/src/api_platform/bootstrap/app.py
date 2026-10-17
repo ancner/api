@@ -38,6 +38,9 @@ def create_app(
     settings: Settings | None = None, *, resource_factory: ResourceFactory = open_app_resources
 ) -> FastAPI:
     config = settings if settings is not None else Settings()
+    if config.devices_enabled:
+        # P6-01 protects identities; management composition arrives in P6-02.
+        raise RuntimeError("Device management is not assembled")
     data_config = DataSettings()
     if data_config.claims_enabled and not data_config.enabled:
         raise DataUnavailableError()

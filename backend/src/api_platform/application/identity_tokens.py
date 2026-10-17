@@ -39,6 +39,7 @@ class TokenUser:
     role: str
     permissions: frozenset[str]
     machine_permissions: frozenset[str]
+    device_managed: bool = False
 
 
 @dataclass(frozen=True)
@@ -152,6 +153,13 @@ async def _locked(
 
 
 def _scope(actor: TokenUser, target: TokenUser, action: str) -> None:
+    if target.device_managed and action in {"token.issue", "token.revoke"}:
+        if (
+            actor.role != "super_admin"
+            or actor.state.principal_type != "human"
+            or "device.manage" not in actor.permissions
+        ):
+            raise IdentityForbidden()
     if actor.state.id == target.state.id:
         return
     # Preserve the same result as an unknown target for identities outside visibility.

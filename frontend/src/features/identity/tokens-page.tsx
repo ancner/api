@@ -190,6 +190,11 @@ function TokenList({
           验证当前密码；服务端检查5分钟期限。本页不保存复核授权标记。
         </p>
       )}
+      {target?.device_managed && (
+        <p className="notice">
+          设备专属主体；凭据签发与撤销仅限具备设备管理权限的超级管理员。
+        </p>
+      )}
       {issuing && canIssue ? (
         <IssueToken
           owner={owner.id}

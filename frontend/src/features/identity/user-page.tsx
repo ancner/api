@@ -98,6 +98,11 @@ export function UserPage() {
               ))}
             </dl>
           </section>
+          {target.data.device_managed && (
+            <p className="notice">
+              设备专属主体；名称与启停须通过设备管理修改，不允许通用角色或身份类型变更。
+            </p>
+          )}
           {visibleTarget(profile, target.data, 'session.read') && (
             <Link
               to={`/users/${target.data.id}/sessions`}

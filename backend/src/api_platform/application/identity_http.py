@@ -109,7 +109,10 @@ def profile_summary(
     temporary: bool = False,
     claims_enabled: bool = False,
     publications_enabled: bool = False,
+    devices_enabled: bool = False,
 ) -> dict[str, object]:
+    if not devices_enabled or machine or role != "super_admin":
+        permissions -= frozenset({"device.read", "device.manage"})
     if not claims_enabled:
         permissions -= CLAIM_ACTIONS - (
             frozenset({"data.publish.manage"}) if publications_enabled else frozenset()
@@ -126,7 +129,11 @@ def profile_summary(
         if not machine and not temporary:
             if action in {"token.read", "token.issue"} and role in {"admin", "super_admin"}:
                 scope = ["self", "machine"]
-            elif action in {"data.type.manage", "data.publish.manage"} and role == "super_admin":
+            elif (
+                action
+                in {"data.type.manage", "data.publish.manage", "device.read", "device.manage"}
+                and role == "super_admin"
+            ):
                 scope = ["all"]
             elif (action == "data.read" and role in {"admin", "super_admin"}) or (
                 action == "data.payload.read" and role == "super_admin"

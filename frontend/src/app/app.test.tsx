@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ApiError, createApiClient } from '@/lib/http';
 import type { Profile } from '@/features/auth/profile';
 import { App } from './app';
+import { userSchema, visibleTarget } from '@/features/identity/contracts';
 import { createApplicationSession, type ApplicationSession } from './session';
 
 const id = '00000000-0000-4000-8000-000000000001';
@@ -588,6 +589,7 @@ const memberId = '00000000-0000-4000-8000-000000000002';
 const member = {
   id: memberId,
   username: 'member.fixture',
+  device_managed: false,
   display_name: '测试成员',
   principal_type: 'human',
   role_code: 'user',
@@ -1905,5 +1907,88 @@ describe('identity pages with protocol adapter', () => {
     expect(calls.filter((call) => call.url === '/me')).toHaveLength(
       attempts + 1,
     );
+  });
+});
+
+describe('device identity boundaries', () => {
+  const device = {
+    ...member,
+    principal_type: 'machine' as const,
+    role_code: 'api_user' as const,
+    must_change_password: false,
+    device_managed: true,
+  };
+  it('requires explicit server binding metadata, rejects omission and non-booleans', () => {
+    expect(userSchema.safeParse(member).success).toBe(true);
+    const { device_managed: managed, ...missing } = member;
+    expect(managed).toBe(false);
+    expect(userSchema.safeParse(missing).success).toBe(false);
+    expect(
+      userSchema.safeParse({ ...member, device_managed: 'false' }).success,
+    ).toBe(false);
+  });
+  it('hides generic lifecycle actions for a device without querying assignable roles', async () => {
+    const { calls } = lifecycleFixture(lifecycleProfile, device);
+    await screen.findByText(/设备专属主体；名称与启停/);
+    expect(screen.queryByRole('button', { name: '调整角色' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '禁用用户' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '重置密码' })).toBeNull();
+    expect(calls.some((call) => call.url === '/roles')).toBe(false);
+  });
+  it('preserves device token metadata reads but hides admin credential writes', async () => {
+    const profile: Profile = {
+      ...lifecycleProfile,
+      actions: [
+        ...lifecycleProfile.actions,
+        'token.read',
+        'token.issue',
+        'token.revoke',
+      ],
+      ranges: {
+        ...lifecycleProfile.ranges,
+        'token.read': ['all'],
+        'token.issue': ['all'],
+        'token.revoke': ['all'],
+      },
+    };
+    const { handlers, calls, base } = tokenFixture(
+      profile,
+      `/users/${memberId}/tokens`,
+      memberId,
+    );
+    handlers.set(`get /users/${memberId}`, () => ok(device));
+    await screen.findByText(/设备专属主体；凭据/);
+    await screen.findByText(tokenMetadata.name + ' · 未撤销');
+    expect(screen.queryByRole('button', { name: '签发 Token' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '撤销此 Token' })).toBeNull();
+    expect(
+      calls.some(
+        (call) =>
+          call.url?.startsWith(base) &&
+          ['post', 'delete'].includes(call.method ?? ''),
+      ),
+    ).toBe(false);
+    const root = { ...profile, role: 'super_admin' as const };
+    expect(visibleTarget(root, device, 'token.issue')).toBe(false);
+    const granted = {
+      ...root,
+      actions: [...root.actions, 'device.manage'],
+      ranges: { ...root.ranges, 'device.manage': ['all' as const] },
+    };
+    expect(visibleTarget(granted, device, 'token.issue')).toBe(true);
+    expect(visibleTarget(granted, device, 'user.role.update')).toBe(false);
+    expect(
+      visibleTarget(
+        {
+          ...granted,
+          ranges: { ...granted.ranges, 'device.manage': ['self'] },
+        },
+        device,
+        'token.revoke',
+      ),
+    ).toBe(false);
+    expect(
+      visibleTarget({ ...granted, role: 'admin' }, device, 'token.revoke'),
+    ).toBe(false);
   });
 });

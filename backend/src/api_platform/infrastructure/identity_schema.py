@@ -209,3 +209,26 @@ identity_guard = sa.Table(
     sa.Column("bootstrapped_at", sa.DateTime(timezone=True), nullable=True),
     sa.CheckConstraint("id = 1", name="singleton"),
 )
+
+devices = sa.Table(
+    "devices",
+    metadata,
+    sa.Column(
+        "id", UUID(as_uuid=True), sa.ForeignKey("users.id", ondelete="RESTRICT"), primary_key=True
+    ),
+    sa.Column("code", sa.String(64), nullable=False, unique=True),
+    sa.Column("revision", sa.Integer, nullable=False),
+    sa.Column(
+        "created_by",
+        UUID(as_uuid=True),
+        sa.ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    ),
+    sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+    sa.CheckConstraint(
+        "code ~ '^[a-z][a-z0-9_]{2,63}$' AND octet_length(code) = length(code)", name="code"
+    ),
+    sa.CheckConstraint("revision BETWEEN 1 AND 2147483647", name="revision"),
+    sa.Index("ix_devices_created_id", "created_at", "id"),
+)

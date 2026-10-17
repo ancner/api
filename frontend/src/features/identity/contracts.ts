@@ -13,6 +13,7 @@ export const userSchema = z.object({
   role_code: roleCode,
   status: z.enum(['active', 'disabled']),
   must_change_password: z.boolean(),
+  device_managed: z.boolean(),
   created_at: instant,
   updated_at: instant,
 });
@@ -59,10 +60,29 @@ export const createUserForm = z.object({
 });
 export function visibleTarget(
   profile: Profile,
-  target: Pick<UserMetadata, 'id' | 'principal_type' | 'role_code'>,
+  target: Pick<UserMetadata, 'id' | 'principal_type' | 'role_code'> & {
+    device_managed?: boolean;
+  },
   action = 'user.read',
 ) {
   if (!hasScope(profile, action)) return false;
+  if (target.device_managed) {
+    if (
+      [
+        'user.status.update',
+        'user.role.update',
+        'user.password.reset',
+      ].includes(action)
+    )
+      return false;
+    if (
+      ['token.issue', 'token.revoke'].includes(action) &&
+      (profile.role !== 'super_admin' ||
+        !hasScope(profile, 'device.manage') ||
+        !profile.ranges['device.manage']?.includes('all'))
+    )
+      return false;
+  }
   const scopes = profile.ranges[action] ?? [];
   return (
     scopes.includes('all') ||

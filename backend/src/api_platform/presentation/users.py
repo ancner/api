@@ -104,6 +104,7 @@ def metadata(user: UserMetadata) -> dict[str, object]:
         "must_change_password": user.must_change_password,
         "created_at": user.created_at.isoformat(),
         "updated_at": user.updated_at.isoformat(),
+        "device_managed": user.device_managed,
     }
 
 

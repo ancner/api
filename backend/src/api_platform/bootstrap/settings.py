@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     )
 
     environment: Literal["development", "test", "production"] = "development"
+    devices_enabled: bool = False
     database_url: SecretStr
     redis_url: SecretStr
     db_pool_size: int = Field(default=5, ge=1, le=100)

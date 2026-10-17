@@ -13,6 +13,8 @@ export function publicError(error: unknown): string {
     RESOURCE_NOT_FOUND: '目标不存在或不在当前可见范围内。',
     IDENTITY_CONFLICT: '账号已存在或状态发生冲突，请先刷新资料核对。',
     LAST_ADMIN_REQUIRED: '必须保留至少一位可用超级管理员。',
+    DEVICE_PRINCIPAL_MANAGED:
+      '这是设备专属主体，请通过设备管理修改名称或启停，不能变更其角色。',
     RATE_LIMITED: '操作过于频繁，请稍后再试。',
     AUTH_OPERATION_PENDING: '上一项操作尚未结束，请稍候。',
     AUTH_COORDINATION_PENDING: '其他页面的登录操作尚未结束，请稍后再试。',

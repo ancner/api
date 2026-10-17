@@ -55,6 +55,7 @@ async def test_user_http_once_metadata_and_pagination(http_case):
         {"status": "active"},
         {"owner": "other"},
         {"principal_type": "machine"},
+        {"device_managed": True},
         {"role_code": True},
     ],
 )

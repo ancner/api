@@ -17,6 +17,7 @@ from api_platform.infrastructure.identity_schema import (
     api_token_permissions,
     api_tokens,
     auth_sessions,
+    devices,
     permissions,
     role_permissions,
     roles,
@@ -93,6 +94,7 @@ class SqlTokenRepository:
             str(role),
             frozenset(r.code for r in granted),
             frozenset(r.code for r in granted if r.machine_allowed),
+            bool(await self._session.scalar(sa.select(sa.exists().where(devices.c.id == user_id)))),
         )
 
     async def session(self, session_id: UUID, *, lock: bool = False) -> TokenSession | None:

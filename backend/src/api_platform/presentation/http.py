@@ -29,6 +29,7 @@ from api_platform.application.identity_tokens import (
     IdentityReauthenticationRequired,
 )
 from api_platform.application.identity_users import (
+    DevicePrincipalManaged,
     IdentityConflict,
     InvalidUserRequest,
     LastAdminRequired,
@@ -74,6 +75,8 @@ def register_error_handlers(app: FastAPI) -> None:
             return failure(422, "VALIDATION_FAILED")
         if isinstance(exc, LastAdminRequired):
             return failure(409, "LAST_ADMIN_REQUIRED")
+        if isinstance(exc, DevicePrincipalManaged):
+            return failure(409, "DEVICE_PRINCIPAL_MANAGED")
         if isinstance(exc, IdentityConflict):
             return failure(409, "IDENTITY_CONFLICT")
         if isinstance(exc, InvalidUserRequest):

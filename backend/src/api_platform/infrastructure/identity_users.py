@@ -11,7 +11,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api_platform.application.identity_tokens import TokenSession, TokenUser
 from api_platform.application.identity_users import FixedRole, IdentityConflict, UserMetadata
 from api_platform.infrastructure.database import SqlAlchemyUnitOfWork
-from api_platform.infrastructure.identity_schema import api_tokens, auth_sessions, roles, users
+from api_platform.infrastructure.identity_schema import (
+    api_tokens,
+    auth_sessions,
+    devices,
+    roles,
+    users,
+)
 from api_platform.infrastructure.identity_self_service import SqlSelfRepository
 from api_platform.infrastructure.identity_tokens import SqlTokenRepository
 
@@ -61,7 +67,14 @@ class SqlUserRepository:
             "updated_at",
         )
         return (
-            sa.select(*(users.c[name] for name in names), roles.c.code.label("role_code"))
+            sa.select(
+                *(users.c[name] for name in names),
+                roles.c.code.label("role_code"),
+                sa.exists()
+                .where(devices.c.id == users.c.id)
+                .correlate(users)
+                .label("device_managed"),
+            )
             .join(roles, roles.c.id == users.c.role_id)
             .where(self._visibility(viewer))
         )

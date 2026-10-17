@@ -112,7 +112,7 @@ nginx_check 使用固定 Nginx 基础镜像和一次性 Python HTTP 服务，在
 
 后端 GitLab CI 使用一次性 PostgreSQL 17.11 与 Redis 7.4.7 服务，任务内配置 TEST_ 变量，运行全部测试且要求连接配置齐全。合成数据库密码仅用于该隔离任务，不复用于开发或生产。uv 二进制从固定官方 wheel 提取前校验 SHA-256，仅落在项目 `.cache/ci-tools`，不使用全局 pip 或自动下载 Python；bootstrap 限定 Linux x86_64 CI。测试只在隔离schema/服务内迁移身份、数据与领取结构，结束后清理，不连接或修改生产数据库。
 
-Alembic已包含`0001_identity`、`0002_data_foundation`、`0003_claim_foundation`迁移链，覆盖身份、数据/密钥和发布/永久领取结构；`migrations/env.py`已接入metadata。可以离线查看仓库历史：
+Alembic已包含`0001_identity`、`0002_data_foundation`、`0003_claim_foundation`及`0004_device_foundation`迁移链，覆盖身份、数据/密钥、发布/永久领取及设备基础台账结构；`migrations/env.py`已接入metadata。可以离线查看仓库历史：
 
 ```powershell
 cd backend
@@ -142,6 +142,10 @@ docker compose --env-file backend/.env -f deploy/compose.yaml ps
 - 当前代理 `/api/` 转发已实现的身份与数据接口；数据/领取入口仍受后端默认关闭的功能开关控制。此本地Compose没有TLS配置，不得暴露公网或认定生产就绪；真实HTTPS验收使用独立CI配置，不能直接代替生产证书、代理信任和发布方案。
 - Nginx 原始访问与错误日志暂不采集，避免未经脱敏的请求 URL 进入日志；生产前需设计受控诊断与代理监控，不能把当前日志设置当作完整可观测性方案。
 - 没有配置数据库备份恢复、生产部署或自动迁移；远程 CI 已建立，这些仍按路线图推进。
+
+## 设备基础与当前启用边界
+
+ADR-025已获完整批准，当前P6-01仅包含台账迁移和原身份入口保护，尚无设备管理接口/页面。`API_DEVICES_ENABLED`默认false；本批显式启用将因管理服务尚未组装而失败，不代表设备功能可用。用户元数据新增必须为布尔值的`device_managed`；设备绑定主体禁止通过通用用户入口更改状态/角色，Token写操作追加设备管理权限，保护不随新入口开关关闭而失效。普通账号保持原权限规则；迁移及验证实际进度仍见状态中心。
 
 ## 身份迁移与后续接入
 

@@ -30,6 +30,10 @@ class LastAdminRequired(IdentityConflict):
     pass
 
 
+class DevicePrincipalManaged(IdentityConflict):
+    pass
+
+
 class InvalidUserRequest(ValueError):
     def __init__(self) -> None:
         super().__init__("Invalid user request")
@@ -53,6 +57,7 @@ class UserMetadata:
     must_change_password: bool
     created_at: datetime
     updated_at: datetime
+    device_managed: bool = False
 
 
 @dataclass(frozen=True)
@@ -251,6 +256,8 @@ async def _target(
     assert target is not None
     if owner.role == "admin" and meta.role_code not in {"user", "api_user"}:
         raise IdentityForbidden
+    if target.device_managed:
+        raise DevicePrincipalManaged()
     if action == "user.password.reset":
         if meta.id == owner.state.id or meta.principal_type != "human":
             raise IdentityForbidden
