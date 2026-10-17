@@ -373,6 +373,8 @@ def main() -> None:
         base["write"]("/credentials/data-members.json", json.dumps(members))
         claims = runpy.run_path("/claims-browser-fixture.py", run_name="fixture_library")
         claims["prepare"](base["write"])
+        devices = runpy.run_path("/device-browser-fixture.py", run_name="fixture_library")
+        devices["prepare"](base["write"])
         return
     base["configure"]()
     if mode == "initialize":

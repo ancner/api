@@ -1,3 +1,4 @@
+import { permitsDevice } from '@/features/devices/contracts';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useOutletContext, useParams } from 'react-router';
 import { z } from 'zod';
@@ -102,6 +103,11 @@ export function UserPage() {
             <p className="notice">
               设备专属主体；名称与启停须通过设备管理修改，不允许通用角色或身份类型变更。
             </p>
+          )}
+          {target.data.device_managed && permitsDevice(profile) && (
+            <Link className="nav-item" to={`/devices/${target.data.id}`}>
+              查看设备资料
+            </Link>
           )}
           {visibleTarget(profile, target.data, 'session.read') && (
             <Link

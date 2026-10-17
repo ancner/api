@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test';
 
 const suite = process.env.BROWSER_SUITE ?? 'identity';
-if (!['identity', 'data', 'claims'].includes(suite))
+if (!['identity', 'data', 'claims', 'devices'].includes(suite))
   throw new Error('Invalid test suite');
 
 export default defineConfig({
@@ -9,11 +9,15 @@ export default defineConfig({
   testMatch:
     suite === 'data'
       ? '**/data.spec.ts'
-      : suite === 'claims'
-        ? '**/claims.spec.ts'
-        : '**/*.spec.ts',
+      : suite === 'devices'
+        ? '**/devices.spec.ts'
+        : suite === 'claims'
+          ? '**/claims.spec.ts'
+          : '**/*.spec.ts',
   testIgnore:
-    suite === 'identity' ? ['**/data.spec.ts', '**/claims.spec.ts'] : [],
+    suite === 'identity'
+      ? ['**/data.spec.ts', '**/claims.spec.ts', '**/devices.spec.ts']
+      : [],
   workers: 1,
   retries: 0,
   forbidOnly: true,

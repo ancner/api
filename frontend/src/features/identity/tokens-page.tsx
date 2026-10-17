@@ -1,3 +1,4 @@
+import { permitsDevice } from '@/features/devices/contracts';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useOutletContext, useParams } from 'react-router';
@@ -189,6 +190,11 @@ function TokenList({
           </Link>
           验证当前密码；服务端检查5分钟期限。本页不保存复核授权标记。
         </p>
+      )}
+      {target?.device_managed && permitsDevice(profile) && (
+        <Link className="nav-item" to={`/devices/${target.id}`}>
+          返回设备资料
+        </Link>
       )}
       {target?.device_managed && (
         <p className="notice">

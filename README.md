@@ -203,3 +203,7 @@ GET /api/v1/me/sessions使用人类JWT，返回自身会话元数据与is_curren
 GET /api/v1/roles返回固定角色摘要items（code/principal_type/assignable/requires_reauthentication）。GET /api/v1/users和GET /api/v1/users/{id}仅返回调用者可见的用户元数据，列表沿用page/page_size规范；不可见目标404，不返回哈希或凭据。
 
 POST /api/v1/users仅接受人类JWT及JSON username/display_name/role_code，201。管理员只能创建user/api_user，超级管理员创建admin/super_admin需同会话5分钟密码复核。human仅本次返回temporary_password/password_expires_at，24小时内须首次登录改密；machine不设置密码。创建失败或响应丢失不能查询旧原文，先只读核对账号是否已创建；已创建但密码交付丢失时，使用已有POST /api/v1/users/{user_id}/password-reset及其权限/复核流程，不盲目重建账号。真实开户前须准备受控交付渠道，不把秘密写入日志、聊天或文件。身份管理错误及方法错误统一no-store。
+
+### 设备工作空间
+
+P6-03新增最小设备目录、创建、详情、改名和启停页面及原Token页双向入口；完整验收状态见[状态中心](PROJECT_STATUS.md)，使用流程见[团队指南](docs/team-data-workspace-guide.md#9-设备管理p6-03完整验收进度见状态中心)。API_DEVICES_ENABLED仍默认false。仅正式超级管理员及精确动作/all范围可管理，写入需同会话近期复核；创建不自动发Token、停用撤销全部凭据、重新启用不恢复旧Token，未知写入只读核对。已有通用身份入口防绕过不依赖开关。无心跳/在线、任务、生产部署或容量承诺。

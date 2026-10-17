@@ -59,6 +59,13 @@ const ClaimPage = lazy(async () => ({
   default: (await import('@/features/claims/claim-page')).ClaimPage,
 }));
 
+const DevicesPage = lazy(async () => ({
+  default: (await import('@/features/devices/devices-page')).DevicesPage,
+}));
+const DevicePage = lazy(async () => ({
+  default: (await import('@/features/devices/device-page')).DevicePage,
+}));
+
 function ApplicationRoutes() {
   const { ready } = useApplication();
   if (!ready)
@@ -73,6 +80,8 @@ function ApplicationRoutes() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route element={<ProtectedArea />}>
+        <Route path="/devices" element={<DevicesPage />} />
+        <Route path="/devices/:id" element={<DevicePage />} />
         <Route path="/account" element={<AccountPage />} />
         <Route path="/password" element={<PasswordPage />} />
         <Route path="/users" element={<UsersPage />} />

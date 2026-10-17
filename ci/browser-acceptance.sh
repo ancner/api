@@ -111,6 +111,12 @@ if [ "$BROWSER_SUITE" = data ]; then
   done
   compose run --rm --no-deps --name "$browser_name" -e BROWSER_SUITE=claims browser
   compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /claims-browser-fixture.py verify
+  compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /device-browser-fixture.py initialize
+  for service in backend frontend entry; do
+    compose up --detach --no-deps --force-recreate --wait --wait-timeout 180 "$service"
+  done
+  compose run --rm --no-deps --name "$browser_name" -e BROWSER_SUITE=devices browser
+  compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /device-browser-fixture.py verify
 else
   echo 'B01/B02/B05/B07/B08/B10/B11/B13 batch: trusted HTTPS security cross-site unknown-write and cross-tab persistence passed.'
 fi

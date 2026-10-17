@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { hasScope, permits, profileBoundary, profileSchema } from './profile';
 import { publicError } from './feedback';
 import { allows } from '@/features/data/permissions';
+import { permitsDevice } from '@/features/devices/contracts';
 import { permitsClaim } from '@/features/claims/permissions';
 
 export function ProtectedArea() {
@@ -147,6 +148,18 @@ export function ProtectedArea() {
                 API Token
               </NavLink>
             )}
+          {!required && authority && permitsDevice(authority) && (
+            <NavLink
+              to="/devices"
+              className="nav-item"
+              aria-disabled={busy || ending}
+              onClick={(event) => {
+                if (busy || ending) event.preventDefault();
+              }}
+            >
+              设备管理
+            </NavLink>
+          )}
           {!required && authority && allows(authority, 'data.type.read') && (
             <NavLink
               to="/data-types"

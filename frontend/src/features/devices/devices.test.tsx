@@ -1,0 +1,472 @@
+// @vitest-environment jsdom
+import { StrictMode } from 'react';
+import { MemoryRouter } from 'react-router';
+import {
+  AxiosHeaders,
+  type AxiosAdapter,
+  type InternalAxiosRequestConfig,
+} from 'axios';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it } from 'vitest';
+import { App } from '@/app/app';
+import {
+  createApplicationSession,
+  type ApplicationSession,
+} from '@/app/session';
+import { ApiError, createApiClient } from '@/lib/http';
+import type { Profile } from '@/features/auth/profile';
+import {
+  deviceCode,
+  deviceName,
+  deviceSchema,
+  permitsDevice,
+  type Device,
+} from './contracts';
+
+const root = '00000000-0000-4000-8000-000000000001';
+const key = '00000000-0000-4000-8000-000000000002';
+const profile: Profile = {
+  id: root,
+  role: 'super_admin',
+  principal_type: 'human',
+  must_change_password: false,
+  actions: [
+    'profile.read',
+    'device.read',
+    'device.manage',
+    'user.read',
+    'token.read',
+  ],
+  ranges: {
+    'profile.read': ['self'],
+    'device.read': ['all'],
+    'device.manage': ['all'],
+    'user.read': ['all'],
+    'token.read': ['all'],
+  },
+};
+const device: Device = {
+  id: key,
+  subject_id: key,
+  code: 'fixture_device',
+  name: '设备名称',
+  status: 'active',
+  revision: 1,
+  created_by: root,
+  created_at: '2026-10-17T00:00:00+00:00',
+  updated_at: '2026-10-17T00:00:00+00:00',
+};
+type Reply = { status: number; data: unknown };
+const ok = (data: unknown): Reply => ({ status: 200, data });
+const applications: ApplicationSession[] = [];
+function fixture(selected = profile, path = '/devices') {
+  const calls: InternalAxiosRequestConfig[] = [];
+  const handlers = new Map<
+    string,
+    (config: InternalAxiosRequestConfig) => Reply | Promise<Reply>
+  >();
+  handlers.set('get /devices', () =>
+    ok({ items: [device], total: 1, page: 1, page_size: 20 }),
+  );
+  handlers.set(`get /devices/${key}`, () => ok(device));
+  const adapter: AxiosAdapter = async (config) => {
+    calls.push(config);
+    const custom = handlers.get(`${config.method} ${config.url}`);
+    const reply = custom
+      ? await custom(config)
+      : config.url === '/auth/context'
+        ? ok({ csrf_token: 'fixture', expires_in: 300 })
+        : config.url === '/auth/refresh'
+          ? ok({
+              access_token: 'fixture',
+              token_type: 'Bearer',
+              expires_in: 600,
+              must_change_password: false,
+            })
+          : config.url === '/me'
+            ? ok(selected)
+            : ok({});
+    return {
+      status: reply.status,
+      statusText: '',
+      data: { code: reply.status, message: 'fixture', data: reply.data },
+      headers: new AxiosHeaders(),
+      config,
+    };
+  };
+  const application = createApplicationSession(createApiClient(adapter), {
+    run: (_signal, action) => action(),
+  });
+  applications.push(application);
+  render(
+    <StrictMode>
+      <MemoryRouter initialEntries={[path]}>
+        <App application={application} />
+      </MemoryRouter>
+    </StrictMode>,
+  );
+  return { application, calls, handlers, user: userEvent.setup() };
+}
+afterEach(() => {
+  cleanup();
+  for (const app of applications.splice(0)) {
+    app.session.clear();
+    app.queries.clear();
+  }
+});
+
+describe('device contracts', () => {
+  it.each(['abc\n', ' Abc', 'ABc', 'ab', 'a'.repeat(65), 'abc '])(
+    'rejects noncanonical code %s',
+    (v) => expect(deviceCode.safeParse(v).success).toBe(false),
+  );
+  it('counts Unicode codepoints and rejects invalid names and mismatched identities', () => {
+    expect(deviceName.safeParse('😀'.repeat(100)).success).toBe(true);
+    for (const value of ['😀'.repeat(101), ' ', '\0', '\ud800'])
+      expect(deviceName.safeParse(value).success).toBe(false);
+    expect(
+      deviceSchema.safeParse({ ...device, subject_id: root }).success,
+    ).toBe(false);
+    expect(
+      deviceSchema.safeParse({ ...device, token: 'untrusted' }).success,
+    ).toBe(false);
+  });
+  it.each(['admin', 'user', 'api_user'] as const)(
+    'rejects forged device actions for %s',
+    (role) => expect(permitsDevice({ ...profile, role })).toBe(false),
+  );
+});
+
+it('does not request or expose devices without the exact all range', async () => {
+  const { calls } = fixture({
+    ...profile,
+    ranges: { ...profile.ranges, 'device.read': ['self'] },
+  });
+  await screen.findByText('当前账号没有设备查看权限。');
+  expect(calls.some((c) => c.url === '/devices')).toBe(false);
+  expect(screen.queryByRole('link', { name: '设备管理' })).toBeNull();
+});
+
+async function fillCreate(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('button', { name: '创建设备' }));
+  await user.type(
+    screen.getByLabelText('设备代码', { exact: true }),
+    device.code,
+  );
+  await user.type(
+    screen.getByLabelText('设备名称', { exact: true }),
+    device.name,
+  );
+}
+it('requires confirmation, clears it on changes and never issues a credential during creation', async () => {
+  const { handlers, user, calls } = fixture();
+  handlers.set('post /devices', () => ({ status: 201, data: device }));
+  await fillCreate(user);
+  expect(
+    (screen.getByRole('button', { name: '确认创建设备' }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+  const confirm = screen.getByLabelText(
+    '我确认创建独立设备主体，之后单独签发凭据',
+  );
+  await user.click(confirm);
+  await user.type(screen.getByLabelText('设备名称', { exact: true }), 'x');
+  expect((confirm as HTMLInputElement).checked).toBe(false);
+  await user.clear(screen.getByLabelText('设备名称', { exact: true }));
+  await user.type(
+    screen.getByLabelText('设备名称', { exact: true }),
+    device.name,
+  );
+  await user.click(confirm);
+  await user.dblClick(screen.getByRole('button', { name: '确认创建设备' }));
+  await screen.findByRole('heading', { name: '设备已创建' });
+  expect(
+    calls.filter((c) => c.method === 'post' && c.url === '/devices'),
+  ).toHaveLength(1);
+  expect(calls.some((c) => c.url?.includes('/tokens'))).toBe(false);
+});
+
+it('keeps unknown creation read-only including an empty or foreign candidate result', async () => {
+  const { handlers, user, calls } = fixture();
+  handlers.set('post /devices', () => {
+    throw new ApiError(0, 'NETWORK_UNAVAILABLE');
+  });
+  await fillCreate(user);
+  await user.click(
+    screen.getByLabelText('我确认创建独立设备主体，之后单独签发凭据'),
+  );
+  await user.click(screen.getByRole('button', { name: '确认创建设备' }));
+  await screen.findByRole('heading', { name: '设备创建结果尚未确认' });
+  handlers.set('get /devices', () =>
+    ok({ items: [], total: 0, page: 1, page_size: 20 }),
+  );
+  await user.click(screen.getByRole('button', { name: '按原代码核对' }));
+  await screen.findByText(/暂未查到原代码/);
+  handlers.set('get /devices', () =>
+    ok({
+      items: [{ ...device, created_by: key }],
+      total: 1,
+      page: 1,
+      page_size: 20,
+    }),
+  );
+  await user.click(screen.getByRole('button', { name: '按原代码核对' }));
+  await screen.findByText(/候选设备由其他账号创建/);
+  expect(
+    screen.queryByRole('link', { name: '打开已核对的候选设备' }),
+  ).toBeNull();
+  expect(screen.queryByRole('button', { name: '确认创建设备' })).toBeNull();
+  expect(
+    calls.filter((c) => c.method === 'post' && c.url === '/devices'),
+  ).toHaveLength(1);
+  expect(
+    calls.filter((c) => c.url === '/devices' && c.params?.code === device.code),
+  ).toHaveLength(2);
+});
+
+it('blocks unknown modifications until a strictly higher revision has been read', async () => {
+  const { handlers, user, calls } = fixture(profile, `/devices/${key}`);
+  await screen.findByRole('heading', { name: device.name });
+  handlers.set(`put /devices/${key}`, () => {
+    throw new ApiError(0, 'NETWORK_UNAVAILABLE');
+  });
+  await user.clear(screen.getByLabelText('新的设备名称'));
+  await user.type(screen.getByLabelText('新的设备名称'), '新名称');
+  await user.click(
+    screen.getByLabelText('我已核对当前设备、版本及本次修改的影响'),
+  );
+  await user.click(screen.getByRole('button', { name: '确认修改设备名称' }));
+  await screen.findByText(/设备修改结果尚未确认/);
+  await user.click(screen.getByRole('button', { name: '核对设备修改结果' }));
+  await screen.findByText(/暂未查到更高版本/);
+  expect(
+    (
+      screen.getByRole('button', {
+        name: '确认停用设备并撤销凭据',
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+  handlers.set(`get /devices/${key}`, () =>
+    ok({ ...device, name: '新名称', revision: 2 }),
+  );
+  await user.click(screen.getByRole('button', { name: '核对设备修改结果' }));
+  await screen.findByRole('heading', { name: '新名称' });
+  expect(
+    (
+      screen.getByLabelText(
+        '我已核对当前设备、版本及本次修改的影响',
+      ) as HTMLInputElement
+    ).checked,
+  ).toBe(false);
+  expect(calls.filter((c) => c.method === 'put')).toHaveLength(1);
+  expect(
+    screen
+      .getByRole('link', { name: '管理此设备的 Token' })
+      .getAttribute('href'),
+  ).toBe(`/users/${key}/tokens`);
+});
+
+it('discards pending creation after permission reduction and clears old device queries', async () => {
+  const { handlers, user, calls, application } = fixture();
+  let resolve!: (value: Reply) => void;
+  handlers.set(
+    'post /devices',
+    () =>
+      new Promise<Reply>((done) => {
+        resolve = done;
+      }),
+  );
+  await fillCreate(user);
+  await user.click(
+    screen.getByLabelText('我确认创建独立设备主体，之后单独签发凭据'),
+  );
+  await user.click(screen.getByRole('button', { name: '确认创建设备' }));
+  await waitFor(() =>
+    expect(
+      calls.filter((c) => c.method === 'post' && c.url === '/devices'),
+    ).toHaveLength(1),
+  );
+  act(() =>
+    application.queries.setQueryData(['identity', 'me'], {
+      ...profile,
+      role: 'admin',
+    }),
+  );
+  await screen.findByText('当前账号没有设备查看权限。');
+  await act(async () => {
+    resolve({ status: 201, data: device });
+  });
+  expect(screen.queryByRole('heading', { name: '设备已创建' })).toBeNull();
+  expect(
+    application.queries
+      .getQueryCache()
+      .getAll()
+      .filter((q) => q.queryKey[0] === 'data' && q.state.data),
+  ).toHaveLength(0);
+});
+
+it('paginates with bounded parameters, hides stale rows while refreshing and applies exact filters', async () => {
+  const { handlers, user, calls } = fixture();
+  handlers.set('get /devices', (c) =>
+    ok({
+      items: [device],
+      total: 21,
+      page: Number(c.params?.page ?? 1),
+      page_size: 20,
+    }),
+  );
+  await screen.findByRole('link', { name: `${device.name} · ${device.code}` });
+  await user.click(screen.getByRole('button', { name: '下一页' }));
+  await screen.findByText('第2页 · 共21项');
+  expect(
+    calls.some(
+      (c) =>
+        c.url === '/devices' &&
+        c.params?.page === 2 &&
+        c.params?.page_size === 20,
+    ),
+  ).toBe(true);
+  let resolve!: (value: Reply) => void;
+  handlers.set(
+    'get /devices',
+    () =>
+      new Promise<Reply>((done) => {
+        resolve = done;
+      }),
+  );
+  await user.click(screen.getByRole('button', { name: '刷新设备目录' }));
+  await screen.findByText('正在读取设备…');
+  expect(
+    screen.queryByRole('link', { name: `${device.name} · ${device.code}` }),
+  ).toBeNull();
+  await act(async () =>
+    resolve(ok({ items: [device], total: 21, page: 2, page_size: 20 })),
+  );
+  await screen.findByRole('link', { name: `${device.name} · ${device.code}` });
+  handlers.set('get /devices', () =>
+    ok({ items: [], total: 0, page: 1, page_size: 20 }),
+  );
+  await user.type(screen.getByLabelText('精确设备代码'), 'unknown_device');
+  await user.selectOptions(screen.getByLabelText('设备状态'), 'disabled');
+  await user.click(screen.getByRole('button', { name: '查询设备' }));
+  await screen.findByText('当前条件下没有设备。');
+  expect(calls.at(-1)?.params).toEqual({
+    code: 'unknown_device',
+    status: 'disabled',
+    page: 1,
+    page_size: 20,
+  });
+});
+
+it('requires an explicit candidate check even for unknown creation by the same operator', async () => {
+  const { handlers, user, calls } = fixture();
+  handlers.set('post /devices', () => {
+    throw new ApiError(0, 'NETWORK_UNAVAILABLE');
+  });
+  await fillCreate(user);
+  await user.click(
+    screen.getByLabelText('我确认创建独立设备主体，之后单独签发凭据'),
+  );
+  await user.click(screen.getByRole('button', { name: '确认创建设备' }));
+  await screen.findByRole('heading', { name: '设备创建结果尚未确认' });
+  await user.click(screen.getByRole('button', { name: '按原代码核对' }));
+  await screen.findByText(/找到同代码的候选设备/);
+  expect(
+    screen.queryByRole('link', { name: '打开已核对的候选设备' }),
+  ).toBeNull();
+  await user.click(screen.getByLabelText('我已人工核对创建者与候选设备资料'));
+  expect(
+    screen
+      .getByRole('link', { name: '打开已核对的候选设备' })
+      .getAttribute('href'),
+  ).toBe(`/devices/${key}`);
+  expect(
+    calls.filter((c) => c.method === 'post' && c.url === '/devices'),
+  ).toHaveLength(1);
+});
+
+it('keeps a successful status change locked until current metadata is independently read', async () => {
+  const { handlers, user, calls } = fixture(profile, `/devices/${key}`);
+  await screen.findByRole('heading', { name: device.name });
+  const next = { ...device, status: 'disabled', revision: 2 };
+  let resolve!: (v: Reply) => void;
+  handlers.set(`put /devices/${key}/status`, () => ok(next));
+  handlers.set(
+    `get /devices/${key}`,
+    () =>
+      new Promise<Reply>((done) => {
+        resolve = done;
+      }),
+  );
+  await user.click(
+    screen.getByLabelText('我已核对当前设备、版本及本次修改的影响'),
+  );
+  await user.click(
+    screen.getByRole('button', { name: '确认停用设备并撤销凭据' }),
+  );
+  await screen.findByText('正在读取设备资料…');
+  expect(screen.queryByRole('button', { name: '确认重新启用设备' })).toBeNull();
+  await act(async () => resolve(ok(next)));
+  const enable = await screen.findByRole('button', {
+    name: '确认重新启用设备',
+  });
+  expect((enable as HTMLButtonElement).disabled).toBe(true);
+  expect(calls.filter((c) => c.method === 'put')).toHaveLength(1);
+  expect(JSON.parse(calls.find((c) => c.method === 'put')!.data)).toEqual({
+    expected_revision: 1,
+    status: 'disabled',
+  });
+});
+
+it('does not resend a known version conflict and requires a fresh read and confirmation', async () => {
+  const { handlers, user, calls } = fixture(profile, `/devices/${key}`);
+  await screen.findByRole('heading', { name: device.name });
+  handlers.set(`put /devices/${key}/status`, () => {
+    throw new ApiError(409, 'DEVICE_REVISION_CONFLICT');
+  });
+  await user.click(
+    screen.getByLabelText('我已核对当前设备、版本及本次修改的影响'),
+  );
+  await user.click(
+    screen.getByRole('button', { name: '确认停用设备并撤销凭据' }),
+  );
+  await screen.findByRole('alert');
+  expect(
+    (
+      screen.getByRole('button', {
+        name: '确认停用设备并撤销凭据',
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+  handlers.set(`get /devices/${key}`, () => ok({ ...device, revision: 2 }));
+  await user.click(screen.getByRole('button', { name: '读取当前设备资料' }));
+  await screen.findByText(/已读取当前资料/);
+  expect(
+    (
+      screen.getByLabelText(
+        '我已核对当前设备、版本及本次修改的影响',
+      ) as HTMLInputElement
+    ).checked,
+  ).toBe(false);
+  expect(calls.filter((c) => c.method === 'put')).toHaveLength(1);
+});
+
+it('provides no write controls when manage scope is absent or the version is exhausted', async () => {
+  const { handlers, user } = fixture({
+    ...profile,
+    actions: profile.actions.filter((a) => a !== 'device.manage'),
+  });
+  await screen.findByRole('heading', { name: '设备管理' });
+  expect(screen.queryByRole('button', { name: '创建设备' })).toBeNull();
+  handlers.set(`get /devices/${key}`, () =>
+    ok({ ...device, revision: 2147483647 }),
+  );
+  await user.click(
+    await screen.findByRole('link', {
+      name: `${device.name} · ${device.code}`,
+    }),
+  );
+  await screen.findByRole('heading', { name: '设备资料' });
+  expect(screen.queryByLabelText('新的设备名称')).toBeNull();
+});
