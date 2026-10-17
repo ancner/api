@@ -12,6 +12,8 @@ UX-01列表体验已由#207签收，ADR-024统计增量已由#220完整验收。
 
 后台操作、统计口径、原文清理及未知响应核对见[团队使用指南](docs/team-data-workspace-guide.md)。
 
+程序接入从[程序数据闭环接入指南](docs/program-data-integration.md)开始：涵盖Token范围、提交/领取编号、未知结果核对和独立原文读取。该指南只说明现有契约，不提供SDK或自动重试实现。
+
 开始协作先读 [AGENTS.md](AGENTS.md) 和 [PROJECT_STATUS.md](PROJECT_STATUS.md)，阶段计划见 [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md)，架构依据见 [DECISIONS.md](DECISIONS.md)。本文件只说明工程使用方式，不重复维护状态。
 
 ## 工程结构
@@ -91,7 +93,7 @@ mise exec --no-deps -- uv run --locked pytest -m integration
 
 缺少连接变量时会显示 skipped，不能记为集成通过。基础探测执行 PostgreSQL `SELECT 1` 与事务结束、Redis PING。身份迁移测试会在明确提供的测试 PostgreSQL 17 上创建随机 `test_identity_<UUID>` schema，运行迁移/约束/并发索引与行锁测试，只清理自身 schema。因此 TEST_DATABASE_URL 必须指向允许创建测试结构的隔离实例，禁止提供生产连接。完整刷新与业务领取正确性另外验收。
 
-正式 P2 集成验收使用根目录任务 `mise run backend:integration`。该入口要求两个 TEST_ 连接变量齐全，缺项直接失败，并检查实际 PostgreSQL 主版本为 17；不会以 skipped 代替验收。`--tb=no` 避免失败堆栈在普通终端输出连接上下文，不能替代受控诊断或日志脱敏。当前 Redis 探测仍仅为 PING，不验证缓存/锁/限流业务语义。
+真实服务集成验收使用根目录任务 `mise run backend:integration`。该入口要求两个 TEST_ 连接变量齐全，缺项直接失败，并检查实际 PostgreSQL 主版本为 17；不会以 skipped 代替验收。`--tb=no` 避免失败堆栈在普通终端输出连接上下文，不能替代受控诊断或日志脱敏。基础Redis探测为PING；身份集成与浏览器验收另覆盖限流、撤销和依赖故障语义，具体证据见状态中心，不能将基础探测等同完整验收。
 
 ## GitLab runner 探测
 
@@ -108,16 +110,16 @@ nginx_check 使用固定 Nginx 基础镜像和一次性 Python HTTP 服务，在
 
 ## 数据库迁移边界
 
-后端 GitLab CI 使用一次性 PostgreSQL 17.11 与 Redis 7.4.7 服务，任务内配置 TEST_ 变量，运行全部测试且要求连接配置齐全。合成数据库密码仅用于该隔离任务，不复用于开发或生产。uv 二进制从固定官方 wheel 提取前校验 SHA-256，仅落在项目 `.cache/ci-tools`，不使用全局 pip 或自动下载 Python；bootstrap 限定 Linux x86_64 CI。CI 运行资源由 runner 管理，结束后销毁服务，不建立业务表。
+后端 GitLab CI 使用一次性 PostgreSQL 17.11 与 Redis 7.4.7 服务，任务内配置 TEST_ 变量，运行全部测试且要求连接配置齐全。合成数据库密码仅用于该隔离任务，不复用于开发或生产。uv 二进制从固定官方 wheel 提取前校验 SHA-256，仅落在项目 `.cache/ci-tools`，不使用全局 pip 或自动下载 Python；bootstrap 限定 Linux x86_64 CI。测试只在隔离schema/服务内迁移身份、数据与领取结构，结束后清理，不连接或修改生产数据库。
 
-Alembic 仅有环境和脚本模板，`migrations/versions` 中没有 revision，也没有 ORM 表模型或 metadata。可以离线查看历史：
+Alembic已包含`0001_identity`、`0002_data_foundation`、`0003_claim_foundation`迁移链，覆盖身份、数据/密钥和发布/永久领取结构；`migrations/env.py`已接入metadata。可以离线查看仓库历史：
 
 ```powershell
 cd backend
 mise exec --no-deps -- uv run --locked alembic history
 ```
 
-不要在 P2 执行 upgrade/current 等会连接数据库的命令，不生成演示迁移。未来模型和数据库变更有明确任务后，才配置 target_metadata、生成及审查迁移；应用启动始终不自动迁移。
+查看离线历史不等于实际数据库已升级。执行upgrade/current前须确认连接指向获授权的隔离实例；迁移由受控步骤执行，应用启动始终不建表、不自动迁移。有数据时不得盲目downgrade，数据及永久领取迁移的回退保护见对应方案；生产迁移/恢复须独立授权。
 
 ## 容器验证与限制
 
@@ -137,7 +139,7 @@ docker compose --env-file backend/.env -f deploy/compose.yaml ps
 - 后端以非 root 用户运行，不向主机发布端口；前端仅绑定本机 127.0.0.1:8080。
 - 后端健康检查只验证 HTTP 进程返回当前预期 404，前端检查静态入口；都不证明外部依赖就绪或业务可用。新增路由后需同步重新设计检查。
 - Compose 使用只读文件系统、临时目录、限制资源、退出宽限与日志轮换。数值为工程验证起点，不能直接用于生产容量承诺。
-- 当前代理 `/api/` 仅预留转发边界，不声明业务 API 契约。没有 TLS 配置，不得暴露公网或认定生产就绪；证书、代理信任和发布安全方案仍需后续确认。
+- 当前代理 `/api/` 转发已实现的身份与数据接口；数据/领取入口仍受后端默认关闭的功能开关控制。此本地Compose没有TLS配置，不得暴露公网或认定生产就绪；真实HTTPS验收使用独立CI配置，不能直接代替生产证书、代理信任和发布方案。
 - Nginx 原始访问与错误日志暂不采集，避免未经脱敏的请求 URL 进入日志；生产前需设计受控诊断与代理监控，不能把当前日志设置当作完整可观测性方案。
 - 没有配置数据库备份恢复、生产部署或自动迁移；远程 CI 已建立，这些仍按路线图推进。
 
@@ -178,13 +180,13 @@ container_acceptance 在引擎探测及质量任务通过后运行，沿用固�
 
 ### API Token 应用基础
 
-已实现Token签发、独立鉴权、幂等撤销与存储/限流适配，使用既有身份表。apt1随机原文提交后一次交付，数据库仅摘要与权限关系；默认30天、最多90天。每次验证当前主体和Token状态，有效权限为签发范围、当前主体权限与机器允许目录的交集，P3仅profile.read。机器代签及代撤销要求操作者同会话5分钟内密码复核；写事务重验权限与范围。Redis按Token维度实行固定自然分钟120上限和20容量/每秒2个补充的突发桶，120秒闲置TTL，故障拒绝。
+已实现Token签发、独立鉴权、幂等撤销与存储/限流适配，使用既有身份表。apt1随机原文提交后一次交付，数据库仅摘要与权限关系；默认30天、最多90天。每次验证当前主体和Token状态，有效权限为签发范围、当前主体权限与机器允许目录的交集。除profile.read外，现有数据目录/提交/元数据/原文和领取/自身结果/领取原文scope按需独立授予，具体见[程序接入指南](docs/program-data-integration.md#2-token与最小调用范围)；旧Token不自动扩权。机器代签及代撤销要求操作者同会话5分钟内密码复核；写事务重验权限与范围。Redis按Token维度实行固定自然分钟120上限和20容量/每秒2个补充的突发桶，120秒闲置TTL，故障拒绝。
 
 Token HTTP已接入：GET/POST /api/v1/users/{id}/tokens、DELETE /api/v1/users/{id}/tokens/{tid}，仅接受人类JWT。创建接收name/scopes/expires_in_days（默认30），201仅本次返回token；列表page从1开始、默认page_size=20、上限100，按created_at/id稳定排序，只含元数据，不含原文/摘要。主体和会话标识从验证后的JWT获取，写事务重新鉴权；API Token不能用于身份管理。
 
 GET /api/v1/me接受JWT或apt1 API Token，返回id/principal_type/role/actions/ranges/must_change_password。API Token动作仅当前机器权限交集，范围为self；临时密码JWT仅自身资料、改密和退出动作。所有身份响应及错误no-store。
 
-POST /api/v1/auth/reauthenticate要求人类JWT、同一sid的有效刷新Cookie、Origin和X-CSRF-Token，JSON仅password。复用登录限流/有界密码工作，关闭读事务后验证密码，再按用户→会话→刷新凭据锁序重验，当前会话复核时间与审计原子提交；不轮换Cookie，不返回新凭据。旧刷新凭据、跨会话混用、临时密码、密码变化和失败审计均不能建立复核。机器代签/代撤销仍要求同会话5分钟复核。当前批次验收证据以状态中心为准；没有生产迁移、默认凭据或浏览器页面。
+POST /api/v1/auth/reauthenticate要求人类JWT、同一sid的有效刷新Cookie、Origin和X-CSRF-Token，JSON仅password。复用登录限流/有界密码工作，关闭读事务后验证密码，再按用户→会话→刷新凭据锁序重验，当前会话复核时间与审计原子提交；不轮换Cookie，不返回新凭据。旧刷新凭据、跨会话混用、临时密码、密码变化和失败审计均不能建立复核。机器代签/代撤销仍要求同会话5分钟复核。浏览器在个人资料中提供密码复核；实际验收证据以状态中心为准，没有生产迁移或默认凭据。
 
 ### 自身改密与会话管理
 
@@ -196,4 +198,4 @@ GET /api/v1/me/sessions使用人类JWT，返回自身会话元数据与is_curren
 
 GET /api/v1/roles返回固定角色摘要items（code/principal_type/assignable/requires_reauthentication）。GET /api/v1/users和GET /api/v1/users/{id}仅返回调用者可见的用户元数据，列表沿用page/page_size规范；不可见目标404，不返回哈希或凭据。
 
-POST /api/v1/users仅接受人类JWT及JSON username/display_name/role_code，201。管理员只能创建user/api_user，超级管理员创建admin/super_admin需同会话5分钟密码复核。human仅本次返回temporary_password/password_expires_at，24小时内须首次登录改密；machine不设置密码。创建失败或响应丢失不能查询旧原文，后续走获授权的重置流程（重置接口尚未实施）。真实开户前须准备受控交付渠道，不把秘密写入日志、聊天或文件。身份管理错误及方法错误统一no-store。
+POST /api/v1/users仅接受人类JWT及JSON username/display_name/role_code，201。管理员只能创建user/api_user，超级管理员创建admin/super_admin需同会话5分钟密码复核。human仅本次返回temporary_password/password_expires_at，24小时内须首次登录改密；machine不设置密码。创建失败或响应丢失不能查询旧原文，先只读核对账号是否已创建；已创建但密码交付丢失时，使用已有POST /api/v1/users/{user_id}/password-reset及其权限/复核流程，不盲目重建账号。真实开户前须准备受控交付渠道，不把秘密写入日志、聊天或文件。身份管理错误及方法错误统一no-store。
