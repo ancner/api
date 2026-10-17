@@ -74,6 +74,9 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     bind = op.get_bind()
+    # Serialize the emptiness check with every binding reader/writer and the DROP.
+    # An in-flight creator must commit/roll back before we decide this is unused.
+    bind.execute(sa.text("LOCK TABLE devices IN ACCESS EXCLUSIVE MODE"))
     used = bind.scalar(
         sa.text("""SELECT EXISTS (SELECT 1 FROM devices)
         OR EXISTS (SELECT 1 FROM security_audit_events WHERE action LIKE 'device.%')

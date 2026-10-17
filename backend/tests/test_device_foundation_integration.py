@@ -1,5 +1,6 @@
 """Only disposable PostgreSQL schemas; no device creation API exists in the foundation batch."""
 
+import asyncio
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -176,3 +177,61 @@ async def test_binding_unique_subject_unique_code_and_restricted_user_delete(ide
             await conn.execute(users.delete().where(users.c.id == first["id"]))
     async with identity_engine.connect() as conn:
         assert await conn.scalar(sa.select(sa.func.count()).select_from(devices)) == 1
+
+
+async def test_downgrade_waits_for_inflight_binding_and_preserves_committed_identity(
+    identity_engine,
+):
+    from test_identity_migrations import add_user
+
+    creator = await add_user(identity_engine)
+    async with identity_engine.connect() as conn:
+        role = await conn.scalar(sa.select(roles.c.id).where(roles.c.code == "api_user"))
+    subject = await add_user(
+        identity_engine, principal_type="machine", role_id=role, password_hash=None
+    )
+    reached_ddl = asyncio.Event()
+
+    def observe(conn, cursor, statement, parameters, context, executemany):
+        # Accept either lock or DROP so the test also detects the unsafe check-then-DROP order.
+        if "devices" in statement and statement.lstrip().startswith(("LOCK TABLE", "DROP TABLE")):
+            reached_ddl.set()
+
+    async def downgrade():
+        async with identity_engine.begin() as conn:
+            await conn.run_sync(lambda sync: migrate(sync, "0003_claim_foundation", downgrade=True))
+
+    sa.event.listen(identity_engine.sync_engine, "before_cursor_execute", observe)
+    task = None
+    try:
+        async with identity_engine.connect() as writer:
+            await writer.begin()
+            now = datetime.now(UTC)
+            await writer.execute(
+                devices.insert().values(
+                    id=subject["id"],
+                    code="inflight_device",
+                    revision=1,
+                    created_by=creator["id"],
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            task = asyncio.create_task(downgrade())
+            await asyncio.wait_for(reached_ddl.wait(), 10)
+            await writer.commit()
+            with pytest.raises(RuntimeError, match="unused feature"):
+                await task
+        async with identity_engine.connect() as conn:
+            assert await conn.scalar(sa.select(devices.c.id)) == subject["id"]
+            assert (
+                await conn.scalar(sa.text("SELECT version_num FROM alembic_version"))
+                == "0004_device_foundation"
+            )
+            assert await conn.scalar(sa.select(sa.func.count()).select_from(permissions)) == 24
+    finally:
+        if task is not None:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        sa.event.remove(identity_engine.sync_engine, "before_cursor_execute", observe)
