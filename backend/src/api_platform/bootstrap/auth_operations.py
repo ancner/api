@@ -92,9 +92,11 @@ class ComposedAuthOperations:
         *,
         publications_enabled: bool = False,
         claims_enabled: bool = False,
+        devices_enabled: bool = False,
     ) -> None:
         self._publications_enabled = publications_enabled
         self._claims_enabled = claims_enabled
+        self._devices_enabled = devices_enabled
         identity = resources.identity
         if identity is None:
             raise AuthenticationLimiterUnavailable
@@ -311,6 +313,7 @@ class ComposedAuthOperations:
             user.permissions,
             machine=False,
             temporary=user.state.must_change_password,
+            devices_enabled=self._devices_enabled,
             publications_enabled=self._publications_enabled,
             claims_enabled=self._claims_enabled,
         )

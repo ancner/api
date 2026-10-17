@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 from test_auth_http import http_case as http_case
 from test_users_http import configured
 
@@ -70,12 +71,16 @@ def test_device_profile_ranges_hidden_until_assembled_and_never_machine(role, en
     assert temporary["actions"] == []
 
 
-def test_foundation_switch_defaults_off_and_unassembled_enable_fails(settings):
+async def test_device_switch_defaults_off_and_registers_only_when_enabled(settings):
     assert settings.devices_enabled is False
-    app = create_app(settings)
-    assert not any(getattr(route, "path", "").startswith("/api/v1/devices") for route in app.routes)
-    with pytest.raises(RuntimeError, match="not assembled"):
-        create_app(settings.model_copy(update={"devices_enabled": True}))
+    for enabled, expected in [(False, 404), (True, 503)]:
+        app = create_app(settings.model_copy(update={"devices_enabled": enabled}))
+        async with AsyncClient(
+            transport=ASGITransport(app), base_url="https://unit.test"
+        ) as client:
+            response = await client.get("/api/v1/devices")
+        assert response.status_code == expected
+        assert response.headers["cache-control"] == "no-store"
 
 
 async def test_device_metadata_and_generic_lifecycle_error_mapping(http_case):

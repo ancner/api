@@ -15,6 +15,7 @@ from api_platform.application.data_crypto import DataUnavailableError
 from api_platform.application.data_publications import PublicationConflict
 from api_platform.application.data_records import DataConflict
 from api_platform.application.data_types import DataPolicyChanged
+from api_platform.application.devices import DeviceConflict
 from api_platform.application.identity_sessions import (
     AuthenticationCsrfFailed,
     AuthenticationFailed,
@@ -43,7 +44,9 @@ logger = logging.getLogger("api_platform.http")
 
 def identity_path(path: str) -> bool:
     return (
-        path.startswith("/api/v1/auth/")
+        path == "/api/v1/devices"
+        or path.startswith("/api/v1/devices/")
+        or path.startswith("/api/v1/auth/")
         or path == "/api/v1/me"
         or path.startswith("/api/v1/me/")
         or path.startswith("/api/v1/users/")
@@ -77,6 +80,8 @@ def register_error_handlers(app: FastAPI) -> None:
             return failure(409, "LAST_ADMIN_REQUIRED")
         if isinstance(exc, DevicePrincipalManaged):
             return failure(409, "DEVICE_PRINCIPAL_MANAGED")
+        if isinstance(exc, DeviceConflict):
+            return failure(409, exc.code)
         if isinstance(exc, IdentityConflict):
             return failure(409, "IDENTITY_CONFLICT")
         if isinstance(exc, InvalidUserRequest):
