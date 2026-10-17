@@ -92,6 +92,7 @@ class TokenIdentity:
     principal_type: str
     role: str
     permissions: frozenset[str]
+    device_managed: bool = False
 
 
 class TokenRepository(Protocol):
@@ -197,6 +198,7 @@ async def issue_token(
     name: str,
     scopes: frozenset[str],
     expires_in_days: int = 30,
+    presence_enabled: bool = False,
     request_id: str | None = None,
 ) -> IssuedToken:
     if (
@@ -216,6 +218,15 @@ async def issue_token(
         if target.state.status != "active":
             raise IdentityForbidden
         _delegation_reauthentication(owner, target, session, now)
+        if "device.heartbeat" in scopes and (
+            not presence_enabled
+            or not target.device_managed
+            or target.state.principal_type != "machine"
+            or target.role != "api_user"
+            or owner.role != "super_admin"
+            or "device.manage" not in owner.permissions
+        ):
+            raise IdentityForbidden
         permitted = target.permissions & target.machine_permissions & owner.permissions
         if not scopes <= permitted:
             raise IdentityForbidden
@@ -277,8 +288,19 @@ async def authenticate_token(
         ):
             raise AuthenticationFailed
         effective = token.metadata.scopes & user.permissions & user.machine_permissions
+        if (
+            not user.device_managed
+            or user.state.principal_type != "machine"
+            or user.role != "api_user"
+        ):
+            effective -= frozenset({"device.heartbeat"})
         identity = TokenIdentity(
-            user.state.id, secret.id, user.state.principal_type, user.role, effective
+            user.state.id,
+            secret.id,
+            user.state.principal_type,
+            user.role,
+            effective,
+            user.device_managed,
         )
     # Redis is not called while holding a database transaction or row locks.
     await limiter.check(secret.id)

@@ -26,6 +26,7 @@ export const issuedTokenSchema = tokenSchema
 // ADR-022/023 scopes are explicit grants, never upgrades of existing tokens.
 export const tokenScopes = {
   'profile.read': '读取自身资料',
+  'device.heartbeat': '上报此设备心跳（仅观测）',
   'data.type.read': '读取安全数据类型目录',
   'data.submit': '提交自身数据',
   'data.read': '查询自身数据元信息',
@@ -50,6 +51,7 @@ export const tokenForm = z.object({
     .array(
       z.enum([
         'profile.read',
+        'device.heartbeat',
         'data.type.read',
         'data.submit',
         'data.read',
@@ -60,7 +62,7 @@ export const tokenForm = z.object({
       ]),
     )
     .min(1, '请明确选择最小访问权限')
-    .max(8)
+    .max(9)
     .refine((values) => new Set(values).size === values.length, '权限不得重复'),
 });
 export const auditPageSchema = z.object({

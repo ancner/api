@@ -232,3 +232,18 @@ devices = sa.Table(
     sa.CheckConstraint("revision BETWEEN 1 AND 2147483647", name="revision"),
     sa.Index("ix_devices_created_id", "created_at", "id"),
 )
+
+
+device_presence = sa.Table(
+    "device_presence",
+    metadata,
+    sa.Column(
+        "device_id",
+        UUID(as_uuid=True),
+        sa.ForeignKey("devices.id", ondelete="RESTRICT"),
+        primary_key=True,
+    ),
+    sa.Column("auth_epoch", sa.BigInteger, nullable=False),
+    sa.Column("last_heartbeat_at", sa.DateTime(timezone=True), nullable=False),
+    sa.CheckConstraint("auth_epoch >= 1", name="auth_epoch"),
+)

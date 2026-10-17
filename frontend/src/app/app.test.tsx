@@ -1992,3 +1992,66 @@ describe('device identity boundaries', () => {
     ).toBe(false);
   });
 });
+
+it.each([
+  { bound: false, declared: true, range: 'machine', visible: false },
+  { bound: true, declared: false, range: 'machine', visible: false },
+  { bound: true, declared: true, range: 'self', visible: false },
+  { bound: true, declared: true, range: 'machine', visible: true },
+])(
+  'offers an unchecked heartbeat scope only for a bound target and exact delegation $bound/$declared/$range',
+  async ({ bound, declared, range, visible }) => {
+    const profile: Profile = {
+      ...adminProfile,
+      role: 'super_admin',
+      actions: [
+        ...adminProfile.actions,
+        'token.read',
+        'token.issue',
+        'device.read',
+        'device.manage',
+        'data.submit',
+        ...(declared ? ['device.heartbeat'] : []),
+      ],
+      ranges: {
+        ...adminProfile.ranges,
+        'user.read': ['all'],
+        'token.read': ['all'],
+        'token.issue': ['machine'],
+        'device.read': ['all'],
+        'device.manage': ['all'],
+        'data.submit': ['self'],
+        'device.heartbeat': [range as 'machine' | 'self'],
+      },
+    };
+    const { handlers, user, calls } = tokenFixture(
+      profile,
+      `/users/${memberId}/tokens`,
+      memberId,
+    );
+    handlers.set(`get /users/${memberId}`, () =>
+      ok({
+        ...member,
+        principal_type: 'machine',
+        role_code: 'api_user',
+        must_change_password: false,
+        device_managed: bound,
+      }),
+    );
+    await user.click(await screen.findByRole('button', { name: '签发 Token' }));
+    const choice = screen.queryByLabelText('上报此设备心跳（仅观测）');
+    expect(Boolean(choice)).toBe(visible);
+    if (choice) {
+      expect((choice as HTMLInputElement).checked).toBe(false);
+      await user.click(choice);
+      expect(
+        (screen.getByLabelText('提交自身数据') as HTMLInputElement).checked,
+      ).toBe(false);
+    }
+    expect(
+      calls.some(
+        (c) => c.method === 'post' && c.url === `/users/${memberId}/tokens`,
+      ),
+    ).toBe(false);
+  },
+);

@@ -40,6 +40,9 @@ def create_app(
     settings: Settings | None = None, *, resource_factory: ResourceFactory = open_app_resources
 ) -> FastAPI:
     config = settings if settings is not None else Settings()
+    if config.device_presence_enabled:
+        # Foundation batch intentionally exposes no unimplemented operations or grants.
+        raise RuntimeError("Device presence is not assembled")
     data_config = DataSettings()
     if data_config.claims_enabled and not data_config.enabled:
         raise DataUnavailableError()

@@ -110,7 +110,18 @@ def profile_summary(
     claims_enabled: bool = False,
     publications_enabled: bool = False,
     devices_enabled: bool = False,
+    presence_enabled: bool = False,
+    device_managed: bool = False,
 ) -> dict[str, object]:
+    if not presence_enabled or not devices_enabled:
+        permissions -= frozenset({"device.presence.read", "device.heartbeat"})
+    else:
+        if machine or role != "super_admin":
+            permissions -= frozenset({"device.presence.read"})
+        if (machine and (not device_managed or role != "api_user")) or (
+            not machine and role != "super_admin"
+        ):
+            permissions -= frozenset({"device.heartbeat"})
     if not devices_enabled or machine or role != "super_admin":
         permissions -= frozenset({"device.read", "device.manage"})
     if not claims_enabled:
@@ -124,6 +135,8 @@ def profile_summary(
     ranges: dict[str, list[str]] = {}
     for action in sorted(permissions):
         scope = ["self"]
+        if action == "device.heartbeat" and not machine:
+            scope = ["machine"]
         if action == "data.type.read":
             scope = ["all"]
         if not machine and not temporary:
@@ -131,7 +144,13 @@ def profile_summary(
                 scope = ["self", "machine"]
             elif (
                 action
-                in {"data.type.manage", "data.publish.manage", "device.read", "device.manage"}
+                in {
+                    "data.type.manage",
+                    "data.publish.manage",
+                    "device.read",
+                    "device.manage",
+                    "device.presence.read",
+                }
                 and role == "super_admin"
             ):
                 scope = ["all"]

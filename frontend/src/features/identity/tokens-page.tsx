@@ -207,8 +207,12 @@ function TokenList({
           actor={profile.id}
           actions={profile.actions.filter(
             (action) =>
-              !action.startsWith('data.claim') ||
-              profile.ranges[action]?.includes('self'),
+              (!action.startsWith('data.claim') ||
+                profile.ranges[action]?.includes('self')) &&
+              (action !== 'device.heartbeat' ||
+                (target?.device_managed === true &&
+                  permitsDevice(profile, 'device.manage') &&
+                  profile.ranges[action]?.includes('machine'))),
           )}
           onClose={reread}
         />

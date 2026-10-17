@@ -3,7 +3,7 @@
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -16,6 +16,9 @@ class Settings(BaseSettings):
 
     environment: Literal["development", "test", "production"] = "development"
     devices_enabled: bool = False
+    device_presence_enabled: bool = False
+    device_heartbeat_interval_seconds: int = Field(default=60, ge=10, le=600)
+    device_offline_after_seconds: int = Field(default=180, ge=30, le=3600)
     database_url: SecretStr
     redis_url: SecretStr
     db_pool_size: int = Field(default=5, ge=1, le=100)
@@ -26,6 +29,14 @@ class Settings(BaseSettings):
     db_lock_timeout_ms: int = Field(default=3000, ge=1)
     redis_timeout_seconds: float = Field(default=3, gt=0, le=120)
     redis_max_connections: int = Field(default=20, ge=1, le=1000)
+
+    @model_validator(mode="after")
+    def validate_presence(self) -> "Settings":
+        if self.device_presence_enabled and not self.devices_enabled:
+            raise ValueError("Device presence requires device management")
+        if self.device_offline_after_seconds < 3 * self.device_heartbeat_interval_seconds:
+            raise ValueError("Device offline threshold requires at least three heartbeat intervals")
+        return self
 
     @field_validator("database_url")
     @classmethod

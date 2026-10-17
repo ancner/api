@@ -112,7 +112,7 @@ nginx_check 使用固定 Nginx 基础镜像和一次性 Python HTTP 服务，在
 
 后端 GitLab CI 使用一次性 PostgreSQL 17.11 与 Redis 7.4.7 服务，任务内配置 TEST_ 变量，运行全部测试且要求连接配置齐全。合成数据库密码仅用于该隔离任务，不复用于开发或生产。uv 二进制从固定官方 wheel 提取前校验 SHA-256，仅落在项目 `.cache/ci-tools`，不使用全局 pip 或自动下载 Python；bootstrap 限定 Linux x86_64 CI。测试只在隔离schema/服务内迁移身份、数据与领取结构，结束后清理，不连接或修改生产数据库。
 
-Alembic已包含`0001_identity`、`0002_data_foundation`、`0003_claim_foundation`及`0004_device_foundation`迁移链，覆盖身份、数据/密钥、发布/永久领取及设备基础台账结构；`migrations/env.py`已接入metadata。可以离线查看仓库历史：
+Alembic已包含`0001_identity`、`0002_data_foundation`、`0003_claim_foundation`、`0004_device_foundation`及`0005_device_presence`迁移链，覆盖身份、数据/密钥、发布/永久领取、设备基础台账及最近心跳事实结构；`migrations/env.py`已接入metadata。可以离线查看仓库历史：
 
 ```powershell
 cd backend
@@ -145,7 +145,7 @@ docker compose --env-file backend/.env -f deploy/compose.yaml ps
 
 ## 设备基础与当前启用边界
 
-ADR-025已获完整批准，P6-01基础已由#316签收；P6-02已接入设备创建、目录、详情、改名和启停接口，完整验收状态见状态中心，设备页面留给P6-03。`API_DEVICES_ENABLED`仍默认false，显式开启须具备已批准的身份资源及0004迁移；不会自动迁移或签发凭据。用户元数据的`device_managed`必须为布尔值；设备绑定主体禁止通过通用用户入口更改状态/角色，Token写操作追加设备管理权限，保护不随新入口开关关闭而失效。名称/状态以users为唯一事实，版本冲突明确拒绝，停用撤销凭据与审计同事务，重启用不恢复旧Token；未知写入只读核对，不自动重发。普通账号保持原权限规则，无本机/生产迁移或部署。
+ADR-025已获完整批准，P6-01基础已由#316签收；P6-02已接入设备创建、目录、详情、改名和启停接口，完整验收状态见状态中心，P6-03设备页面与双设备流程已由#375完整签收。`API_DEVICES_ENABLED`仍默认false，显式开启须具备已批准的身份资源及0004迁移；不会自动迁移或签发凭据。用户元数据的`device_managed`必须为布尔值；设备绑定主体禁止通过通用用户入口更改状态/角色，Token写操作追加设备管理权限，保护不随新入口开关关闭而失效。名称/状态以users为唯一事实，版本冲突明确拒绝，停用撤销凭据与审计同事务，重启用不恢复旧Token；未知写入只读核对，不自动重发。普通账号保持原权限规则，无本机/生产迁移或部署。
 
 ## 身份迁移与后续接入
 
@@ -207,3 +207,7 @@ POST /api/v1/users仅接受人类JWT及JSON username/display_name/role_code，20
 ### 设备工作空间
 
 P6-03新增最小设备目录、创建、详情、改名和启停页面及原Token页双向入口；完整验收状态见[状态中心](PROJECT_STATUS.md)，使用流程见[团队指南](docs/team-data-workspace-guide.md#9-设备管理p6-03完整验收进度见状态中心)。API_DEVICES_ENABLED仍默认false。仅正式超级管理员及精确动作/all范围可管理，写入需同会话近期复核；创建不自动发Token、停用撤销全部凭据、重新启用不恢复旧Token，未知写入只读核对。已有通用身份入口防绕过不依赖开关。无心跳/在线、任务、生产部署或容量承诺。
+
+### 心跳与在线观测基础（P6-04A）
+
+ADR-026完整方案已获批准，A加入状态/配置规则、0005最近心跳事实表和权限/scope兼容；实际验收见[状态中心](PROJECT_STATUS.md)。API_DEVICE_PRESENCE_ENABLED默认false，基础批次尚未组装HTTP，显式开启会失败；不要将迁移存在当作心跳服务可用。建议间隔默认60秒（10–600），离线阈值180秒（30–3600且至少3个间隔），只用于展示，不参与调用权限或永久领取。旧Token不扩权，非绑定机器不能使用heartbeat；新接口/快照页面在A完整通过后分批接入。无本机/生产迁移、依赖或环境变更。

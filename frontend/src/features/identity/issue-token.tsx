@@ -169,7 +169,8 @@ export function IssueToken({
           {Object.entries(tokenScopes)
             .filter(
               ([scope]) =>
-                !scope.startsWith('data.claim') || actions.includes(scope),
+                (!scope.startsWith('data.claim') || actions.includes(scope)) &&
+                (scope !== 'device.heartbeat' || actions.includes(scope)),
             )
             .map(([scope, label]) => (
               <label key={scope} className="flex items-center gap-3 text-sm">
