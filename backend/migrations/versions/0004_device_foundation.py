@@ -74,6 +74,9 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     bind = op.get_bind()
+    # Alembic has already read its version table: reject a retained old snapshot.
+    if bind.scalar(sa.text("SHOW transaction_isolation")) != "read committed":
+        raise RuntimeError("Device foundation downgrade requires READ COMMITTED")
     # Serialize the emptiness check with every binding reader/writer and the DROP.
     # An in-flight creator must commit/roll back before we decide this is unused.
     bind.execute(sa.text("LOCK TABLE devices IN ACCESS EXCLUSIVE MODE"))

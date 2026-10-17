@@ -235,3 +235,23 @@ async def test_downgrade_waits_for_inflight_binding_and_preserves_committed_iden
                 task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         sa.event.remove(identity_engine.sync_engine, "before_cursor_execute", observe)
+
+
+@pytest.mark.parametrize("isolation", ["REPEATABLE READ", "SERIALIZABLE"])
+async def test_downgrade_rejects_retained_snapshots_without_changing_schema(
+    identity_engine, isolation
+):
+    async with identity_engine.connect() as conn:
+        await conn.execution_options(isolation_level=isolation)
+        with pytest.raises(RuntimeError, match="requires READ COMMITTED"):
+            async with conn.begin():
+                await conn.run_sync(
+                    lambda sync: migrate(sync, "0003_claim_foundation", downgrade=True)
+                )
+    async with identity_engine.connect() as conn:
+        assert (
+            await conn.scalar(sa.text("SELECT version_num FROM alembic_version"))
+            == "0004_device_foundation"
+        )
+        assert await conn.scalar(sa.select(sa.func.count()).select_from(devices)) == 0
+        assert await conn.scalar(sa.select(sa.func.count()).select_from(permissions)) == 24
