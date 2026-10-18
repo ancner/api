@@ -24,6 +24,7 @@
 | 领取一次 | `data.claim` | 以当前主体领取一条 |
 | 核对领取/自身历史/详情 | `data.claim.read` | 仅所属主体的领取终态 |
 | 读取已分配原文 | `data.claim.payload.read` | 独立权限，且必须是自身已分配结果 |
+| 显式心跳（第9节） | `device.heartbeat` | 仅绑定设备自身观测，不含资料/数据/领取权 |
 
 提交客户端通常需要`data.submit`加`data.read`以自行核对未知结果；领取客户端通常需要`data.claim`加`data.claim.read`，实际要消费原文才增加`data.claim.payload.read`。若调用方缺少核对权限，交由具备相应范围的人员核对，不临时绕过权限。旧Token不会随新功能自动扩权；Token撤销后不可恢复。
 
