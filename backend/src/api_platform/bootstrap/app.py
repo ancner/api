@@ -16,6 +16,7 @@ from api_platform.bootstrap.data_record_operations import ComposedRecordOperatio
 from api_platform.bootstrap.data_settings import DataSettings
 from api_platform.bootstrap.data_statistic_operations import ComposedStatisticOperations
 from api_platform.bootstrap.device_operations import ComposedDeviceOperations
+from api_platform.bootstrap.device_presence_operations import ComposedPresenceOperations
 from api_platform.bootstrap.resources import Resources
 from api_platform.bootstrap.settings import Settings
 from api_platform.infrastructure.data_json import decode_payload
@@ -26,6 +27,7 @@ from api_platform.presentation.data_records import router as data_records_router
 from api_platform.presentation.data_statistics import claims_router as claim_statistics_router
 from api_platform.presentation.data_statistics import records_router as record_statistics_router
 from api_platform.presentation.data_types import router as data_types_router
+from api_platform.presentation.device_presence import router as presence_router
 from api_platform.presentation.devices import router as devices_router
 from api_platform.presentation.http import RequestContextMiddleware, register_error_handlers
 from api_platform.presentation.identity import router as identity_router
@@ -40,9 +42,8 @@ def create_app(
     settings: Settings | None = None, *, resource_factory: ResourceFactory = open_app_resources
 ) -> FastAPI:
     config = settings if settings is not None else Settings()
-    if config.device_presence_enabled:
-        # Foundation batch intentionally exposes no unimplemented operations or grants.
-        raise RuntimeError("Device presence is not assembled")
+    if config.device_presence_enabled and not config.devices_enabled:
+        raise RuntimeError("Device presence requires device management")
     data_config = DataSettings()
     if data_config.claims_enabled and not data_config.enabled:
         raise DataUnavailableError()
@@ -57,6 +58,7 @@ def create_app(
                     publications_enabled=data_config.claims_enabled,
                     claims_enabled=data_config.claims_enabled,
                     devices_enabled=config.devices_enabled,
+                    presence_enabled=config.device_presence_enabled,
                 )
                 if getattr(resources, "identity", None)
                 else None
@@ -66,6 +68,11 @@ def create_app(
             app.state.devices = (
                 ComposedDeviceOperations(resources, app.state.authentication)
                 if config.devices_enabled
+                else None
+            )
+            app.state.device_presence = (
+                ComposedPresenceOperations(resources, app.state.authentication, config)
+                if config.device_presence_enabled
                 else None
             )
             app.state.data_types = (
@@ -100,6 +107,7 @@ def create_app(
             try:
                 yield
             finally:
+                del app.state.device_presence
                 del app.state.devices
                 del app.state.resources
                 del app.state.authentication
@@ -120,6 +128,8 @@ def create_app(
     app.include_router(management_router)
     if config.devices_enabled:
         app.include_router(devices_router)
+    if config.device_presence_enabled:
+        app.include_router(presence_router)
     if data_config.enabled:
         app.include_router(data_types_router)
         app.include_router(data_records_router)

@@ -100,6 +100,8 @@ for path, method, limit, error in (
     ("/api/v1/data-publications/00000000-0000-4000-8000-000000000001", "PUT", 16384, "REQUEST_TOO_LARGE"),
     ("/api/v1/data-claims", "POST", 16384, "REQUEST_TOO_LARGE"),
     ("/api/v1/devices", "POST", 16384, "REQUEST_TOO_LARGE"),
+    ("/api/v1/device-heartbeats", "POST", 16384, "REQUEST_TOO_LARGE"),
+    ("/api/v1/device-presence", "GET", 16384, "REQUEST_TOO_LARGE"),
 ):
     connection = http.client.HTTPConnection("frontend", 8080, timeout=5)
     connection.request(method, path, b"x" * (limit + 1), {"Content-Type": "application/json"})
@@ -109,6 +111,19 @@ for path, method, limit, error in (
     assert response.getheader("Cache-Control") == "no-store"
     assert response.getheader("Set-Cookie") is None
     assert json.loads(response.read()) == {"code": 413, "message": "Request rejected", "data": {"error_code": error}}
+    connection.close()
+'
+# Default-off routes must remain JSON API 404s, never SPA HTML.
+compose exec -T backend python -c '
+import http.client, json
+for path, method in (("/api/v1/device-heartbeats", "POST"), ("/api/v1/device-presence", "GET")):
+    connection = http.client.HTTPConnection("frontend", 8080, timeout=5)
+    connection.request(method, path, "{}" if method == "POST" else None, {"Content-Type": "application/json"})
+    response = connection.getresponse()
+    assert response.status == 404
+    assert response.getheader("Cache-Control") == "no-store"
+    assert response.getheader("Content-Type").startswith("application/json")
+    assert json.loads(response.read())["code"] == 404
     connection.close()
 '
 echo 'Scoped data request limits and no-store JSON rejection validated.'

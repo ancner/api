@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 from uuid import uuid4
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 
 from api_platform.application.identity_http import profile_summary
@@ -91,17 +92,30 @@ def test_invalid_persistent_or_clock_facts_do_not_silently_become_offline(change
         observe_presence(**(values | changes))
 
 
-def test_default_config_and_unassembled_feature_fail_explicitly(settings):
+async def test_default_config_and_presence_routes_require_management(settings):
     assert settings.device_presence_enabled is False
     assert settings.device_heartbeat_interval_seconds == 60
     assert settings.device_offline_after_seconds == 180
-    for enabled in [False, True]:
-        with pytest.raises(RuntimeError, match="not assembled"):
-            create_app(
-                settings.model_copy(
-                    update={"devices_enabled": enabled, "device_presence_enabled": True}
+    with pytest.raises(RuntimeError, match="requires device management"):
+        create_app(settings.model_copy(update={"device_presence_enabled": True}))
+    app = create_app(
+        settings.model_copy(
+            update={
+                "devices_enabled": True,
+                "device_presence_enabled": True,
+            }
+        )
+    )
+    for application, expected in [(app, 503), (create_app(settings), 404)]:
+        async with AsyncClient(
+            transport=ASGITransport(application), base_url="https://platform.example.test"
+        ) as client:
+            for path in ["/api/v1/device-heartbeats", "/api/v1/device-presence"]:
+                result = await client.request(
+                    "POST" if path.endswith("heartbeats") else "GET", path
                 )
-            )
+                assert result.status_code == expected
+                assert result.headers["cache-control"] == "no-store"
 
 
 @pytest.mark.parametrize(

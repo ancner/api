@@ -44,7 +44,8 @@ logger = logging.getLogger("api_platform.http")
 
 def identity_path(path: str) -> bool:
     return (
-        path == "/api/v1/devices"
+        path in {"/api/v1/device-heartbeats", "/api/v1/device-presence"}
+        or path == "/api/v1/devices"
         or path.startswith("/api/v1/devices/")
         or path.startswith("/api/v1/auth/")
         or path == "/api/v1/me"
