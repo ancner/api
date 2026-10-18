@@ -210,6 +210,6 @@ P6-03新增最小设备目录、创建、详情、改名和启停页面及原Tok
 
 ### 心跳与在线观测基础（P6-04A）
 
-ADR-026完整方案已获批准，A加入状态/配置规则、0005最近心跳事实表和权限/scope兼容；实际验收见[状态中心](PROJECT_STATUS.md)。API_DEVICE_PRESENCE_ENABLED默认false，A签收时尚未组装HTTP；B当前已接入实际组装、待完整验收，缺身份资源启动失败，不再以A历史护栏阻止已实现组装。建议间隔默认60秒（10–600），离线阈值180秒（30–3600且至少3个间隔），只用于展示，不参与调用权限或永久领取。旧Token不扩权，非绑定机器不能使用heartbeat；新接口在B验收，快照页面在B完整通过后由C接入。无本机/生产迁移、依赖或环境变更。
+ADR-026完整方案已获批准，A加入状态/配置规则、0005最近心跳事实表和权限/scope兼容；实际验收见[状态中心](PROJECT_STATUS.md)。API_DEVICE_PRESENCE_ENABLED默认false，A签收时尚未组装HTTP；B实际组装已由#391完整验收，缺身份资源启动失败，不再以A历史护栏阻止已实现组装。建议间隔默认60秒（10–600），离线阈值180秒（30–3600且至少3个间隔），只用于展示，不参与调用权限或永久领取。旧Token不扩权，非绑定机器不能使用heartbeat；新接口已由B/#391完整验收，快照页面/新HTTPS下一批C接入。无本机/生产迁移、依赖或环境变更。
 
-P6-04B（待完整验收）：`API_DEVICE_PRESENCE_ENABLED=false`默认关闭；开启需`API_DEVICES_ENABLED=true`及身份资源。两项显式观测协议为`POST /api/v1/device-heartbeats`（绑定设备apt1、device.heartbeat、严格空JSON）与`GET /api/v1/device-presence`（正式人类超级管理员双读取权限、1–20个不同device_id）。默认建议60秒/离线180秒；只作观测，不影响启停、数据或永久领取。当前批次与实际验收以PROJECT_STATUS.md为准；页面及完整新HTTPS后置C，不用于生产可用性声明。
+P6-04B（311a0c0/#391八项完整签收）：`API_DEVICE_PRESENCE_ENABLED=false`默认关闭；开启需`API_DEVICES_ENABLED=true`及身份资源。两项显式观测协议为`POST /api/v1/device-heartbeats`（绑定设备apt1、device.heartbeat、严格空JSON）与`GET /api/v1/device-presence`（正式人类超级管理员双读取权限、1–20个不同device_id）。默认建议60秒/离线180秒；只作观测，不影响启停、数据或永久领取。当前批次与实际验收以PROJECT_STATUS.md为准；页面及完整新HTTPS后置C，不用于生产可用性声明。
