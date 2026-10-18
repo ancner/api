@@ -1,4 +1,4 @@
-import { AxiosError, AxiosHeaders, type AxiosAdapter } from 'axios';
+import axios, { AxiosError, AxiosHeaders, type AxiosAdapter } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { ApiError, createApiClient } from './http';
@@ -129,5 +129,48 @@ describe('same-origin HTTP boundary', () => {
     await expect(
       client.request({ method: 'GET', path: '/me', schema: z.unknown() }),
     ).rejects.toMatchObject({ code: 'REQUEST_REJECTED', requestId: undefined });
+  });
+});
+
+it('serializes only explicit arrays as repeated plain query keys and preserves scalar filters', async () => {
+  const adapter = vi.fn(response(200, { code: 200, message: 'ok', data: {} }));
+  const api = createApiClient(adapter);
+  const ids = [
+    '00000000-0000-4000-8000-000000000001',
+    '00000000-0000-4000-8000-000000000002',
+  ];
+  await api.request({
+    method: 'GET',
+    path: '/device-presence',
+    params: { device_id: ids },
+    schema: z.object({}),
+  });
+  const array = new URL(
+    axios.getUri(adapter.mock.calls[0]![0]),
+    'https://platform.example.test',
+  );
+  expect(array.pathname).toBe('/api/v1/device-presence');
+  expect([...array.searchParams.keys()]).toEqual(['device_id', 'device_id']);
+  expect(array.searchParams.getAll('device_id')).toEqual(ids);
+  await api.request({
+    method: 'GET',
+    path: '/devices',
+    params: {
+      page: 2,
+      page_size: 20,
+      code: 'fixture_device',
+      status: 'active',
+    },
+    schema: z.object({}),
+  });
+  const scalar = adapter.mock.calls[1]![0];
+  expect(scalar.paramsSerializer).toBeUndefined();
+  const query = new URL(axios.getUri(scalar), 'https://platform.example.test')
+    .searchParams;
+  expect(Object.fromEntries(query)).toEqual({
+    page: '2',
+    page_size: '20',
+    code: 'fixture_device',
+    status: 'active',
   });
 });

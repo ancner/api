@@ -10,6 +10,7 @@ import { useSecretOperation } from '@/features/auth/use-secret-operation';
 import { useDataBoundary } from '@/features/data/use-data-boundary';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/field';
+import { PresencePanel } from './presence-panel';
 import {
   deviceSchema,
   renameDeviceForm,
@@ -164,6 +165,11 @@ function DeviceView({
             停用会撤销全部凭据；重新启用不会恢复旧 Token。启停和更换 Token
             均不会释放或重新分配已领取数据。
           </p>
+          <PresencePanel
+            key={row.dataUpdatedAt}
+            profile={profile}
+            devices={[row.data]}
+          />
           {hasScope(profile, 'user.read') &&
             hasScope(profile, 'token.read') && (
               <Link

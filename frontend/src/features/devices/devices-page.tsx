@@ -14,6 +14,7 @@ import {
   permitsDevice,
 } from './contracts';
 import { CreateDevice } from './create-device';
+import { PresencePanel } from './presence-panel';
 
 export function DevicesPage() {
   const profile = useOutletContext<Profile>();
@@ -154,6 +155,11 @@ export function DevicesPage() {
                     </li>
                   ))}
                 </ul>
+                <PresencePanel
+                  key={rows.dataUpdatedAt}
+                  profile={profile}
+                  devices={rows.data.items}
+                />
                 <MetadataPagination
                   label="设备分页"
                   page={page}

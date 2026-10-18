@@ -25,6 +25,13 @@ export default class SafeReporter implements Reporter {
       (item) => item.type === 'phase',
     )?.description;
     const phase = [
+      'presence-create',
+      'presence-scopes',
+      'presence-observe',
+      'presence-offline',
+      'presence-lifecycle',
+      'presence-authority',
+      'presence-cleanup',
       'device-create',
       'device-rename',
       'device-tokens',

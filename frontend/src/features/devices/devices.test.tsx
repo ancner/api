@@ -9,6 +9,7 @@ import {
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
+import { permitsPresence, presenceSchemaFor } from './presence-contracts';
 import { App } from '@/app/app';
 import {
   createApplicationSession,
@@ -469,4 +470,273 @@ it('provides no write controls when manage scope is absent or the version is exh
   );
   await screen.findByRole('heading', { name: '设备资料' });
   expect(screen.queryByLabelText('新的设备名称')).toBeNull();
+});
+
+const observer: Profile = {
+  ...profile,
+  actions: [...profile.actions, 'device.presence.read'],
+  ranges: { ...profile.ranges, 'device.presence.read': ['all'] },
+};
+function snapshot(
+  ids = [key],
+  state: 'online' | 'offline' | 'unreported' | 'unknown' = 'online',
+) {
+  return {
+    items: ids.map((device_id) => ({
+      device_id,
+      state,
+      last_heartbeat_at:
+        state === 'unreported' || state === 'unknown'
+          ? null
+          : '2026-10-19T00:00:00+00:00',
+      reason: state === 'unknown' ? 'device_disabled' : null,
+    })),
+    checked_at: '2026-10-19T00:00:01+00:00',
+    heartbeat_interval_seconds: 60,
+    offline_after_seconds: 180,
+  };
+}
+it.each([
+  { ...observer, actions: profile.actions },
+  {
+    ...observer,
+    ranges: {
+      ...observer.ranges,
+      'device.presence.read': ['self'] as Profile['ranges'][string],
+    },
+  },
+  { ...observer, role: 'admin' as const },
+  { ...observer, principal_type: 'machine' as const },
+  { ...observer, must_change_password: true },
+])(
+  'requires the exact formal human root dual all permissions for presence %j',
+  (selected) => {
+    expect(permitsPresence(selected)).toBe(false);
+  },
+);
+it.each([
+  { ...snapshot(), items: [] },
+  { ...snapshot(), items: [...snapshot().items, ...snapshot().items] },
+  snapshot([root]),
+  { ...snapshot(), heartbeat_interval_seconds: 9 },
+  { ...snapshot(), offline_after_seconds: 179 },
+  { ...snapshot(), token: 'unexpected' },
+  { ...snapshot(), checked_at: '2026-10-19T00:00:01' },
+  {
+    ...snapshot(),
+    items: [{ ...snapshot().items[0], reason: 'device_disabled' }],
+  },
+  {
+    ...snapshot(),
+    items: [{ ...snapshot().items[0], last_heartbeat_at: null }],
+  },
+])('rejects mismatched or contradictory presence response %j', (value) => {
+  expect(presenceSchemaFor([key]).safeParse(value).success).toBe(false);
+});
+it('accepts all observation states and never classifies by the browser clock', () => {
+  for (const state of ['online', 'offline', 'unreported', 'unknown'] as const)
+    expect(
+      presenceSchemaFor([key]).safeParse(snapshot([key], state)).success,
+    ).toBe(true);
+  expect(
+    presenceSchemaFor([root, key]).safeParse(snapshot([key, root])).success,
+  ).toBe(false);
+});
+it('keeps presence absent without scope and for an empty directory', async () => {
+  const { calls, handlers, user } = fixture(observer);
+  handlers.set('get /devices', () =>
+    ok({ items: [], total: 0, page: 1, page_size: 20 }),
+  );
+  await screen.findByText('当前条件下没有设备。');
+  expect(screen.queryByRole('region', { name: '设备心跳快照' })).toBeNull();
+  expect(calls.some((c) => c.url === '/device-presence')).toBe(false);
+  handlers.set('get /devices', () =>
+    ok({ items: [device], total: 1, page: 1, page_size: 20 }),
+  );
+  handlers.set('get /device-presence', () => ok(snapshot()));
+  await user.click(screen.getByRole('button', { name: '刷新设备目录' }));
+  await screen.findByText('在线（最近收到心跳）');
+});
+it('reads a snapshot without polling or heartbeat writes and hides old state on refresh failure', async () => {
+  const { calls, handlers, user } = fixture(observer);
+  handlers.set('get /device-presence', () => ok(snapshot()));
+  await screen.findByText('在线（最近收到心跳）');
+  expect(
+    calls
+      .filter((c) => c.url === '/device-presence')
+      .every(
+        (c) =>
+          c.method === 'get' &&
+          JSON.stringify(c.params) == JSON.stringify({ device_id: [key] }),
+      ),
+  ).toBe(true);
+  const count = calls.filter((c) => c.url === '/device-presence').length;
+  window.dispatchEvent(new Event('focus'));
+  window.dispatchEvent(new Event('online'));
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(calls.filter((c) => c.url === '/device-presence')).toHaveLength(count);
+  let release!: (value: Reply) => void;
+  handlers.set(
+    'get /device-presence',
+    () =>
+      new Promise<Reply>((resolve) => {
+        release = resolve;
+      }),
+  );
+  await user.click(screen.getByRole('button', { name: '刷新心跳状态' }));
+  await screen.findByText('正在读取心跳状态…');
+  expect(screen.queryByText('在线（最近收到心跳）')).toBeNull();
+  await act(async () =>
+    release({ status: 503, data: { error_code: 'AUTH_UNAVAILABLE' } }),
+  );
+  await screen.findByText('心跳状态暂不可用，请显式刷新重试。');
+  expect(screen.queryByText('离线（超过上报阈值）')).toBeNull();
+  handlers.set('get /device-presence', () => ok(snapshot([key], 'offline')));
+  await user.click(screen.getByRole('button', { name: '刷新心跳状态' }));
+  await screen.findByText('离线（超过上报阈值）');
+  expect(calls.some((c) => c.url === '/device-heartbeats')).toBe(false);
+  expect(
+    calls.filter((c) => ['put', 'delete'].includes(c.method ?? '')),
+  ).toHaveLength(0);
+});
+it('cancels old page observations and requests only current bounded IDs', async () => {
+  const { calls, handlers, user } = fixture(observer);
+  const ids = Array.from(
+    { length: 20 },
+    (_, i) => `00000000-0000-4000-8000-${String(i + 10).padStart(12, '0')}`,
+  );
+  handlers.set('get /devices', (c) =>
+    ok({
+      items:
+        c.params.page === 1
+          ? ids.map((id) => ({ ...device, id, subject_id: id }))
+          : [{ ...device, id: root, subject_id: root }],
+      total: 21,
+      page: c.params.page,
+      page_size: 20,
+    }),
+  );
+  let release!: (value: Reply) => void;
+  handlers.set('get /device-presence', (c) =>
+    c.params.device_id[0] === root
+      ? ok(snapshot([root], 'unreported'))
+      : new Promise<Reply>((resolve) => {
+          release = resolve;
+        }),
+  );
+  await screen.findByText('正在读取心跳状态…');
+  await waitFor(() => expect(release).toBeTypeOf('function'));
+  await user.click(screen.getByRole('button', { name: '下一页' }));
+  await screen.findByText('本次启用后尚未上报');
+  await act(async () => release(ok(snapshot(ids))));
+  expect(screen.queryByText('在线（最近收到心跳）')).toBeNull();
+  const requests = calls.filter((c) => c.url === '/device-presence');
+  expect(
+    requests.some(
+      (c) => JSON.stringify(c.params.device_id) === JSON.stringify(ids),
+    ),
+  ).toBe(true);
+  expect(requests.at(-1)?.params.device_id).toEqual([root]);
+  expect(
+    requests
+      .filter((c) => c.params.device_id[0] !== root)
+      .every((c) => c.signal?.aborted),
+  ).toBe(true);
+});
+it('discards late presence when authority is removed', async () => {
+  const { application, handlers } = fixture(observer);
+  let release!: (v: Reply) => void;
+  handlers.set(
+    'get /device-presence',
+    () =>
+      new Promise<Reply>((done) => {
+        release = done;
+      }),
+  );
+  await waitFor(() => expect(release).toBeTypeOf('function'));
+  handlers.set('get /me', () => ok(profile));
+  await act(async () => {
+    await application.queries.invalidateQueries({
+      queryKey: ['identity', 'me'],
+    });
+  });
+  await waitFor(() =>
+    expect(screen.queryByRole('region', { name: '设备心跳快照' })).toBeNull(),
+  );
+  await act(async () => release(ok(snapshot())));
+  expect(screen.queryByText('在线（最近收到心跳）')).toBeNull();
+});
+it('refreshing a detail snapshot never releases unknown modification or changes confirmation', async () => {
+  const { handlers, user, calls } = fixture(observer, `/devices/${key}`);
+  handlers.set('get /device-presence', () => ok(snapshot()));
+  await screen.findByText('在线（最近收到心跳）');
+  await user.click(
+    screen.getByLabelText('我已核对当前设备、版本及本次修改的影响'),
+  );
+  await user.click(screen.getByRole('button', { name: '刷新心跳状态' }));
+  await screen.findByText('在线（最近收到心跳）');
+  expect(
+    (
+      screen.getByLabelText(
+        '我已核对当前设备、版本及本次修改的影响',
+      ) as HTMLInputElement
+    ).checked,
+  ).toBe(true);
+  handlers.set(`put /devices/${key}/status`, () => {
+    throw new ApiError(0, 'NETWORK_UNAVAILABLE');
+  });
+  await user.click(
+    screen.getByRole('button', { name: '确认停用设备并撤销凭据' }),
+  );
+  await screen.findByText(/设备修改结果尚未确认/);
+  await user.click(screen.getByRole('button', { name: '刷新心跳状态' }));
+  await screen.findByText('在线（最近收到心跳）');
+  expect(
+    (
+      screen.getByRole('button', {
+        name: '确认停用设备并撤销凭据',
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+  expect(calls.filter((c) => c.method === 'put')).toHaveLength(1);
+});
+it('hides observations during a directory metadata refresh and re-reads after it', async () => {
+  const { handlers, user, calls } = fixture(observer);
+  handlers.set('get /device-presence', () => ok(snapshot()));
+  await screen.findByText('在线（最近收到心跳）');
+  let release!: (v: Reply) => void;
+  handlers.set(
+    'get /devices',
+    () =>
+      new Promise<Reply>((done) => {
+        release = done;
+      }),
+  );
+  await user.click(screen.getByRole('button', { name: '刷新设备目录' }));
+  expect(screen.queryByRole('region', { name: '设备心跳快照' })).toBeNull();
+  const count = calls.filter((c) => c.url === '/device-presence').length;
+  handlers.set('get /device-presence', () => ok(snapshot([key], 'unknown')));
+  await act(async () =>
+    release(ok({ items: [device], total: 1, page: 1, page_size: 20 })),
+  );
+  await screen.findByText('设备已停用，暂不作在线判断。');
+  expect(
+    calls.filter((c) => c.url === '/device-presence').length,
+  ).toBeGreaterThan(count);
+});
+
+it('does not query snapshots when presence feature declarations are absent', async () => {
+  const { calls } = fixture();
+  await screen.findByRole('link', { name: `${device.name} · ${device.code}` });
+  expect(screen.queryByRole('region', { name: '设备心跳快照' })).toBeNull();
+  expect(calls.some((c) => c.url === '/device-presence')).toBe(false);
+});
+it('shows server clock anomalies as unknown without a browser time comparison', async () => {
+  const { handlers } = fixture(observer);
+  const value = snapshot([key], 'unknown');
+  value.items[0]!.last_heartbeat_at = '2026-10-20T00:00:00+00:00';
+  value.items[0]!.reason = 'clock_anomaly';
+  handlers.set('get /device-presence', () => ok(value));
+  await screen.findByText('服务器时间异常，暂不作在线判断。');
+  expect(screen.queryByText('离线（超过上报阈值）')).toBeNull();
 });

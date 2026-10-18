@@ -375,6 +375,8 @@ def main() -> None:
         claims["prepare"](base["write"])
         devices = runpy.run_path("/device-browser-fixture.py", run_name="fixture_library")
         devices["prepare"](base["write"])
+        presence = runpy.run_path("/presence-browser-fixture.py", run_name="fixture_library")
+        presence["prepare"](base["write"])
         return
     base["configure"]()
     if mode == "initialize":

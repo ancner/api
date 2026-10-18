@@ -24,7 +24,7 @@ export interface ApiRequest<T> {
   path: string;
   schema: z.ZodType<T>;
   body?: unknown;
-  params?: Record<string, string | number>;
+  params?: Record<string, string | number | readonly string[]>;
   signal?: AbortSignal;
   accessToken?: string;
   csrfToken?: string;
@@ -55,6 +55,9 @@ export function createApiClient(adapter?: AxiosAdapter): ApiClient {
           url: request.path,
           data: request.body,
           params: request.params,
+          ...(Object.values(request.params ?? {}).some(Array.isArray)
+            ? { paramsSerializer: { indexes: null } }
+            : {}),
           signal: request.signal,
           headers: {
             'Content-Type': 'application/json',
