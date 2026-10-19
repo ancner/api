@@ -1004,7 +1004,7 @@ describe('user lifecycle and login sessions', () => {
     ).toBeNull();
   });
   it('keeps session pagination explicit and uses bounded page parameters', async () => {
-    const { handlers, user, calls, base } = sessionsFixture();
+    const { handlers, user, calls, base, application } = sessionsFixture();
     handlers.set(`get ${base}`, () => {
       const page = Number(calls.at(-1)?.params?.page ?? 1);
       return ok({
@@ -1014,7 +1014,27 @@ describe('user lifecycle and login sessions', () => {
         page_size: 20,
       });
     });
-    await screen.findByText('第1页 · 共21项');
+    await screen.findByText('第1页 · 共21项', undefined, {
+      onTimeout: () => {
+        // Fixed labels/counts only: never dump the DOM, request headers or bodies.
+        const profile = application.queries.getQueryState(['identity', 'me']);
+        const entries = application.queries.getQueryState([
+          'identity',
+          'sessions',
+          id,
+          base,
+          1,
+        ]);
+        const count = (path: string) =>
+          calls.filter((call) => call.url === path).length;
+        return new Error(
+          `Session pagination not ready: auth=${application.session.store.getState().status}; ` +
+            `context=${count('/auth/context')}; refresh=${count('/auth/refresh')}; ` +
+            `profile=${count('/me')}/${profile?.status ?? 'absent'}/${profile?.fetchStatus ?? 'absent'}; ` +
+            `sessions=${count(base)}/${entries?.status ?? 'absent'}/${entries?.fetchStatus ?? 'absent'}`,
+        );
+      },
+    });
     await user.click(screen.getByRole('button', { name: '下一页' }));
     await screen.findByText('第2页 · 共21项');
     expect(
