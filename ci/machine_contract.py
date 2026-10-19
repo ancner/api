@@ -3,8 +3,11 @@
 import ast
 import hashlib
 import json
+import math
 import re
+from datetime import datetime
 from pathlib import Path
+from uuid import UUID
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = ROOT / "docs/contracts/machine-api-v1.openapi.json"
@@ -32,6 +35,29 @@ INVENTORY = {
     ("get", "/device-task-pulls/{pull_id}"): ("task.read",),
     ("post", "/device-tasks/{task_id}/starts"): ("task.read", "task.execute"),
     ("post", "/device-tasks/{task_id}/reports"): ("task.read", "task.execute"),
+}
+OPERATION_IDS = {
+    ("get", "/me"): "readMachineProfile",
+    ("get", "/data-types"): "listDataTypes",
+    ("get", "/data-types/{type_id}"): "readDataType",
+    ("post", "/data-records"): "submitDataRecord",
+    ("get", "/data-records"): "listOwnDataRecords",
+    ("get", "/data-records/{record_id}"): "readOwnDataRecord",
+    ("get", "/data-records/{record_id}/payload"): "readOwnDataRecordPayload",
+    ("get", "/data-statistics/records"): "readOwnRecordsStatistics",
+    ("post", "/data-claims"): "claimDataRecord",
+    ("get", "/data-claims"): "listOwnDataClaims",
+    ("get", "/data-claims/{claim_id}"): "readOwnDataClaim",
+    ("get", "/data-claims/{claim_id}/payload"): "readOwnDataClaimPayload",
+    ("get", "/data-statistics/claims"): "readOwnClaimsStatistics",
+    ("post", "/device-heartbeats"): "sendDeviceHeartbeat",
+    ("get", "/device-tasks"): "listOwnDeviceTasks",
+    ("get", "/device-tasks/{task_id}"): "readOwnDeviceTask",
+    ("get", "/device-tasks/{task_id}/payload"): "readOwnDeviceTaskPayload",
+    ("post", "/device-task-pulls"): "pullOwnDeviceTask",
+    ("get", "/device-task-pulls/{pull_id}"): "readOwnDeviceTaskPull",
+    ("post", "/device-tasks/{task_id}/starts"): "startOwnDeviceTask",
+    ("post", "/device-tasks/{task_id}/reports"): "reportOwnDeviceTask",
 }
 MODEL_BINDINGS = {
     "SubmitRecord": ("data_records", "SubmitRecord"),
@@ -99,9 +125,17 @@ def pairs(items: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
+def reject_constant(_: str) -> None:
+    raise ContractError("non-finite JSON constant")
+
+
 def load_contract(path: Path = CONTRACT) -> dict:
     try:
-        value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=pairs)
+        value = json.loads(
+            path.read_text(encoding="utf-8"),
+            object_pairs_hook=pairs,
+            parse_constant=reject_constant,
+        )
     except (ValueError, UnicodeError):
         raise ContractError("invalid contract JSON") from None
     require(isinstance(value, dict), "contract must be an object")
@@ -217,6 +251,10 @@ def check_contract(doc: dict, source: Path = SOURCE) -> None:
     ids = [op["operationId"] for op in operations.values()]
     require(len(set(ids)) == len(ids), "duplicate operationId")
     for (method, path), op in operations.items():
+        require(
+            op["operationId"] == OPERATION_IDS[method, path.removeprefix("/api/v1")],
+            "stable operationId drift",
+        )
         expected_scopes = list(INVENTORY[method, path.removeprefix("/api/v1")])
         require(op["x-required-scopes"] == expected_scopes, "scope combination drift")
         require(op.get("security") == [{"ApiToken": []}], "operation authentication drift")
@@ -363,6 +401,144 @@ def main() -> int:
         "not full standards certification."
     )
     return 0
+
+
+def operation_for(doc: dict, method: str, path: str) -> dict | None:
+    """Match declared paths only; never include an actual identifier in diagnostics."""
+    for template, methods in doc["paths"].items():
+        expression = re.sub(r"\\\{[^}]+\\\}", "[^/]+", re.escape(template))
+        if re.fullmatch(expression, path) and method.lower() in methods:
+            return methods[method.lower()]
+    return None
+
+
+def validate_value(doc: dict, schema: dict, value: object, depth: int = 0) -> None:
+    """Project's explicitly bounded schema subset; errors never contain observed values."""
+    require(depth < 128, "schema recursion limit")
+    supported = {
+        "$ref",
+        "anyOf",
+        "type",
+        "const",
+        "enum",
+        "properties",
+        "required",
+        "additionalProperties",
+        "items",
+        "minimum",
+        "maximum",
+        "minLength",
+        "maxLength",
+        "pattern",
+        "format",
+        "minItems",
+        "maxItems",
+        "uniqueItems",
+        "description",
+        "default",
+    }
+    require(
+        isinstance(schema, dict)
+        and all(key in supported or key.startswith("x-") for key in schema),
+        "unsupported schema keyword",
+    )
+    if "$ref" in schema:
+        validate_value(doc, resolve(doc, schema["$ref"]), value, depth + 1)
+        return
+    if "anyOf" in schema:
+        for branch in schema["anyOf"]:
+            try:
+                validate_value(doc, branch, value, depth + 1)
+                return
+            except ContractError:
+                pass
+        raise ContractError("schema alternatives rejected")
+    kind = schema.get("type")
+    number = type(value) is int or (type(value) is float and math.isfinite(value))
+    matches = {
+        "null": value is None,
+        "boolean": type(value) is bool,
+        "integer": number and (type(value) is int or value.is_integer()),
+        "number": number,
+        "string": isinstance(value, str),
+        "object": isinstance(value, dict),
+        "array": isinstance(value, list),
+    }
+    require(kind in matches and matches[kind], "schema type rejected")
+    if "const" in schema:
+        require(value == schema["const"], "schema constant rejected")
+    if "enum" in schema:
+        require(value in schema["enum"], "schema enum rejected")
+    if kind in {"integer", "number"}:
+        require("minimum" not in schema or value >= schema["minimum"], "schema minimum rejected")
+        require("maximum" not in schema or value <= schema["maximum"], "schema maximum rejected")
+    if kind == "string":
+        require(
+            "format" not in schema or schema["format"] in {"uuid", "date-time"},
+            "unsupported string format",
+        )
+        require(len(value) >= schema.get("minLength", 0), "schema string length rejected")
+        require(
+            "maxLength" not in schema or len(value) <= schema["maxLength"],
+            "schema string length rejected",
+        )
+        require(
+            "pattern" not in schema or re.fullmatch(schema["pattern"], value) is not None,
+            "schema pattern rejected",
+        )
+        if schema.get("format") == "uuid":
+            try:
+                require(str(UUID(value)) == value, "schema UUID rejected")
+            except ValueError:
+                raise ContractError("schema UUID rejected") from None
+        if schema.get("format") == "date-time":
+            try:
+                parsed = datetime.fromisoformat(value)
+                require(
+                    "T" in value and parsed.utcoffset() is not None, "schema timestamp rejected"
+                )
+            except ValueError:
+                raise ContractError("schema timestamp rejected") from None
+    if kind == "object":
+        properties = schema.get("properties", {})
+        require(set(schema.get("required", [])) <= value.keys(), "schema required field absent")
+        for key, child in value.items():
+            if key in properties:
+                validate_value(doc, properties[key], child, depth + 1)
+            else:
+                additional = schema.get("additionalProperties", True)
+                require(additional is not False, "schema extra field rejected")
+                if isinstance(additional, dict):
+                    validate_value(doc, additional, child, depth + 1)
+    if kind == "array":
+        require(len(value) >= schema.get("minItems", 0), "schema array length rejected")
+        require(
+            "maxItems" not in schema or len(value) <= schema["maxItems"],
+            "schema array length rejected",
+        )
+        if schema.get("uniqueItems"):
+            encoded = [json.dumps(v, sort_keys=True) for v in value]
+            require(len(set(encoded)) == len(encoded), "schema duplicate array item")
+        for child in value:
+            validate_value(doc, schema["items"], child, depth + 1)
+
+
+def validate_response(
+    doc: dict, operation: dict, status: int, headers: object, value: object
+) -> None:
+    require(str(status) in operation["responses"], "undeclared response status")
+    response = response_for(doc, operation, str(status))
+    require(
+        headers.get("content-type", "").split(";")[0].strip().lower() == "application/json",
+        "response content type rejected",
+    )
+    validate_value(doc, response["content"]["application/json"]["schema"], value)
+    for name, description in response.get("headers", {}).items():
+        actual = headers.get(name.lower())
+        require(actual is not None or not description.get("required"), "response header absent")
+        if actual is not None:
+            validate_value(doc, description["schema"], actual)
+    require("set-cookie" not in headers, "machine response must not change cookies")
 
 
 if __name__ == "__main__":

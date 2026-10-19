@@ -3,6 +3,8 @@ from pathlib import Path
 
 import pytest
 from identity_support import identity_engine  # noqa: F401 - shared pytest fixture
+from machine_contract_support import machine_response_guard as machine_response_guard
+from machine_contract_support import pytest_sessionfinish as pytest_sessionfinish
 
 from api_platform.bootstrap.settings import Settings
 

@@ -581,9 +581,15 @@ async def test_machine_scopes_and_human_reauthentication_are_independent(task_ca
 
 
 async def test_real_http_task_only_token_independent_raw_scope_and_all_ten_operations(
-    task_case, settings, signer
+    task_case, settings, signer, request
 ):
+    from machine_contract_support import register_contract_token
+
     c = task_case
+    _, read_token = await machine(c, c["device"], frozenset({"task.read"}))
+    _, no_read_token = await machine(c, c["device"], TASK_MACHINE_ACTIONS - {"task.read"})
+    for issued in (c["token"], read_token, no_read_token):
+        register_contract_token(request.config, issued.token, issued.metadata.scopes)
     identity = IdentityResources(
         signer, Mock(), SecretBytes(b"k" * 32), ("https://tasks.example.test",), False, "fixture"
     )
@@ -618,14 +624,36 @@ async def test_real_http_task_only_token_independent_raw_scope_and_all_ten_opera
             ),
         )
         assert created.status_code == 201
+        read_headers = {"Authorization": "Bearer " + read_token.token}
+        no_read_headers = {"Authorization": "Bearer " + no_read_token.token}
+        for path in (
+            "/api/v1/device-tasks",
+            f"/api/v1/device-tasks/{key}",
+            f"/api/v1/device-tasks/{key}/payload?kind=input",
+        ):
+            assert (await client.get(path, headers=no_read_headers)).status_code == 403
         assert (await client.get("/api/v1/me", headers=machine_headers)).status_code == 403
         page = await client.get("/api/v1/device-tasks", headers=machine_headers)
         assert page.status_code == 200 and page.json()["data"]["total"] == 1
         pull_id = uuid4()
+        for limited in (read_headers, no_read_headers):
+            assert (
+                await client.post(
+                    "/api/v1/device-task-pulls", headers=limited, json={"pull_id": str(pull_id)}
+                )
+            ).status_code == 403
         pulled = await client.post(
             "/api/v1/device-task-pulls", headers=machine_headers, json={"pull_id": str(pull_id)}
         )
         assert pulled.status_code == 201
+        assert (
+            await client.post(
+                "/api/v1/device-task-pulls", headers=machine_headers, json={"pull_id": str(pull_id)}
+            )
+        ).status_code == 200
+        assert (
+            await client.get("/api/v1/device-task-pulls/" + str(pull_id), headers=no_read_headers)
+        ).status_code == 403
         assert (
             await client.get("/api/v1/device-task-pulls/" + str(pull_id), headers=machine_headers)
         ).json()["data"] == pulled.json()["data"]
@@ -634,27 +662,57 @@ async def test_real_http_task_only_token_independent_raw_scope_and_all_ten_opera
                 f"/api/v1/device-tasks/{key}/payload?kind=input", headers=machine_headers
             )
         ).json()["data"]["payload"] == {"synthetic": "only"}
+        assert (
+            await client.get(f"/api/v1/device-tasks/{key}/payload?kind=input", headers=read_headers)
+        ).status_code == 403
         instance = uuid4()
         delivery = pulled.json()["data"]["delivery_id"]
+        start_body = dict(delivery_id=delivery, instance_id=str(instance), expected_revision=2)
+        for limited in (read_headers, no_read_headers):
+            assert (
+                await client.post(
+                    f"/api/v1/device-tasks/{key}/starts", headers=limited, json=start_body
+                )
+            ).status_code == 403
         started = await client.post(
             f"/api/v1/device-tasks/{key}/starts",
             headers=machine_headers,
-            json=dict(delivery_id=delivery, instance_id=str(instance), expected_revision=2),
+            json=start_body,
         )
         assert started.status_code == 200
+        report_body = dict(
+            delivery_id=delivery,
+            instance_id=str(instance),
+            report_id=str(uuid4()),
+            outcome="succeeded",
+            expected_revision=3,
+            result={},
+        )
+        for limited in (read_headers, no_read_headers):
+            assert (
+                await client.post(
+                    f"/api/v1/device-tasks/{key}/reports", headers=limited, json=report_body
+                )
+            ).status_code == 403
         reported = await client.post(
             f"/api/v1/device-tasks/{key}/reports",
             headers=machine_headers,
-            json=dict(
-                delivery_id=delivery,
-                instance_id=str(instance),
-                report_id=str(uuid4()),
-                outcome="succeeded",
-                expected_revision=3,
-                result={},
-            ),
+            json=report_body,
         )
         assert reported.status_code == 200 and reported.json()["data"]["status"] == "succeeded"
+        assert (
+            await client.post(
+                f"/api/v1/device-tasks/{key}/reports", headers=machine_headers, json=report_body
+            )
+        ).status_code == 200
+        assert (
+            await client.get(f"/api/v1/device-tasks/{key}", headers=machine_headers)
+        ).status_code == 200
+        assert (
+            await client.get(
+                f"/api/v1/device-tasks/{key}/payload?kind=result", headers=machine_headers
+            )
+        ).status_code == 200
         detail = await client.get(f"/api/v1/device-tasks/{key}", headers=human)
         assert detail.status_code == 200 and detail.headers["cache-control"] == "no-store"
         fresh = await create(c)

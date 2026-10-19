@@ -2,14 +2,18 @@
 
 import copy
 import unittest
+from unittest.mock import patch
 
 from machine_contract import (
     ContractError,
     check_contract,
     load_contract,
+    operation_for,
     pairs,
     resolve,
     response_for,
+    validate_response,
+    validate_value,
 )
 
 
@@ -132,6 +136,107 @@ class MachineContractChecks(unittest.TestCase):
     def test_duplicate_json_keys_rejected(self):
         with self.assertRaises(ContractError):
             pairs([("openapi", "3.1.0"), ("openapi", "3.1.0")])
+
+    def test_nonfinite_contract_json_rejected(self):
+        with patch("pathlib.Path.read_text", return_value='{"openapi":NaN}'):
+            with self.assertRaises(ContractError):
+                load_contract()
+
+    def test_unique_but_renamed_operation_id_rejected(self):
+        self.rejected(lambda d: d["paths"]["/api/v1/me"]["get"].update(operationId="renamed"))
+
+    def test_exact_operation_match_and_management_exclusion(self):
+        for path, expected in (
+            ("/api/v1/data-records/identifier", "readOwnDataRecord"),
+            ("/api/v1/data-records/identifier/payload", "readOwnDataRecordPayload"),
+        ):
+            self.assertEqual(operation_for(self.baseline, "GET", path)["operationId"], expected)
+        self.assertIsNone(operation_for(self.baseline, "GET", "/api/v1/users"))
+        self.assertIsNone(operation_for(self.baseline, "POST", "/api/v1/device-tasks"))
+
+    def test_recursive_business_object_separate_from_closed_metadata(self):
+        validate_value(
+            self.baseline,
+            {"$ref": "#/components/schemas/BusinessObject"},
+            {"nested": [None, True, 1, 0.5, {"token": "synthetic-external-value"}]},
+        )
+        with self.assertRaises(ContractError):
+            validate_value(
+                self.baseline,
+                {"type": "object", "properties": {}, "additionalProperties": False},
+                {"payload": {}},
+            )
+
+    def test_primitive_type_enum_and_bounds(self):
+        cases = [
+            ({"type": "integer"}, True),
+            ({"type": "number"}, float("nan")),
+            ({"type": "integer", "minimum": 1}, 0),
+            ({"type": "integer", "maximum": 10}, 11),
+            ({"type": "string", "enum": ["queued"]}, "running"),
+            ({"type": "string", "maxLength": 2}, "long"),
+        ]
+        for schema, value in cases:
+            with self.subTest(schema=schema):
+                with self.assertRaises(ContractError):
+                    validate_value(self.baseline, schema, value)
+        validate_value(self.baseline, {"type": "integer"}, 1.0)
+
+    def test_uuid_timestamp_and_required_fields(self):
+        for schema, value in [
+            ({"type": "string", "format": "uuid"}, "wrong"),
+            ({"type": "string", "format": "date-time"}, "2026-10-19T00:00:00"),
+            ({"type": "object", "required": ["id"]}, {}),
+        ]:
+            with self.assertRaises(ContractError):
+                validate_value(self.baseline, schema, value)
+        validate_value(
+            self.baseline, {"type": "string", "format": "date-time"}, "2026-10-19T00:00:00+00:00"
+        )
+
+    def test_array_limits_uniqueness_and_nullable(self):
+        schema = {
+            "type": "array",
+            "items": {"type": "string"},
+            "uniqueItems": True,
+            "minItems": 1,
+            "maxItems": 2,
+        }
+        for value in ([], ["a", "a"], ["a", "b", "c"], [1]):
+            with self.assertRaises(ContractError):
+                validate_value(self.baseline, schema, value)
+        validate_value(self.baseline, {"anyOf": [{"type": "null"}, {"type": "string"}]}, None)
+
+    def test_response_headers_status_and_cookie_mutation(self):
+        operation = self.baseline["paths"]["/api/v1/me"]["get"]
+        body = {
+            "code": 403,
+            "message": "Request rejected",
+            "data": {"error_code": "AUTH_FORBIDDEN"},
+        }
+        headers = {"cache-control": "no-store", "content-type": "application/json"}
+        validate_response(self.baseline, operation, 403, headers, body)
+        for changed in (
+            {"cache-control": "public"},
+            {"content-type": "text/html"},
+            {"set-cookie": "synthetic=only"},
+            {"x-request-id": "invalid"},
+        ):
+            with self.assertRaises(ContractError):
+                validate_response(self.baseline, operation, 403, headers | changed, body)
+        with self.assertRaises(ContractError):
+            validate_response(self.baseline, operation, 204, headers, body)
+
+    def test_sensitive_error_values_never_enter_diagnostics(self):
+        secret = "synthetic-sensitive-value"
+        with self.assertRaises(ContractError) as result:
+            validate_value(self.baseline, {"type": "integer"}, secret)
+        self.assertNotIn(secret, str(result.exception))
+
+    def test_unimplemented_schema_rules_are_not_silently_ignored(self):
+        for schema in ({"type": "string", "allOf": []}, {"type": "string", "format": "email"}):
+            with self.assertRaises(ContractError):
+                validate_value(self.baseline, schema, "synthetic")
 
 
 if __name__ == "__main__":

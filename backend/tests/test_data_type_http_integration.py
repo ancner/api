@@ -1,7 +1,7 @@
 """Real HTTP + PostgreSQL + Redis credential composition for data-type operations."""
 
 from dataclasses import replace
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from test_auth_http_integration import real_http as real_http
@@ -78,6 +78,21 @@ async def test_real_credential_reauthentication_type_freeze_and_public_summary(r
         "page": 2,
         "page_size": 20,
     }
+    issued = await client.post(
+        f"/api/v1/users/{case['user']}/tokens",
+        headers=headers,
+        json={"name": "Type contract", "scopes": ["data.type.read"]},
+    )
+    assert issued.status_code == 201
+    credential = issued.json()["data"]
+    machine_headers = {"Authorization": "Bearer " + credential["token"]}
+    try:
+        assert (await client.get("/api/v1/data-types", headers=machine_headers)).status_code == 200
+        assert (
+            await client.get("/api/v1/data-types/" + identifier, headers=machine_headers)
+        ).status_code == 200
+    finally:
+        await case["redis"].delete(RedisTokenLimiter.key(UUID(credential["id"])))
 
 
 async def test_explicit_api_scope_safe_catalogue_and_live_revocation(real_http):
@@ -97,6 +112,10 @@ async def test_explicit_api_scope_safe_catalogue_and_live_revocation(real_http):
             api_headers = {"Authorization": "Bearer " + token["token"]}
             response = await client.get("/api/v1/data-types", headers=api_headers)
             assert response.status_code == expected
+            if expected == 403:
+                assert (
+                    await client.get(f"/api/v1/data-types/{uuid4()}", headers=api_headers)
+                ).status_code == 403
             assert "set-cookie" not in response.headers
             denied = await client.post(
                 "/api/v1/data-types",

@@ -148,6 +148,7 @@ async def test_machine_scopes_foreign_404_revocation_and_replacement_preserve_su
         assert response.status_code == 201
         value = response.json()["data"]
         path = f"/api/v1/data-claims/{value['id']}"
+        assert (await client.get("/api/v1/data-claims", headers=claim_headers)).status_code == 403
         assert (await client.get(path, headers=claim_headers)).status_code == 403
         assert (await client.get(path + "/payload", headers=claim_headers)).status_code == 403
         assert (
@@ -155,6 +156,10 @@ async def test_machine_scopes_foreign_404_revocation_and_replacement_preserve_su
         ).status_code == 404  # Superadmin has no claim-self bypass.
         assert (await client.get(path + "/payload", headers=headers)).status_code == 404
         _, read_headers = await issue(["data.claim.read"])
+        assert (await client.get("/api/v1/data-claims", headers=read_headers)).status_code == 200
+        assert (
+            await client.post("/api/v1/data-claims", headers=read_headers, json=body)
+        ).status_code == 403
         assert (await client.get(path, headers=read_headers)).json()["data"] == value
         assert (await client.get(path + "/payload", headers=read_headers)).status_code == 403
         _, raw_headers = await issue(["data.claim.payload.read"])

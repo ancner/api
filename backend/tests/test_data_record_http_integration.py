@@ -146,6 +146,9 @@ async def test_real_jwt_and_submit_only_token_reject_duplicates_without_secret_e
             token_headers = {"Authorization": "Bearer " + token["token"]}
             listing_response = await client.get("/api/v1/data-records", headers=token_headers)
             assert listing_response.status_code == listing
+            assert (
+                await client.get(f"/api/v1/data-records/{record_id}", headers=token_headers)
+            ).status_code == listing
             if listing == 200:
                 assert listing_response.json()["data"]["total"] == 2
                 assert "synthetic-sensitive" not in listing_response.text

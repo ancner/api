@@ -149,6 +149,9 @@ async def test_machine_exact_scope_owner_isolation_and_superadmin_claims_are_sel
     assert (
         await client.get("/api/v1/data-statistics/records", headers=write, params=params)
     ).status_code == 403
+    assert (
+        await client.get("/api/v1/data-statistics/claims", headers=write, params=params)
+    ).status_code == 403
     own = await client.get("/api/v1/data-statistics/records", headers=read, params=params)
     assert own.status_code == 200 and own.json()["data"]["counts"] == dict(total=1)
     assert own.json()["data"]["scope"] == "self"
