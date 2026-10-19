@@ -51,10 +51,10 @@ async def assert_intact(engine, subject):
     async with engine.connect() as conn:
         assert (
             await conn.scalar(sa.text("SELECT version_num FROM alembic_version"))
-            == "0005_device_presence"
+            == "0006_device_tasks"
         )
         assert await conn.scalar(sa.select(devices.c.id).where(devices.c.id == subject)) == subject
-        assert await conn.scalar(sa.select(sa.func.count()).select_from(permissions)) == 26
+        assert await conn.scalar(sa.select(sa.func.count()).select_from(permissions)) == 32
 
 
 async def test_exact_presence_seeds_and_unused_round_trip(identity_engine):
@@ -78,7 +78,7 @@ async def test_exact_presence_seeds_and_unused_round_trip(identity_engine):
         assert await conn.scalar(sa.select(sa.func.count()).select_from(permissions)) == 24
         await conn.run_sync(lambda sync: migrate(sync, "head"))
         assert await conn.scalar(sa.select(sa.func.count()).select_from(device_presence)) == 0
-        assert await conn.scalar(sa.select(sa.func.count()).select_from(permissions)) == 26
+        assert await conn.scalar(sa.select(sa.func.count()).select_from(permissions)) == 32
 
 
 @pytest.mark.parametrize(

@@ -2055,3 +2055,84 @@ it.each([
     ).toBe(false);
   },
 );
+
+it.each([
+  { bound: false, declared: true, correct: true, visible: false },
+  { bound: true, declared: false, correct: true, visible: false },
+  { bound: true, declared: true, correct: false, visible: false },
+  { bound: true, declared: true, correct: true, visible: true },
+])(
+  'keeps task grants bound, explicit, scoped and unchecked $bound/$declared/$correct',
+  async ({ bound, declared, correct, visible }) => {
+    const grants = [
+      'task.read',
+      'task.payload.read',
+      'task.pull',
+      'task.execute',
+    ];
+    const p: Profile = {
+      ...adminProfile,
+      role: 'super_admin',
+      actions: [
+        ...adminProfile.actions,
+        'token.read',
+        'token.issue',
+        'device.read',
+        'device.manage',
+        ...(declared ? grants : []),
+      ],
+      ranges: {
+        ...adminProfile.ranges,
+        'user.read': ['all'],
+        'token.read': ['all'],
+        'token.issue': ['machine'],
+        'device.read': ['all'],
+        'device.manage': ['all'],
+        'task.read': [correct ? 'all' : 'self'],
+        'task.payload.read': [correct ? 'all' : 'self'],
+        'task.pull': [correct ? 'machine' : 'self'],
+        'task.execute': [correct ? 'machine' : 'self'],
+      },
+    };
+    const { handlers, user, calls } = tokenFixture(
+      p,
+      `/users/${memberId}/tokens`,
+      memberId,
+    );
+    handlers.set(`get /users/${memberId}`, () =>
+      ok({
+        ...member,
+        principal_type: 'machine',
+        role_code: 'api_user',
+        must_change_password: false,
+        device_managed: bound,
+      }),
+    );
+    await user.click(await screen.findByRole('button', { name: '签发 Token' }));
+    for (const label of [
+      '核对此设备的任务',
+      '读取此设备任务原文（敏感内容）',
+      '拉取指定给此设备的任务',
+      '确认任务开始与回报结果',
+    ]) {
+      const choice = screen.queryByLabelText(label);
+      expect(Boolean(choice)).toBe(visible);
+      if (choice) expect((choice as HTMLInputElement).checked).toBe(false);
+    }
+    if (visible) {
+      await user.click(screen.getByLabelText('拉取指定给此设备的任务'));
+      expect(
+        (
+          screen.getByLabelText(
+            '读取此设备任务原文（敏感内容）',
+          ) as HTMLInputElement
+        ).checked,
+      ).toBe(false);
+    }
+    expect(
+      calls.some(
+        (c) => c.method === 'post' && c.url === `/users/${memberId}/tokens`,
+      ),
+    ).toBe(false);
+  },
+);

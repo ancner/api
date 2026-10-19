@@ -13,6 +13,7 @@ from api_platform.application.identity_sessions import (
     _valid_session,
 )
 from api_platform.application.transactions import UnitOfWork
+from api_platform.domain.task_rules import TASK_MACHINE_ACTIONS
 
 
 class IdentityForbidden(ValueError):
@@ -199,6 +200,7 @@ async def issue_token(
     scopes: frozenset[str],
     expires_in_days: int = 30,
     presence_enabled: bool = False,
+    tasks_enabled: bool = False,
     request_id: str | None = None,
 ) -> IssuedToken:
     if (
@@ -220,6 +222,15 @@ async def issue_token(
         _delegation_reauthentication(owner, target, session, now)
         if "device.heartbeat" in scopes and (
             not presence_enabled
+            or not target.device_managed
+            or target.state.principal_type != "machine"
+            or target.role != "api_user"
+            or owner.role != "super_admin"
+            or "device.manage" not in owner.permissions
+        ):
+            raise IdentityForbidden
+        if scopes & TASK_MACHINE_ACTIONS and (
+            not tasks_enabled
             or not target.device_managed
             or target.state.principal_type != "machine"
             or target.role != "api_user"
@@ -293,7 +304,7 @@ async def authenticate_token(
             or user.state.principal_type != "machine"
             or user.role != "api_user"
         ):
-            effective -= frozenset({"device.heartbeat"})
+            effective -= frozenset({"device.heartbeat"}) | TASK_MACHINE_ACTIONS
         identity = TokenIdentity(
             user.state.id,
             secret.id,

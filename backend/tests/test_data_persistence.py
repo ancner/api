@@ -288,7 +288,7 @@ async def test_upgrade_preserves_existing_token_scope_and_scope_blocks_downgrade
         async with identity_engine.begin() as connection:
             await connection.run_sync(lambda sync: migrate(sync, "0001_identity", downgrade=True))
     async with identity_engine.connect() as connection:
-        assert await connection.scalar(sa.select(sa.func.count()).select_from(permissions)) == 26
+        assert await connection.scalar(sa.select(sa.func.count()).select_from(permissions)) == 32
         assert (
             await connection.scalar(sa.select(sa.func.count()).select_from(api_token_permissions))
             == 2

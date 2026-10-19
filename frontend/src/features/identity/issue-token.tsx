@@ -170,7 +170,8 @@ export function IssueToken({
             .filter(
               ([scope]) =>
                 (!scope.startsWith('data.claim') || actions.includes(scope)) &&
-                (scope !== 'device.heartbeat' || actions.includes(scope)),
+                (scope !== 'device.heartbeat' || actions.includes(scope)) &&
+                (!scope.startsWith('task.') || actions.includes(scope)),
             )
             .map(([scope, label]) => (
               <label key={scope} className="flex items-center gap-3 text-sm">

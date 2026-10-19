@@ -44,6 +44,8 @@ def create_app(
     config = settings if settings is not None else Settings()
     if config.device_presence_enabled and not config.devices_enabled:
         raise RuntimeError("Device presence requires device management")
+    if config.device_tasks_enabled:
+        raise RuntimeError("Device tasks are not assembled yet")
     data_config = DataSettings()
     if data_config.claims_enabled and not data_config.enabled:
         raise DataUnavailableError()
@@ -59,6 +61,7 @@ def create_app(
                     claims_enabled=data_config.claims_enabled,
                     devices_enabled=config.devices_enabled,
                     presence_enabled=config.device_presence_enabled,
+                    tasks_enabled=config.device_tasks_enabled,
                 )
                 if getattr(resources, "identity", None)
                 else None

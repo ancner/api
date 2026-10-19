@@ -209,6 +209,14 @@ function TokenList({
             (action) =>
               (!action.startsWith('data.claim') ||
                 profile.ranges[action]?.includes('self')) &&
+              (!action.startsWith('task.') ||
+                (target?.device_managed === true &&
+                  permitsDevice(profile, 'device.manage') &&
+                  profile.ranges[action]?.includes(
+                    action === 'task.pull' || action === 'task.execute'
+                      ? 'machine'
+                      : 'all',
+                  ))) &&
               (action !== 'device.heartbeat' ||
                 (target?.device_managed === true &&
                   permitsDevice(profile, 'device.manage') &&

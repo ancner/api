@@ -12,7 +12,7 @@ data_key_bindings = sa.Table(
     sa.Column("key_id", sa.String(64), primary_key=True),
     sa.Column("verification_digest", sa.LargeBinary(), nullable=False, unique=True),
     sa.Column("registered_at", sa.DateTime(timezone=True), nullable=False),
-    sa.CheckConstraint("purpose IN ('encryption','dedup')", name="purpose"),
+    sa.CheckConstraint("purpose IN ('encryption','dedup','task_encryption')", name="purpose"),
     sa.CheckConstraint("key_id ~ '^[A-Za-z0-9_-]{1,64}$'", name="key_id"),
     sa.CheckConstraint("octet_length(verification_digest) = 32", name="digest_length"),
 )

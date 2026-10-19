@@ -27,6 +27,10 @@ export const issuedTokenSchema = tokenSchema
 export const tokenScopes = {
   'profile.read': '读取自身资料',
   'device.heartbeat': '上报此设备心跳（仅观测）',
+  'task.read': '核对此设备的任务',
+  'task.payload.read': '读取此设备任务原文（敏感内容）',
+  'task.pull': '拉取指定给此设备的任务',
+  'task.execute': '确认任务开始与回报结果',
   'data.type.read': '读取安全数据类型目录',
   'data.submit': '提交自身数据',
   'data.read': '查询自身数据元信息',
@@ -52,6 +56,10 @@ export const tokenForm = z.object({
       z.enum([
         'profile.read',
         'device.heartbeat',
+        'task.read',
+        'task.payload.read',
+        'task.pull',
+        'task.execute',
         'data.type.read',
         'data.submit',
         'data.read',
@@ -62,7 +70,7 @@ export const tokenForm = z.object({
       ]),
     )
     .min(1, '请明确选择最小访问权限')
-    .max(9)
+    .max(13)
     .refine((values) => new Set(values).size === values.length, '权限不得重复'),
 });
 export const auditPageSchema = z.object({

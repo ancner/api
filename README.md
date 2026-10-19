@@ -215,3 +215,7 @@ ADR-026完整方案已获批准，A加入状态/配置规则、0005最近心跳�
 P6-04B（311a0c0/#391八项完整签收）：`API_DEVICE_PRESENCE_ENABLED=false`默认关闭；开启需`API_DEVICES_ENABLED=true`及身份资源。两项显式观测协议为`POST /api/v1/device-heartbeats`（绑定设备apt1、device.heartbeat、严格空JSON）与`GET /api/v1/device-presence`（正式人类超级管理员双读取权限、1–20个不同device_id）。默认建议60秒/离线180秒；只作观测，不影响启停、数据或永久领取。当前批次与实际验收以PROJECT_STATUS.md为准；页面及完整新HTTPS已由C/#402签收，不用于生产可用性声明。
 
 P6-04C（b0f12db/#402八项完整签收）：现有设备目录/详情加入独立心跳快照，只向具备双读取权限的正式超级管理员展示；当前页最多20台、显式刷新、读取中隐藏旧结果，故障不当离线，不轮询或发送心跳，不解除管理写入锁定。重复device_id在原同源Axios边界按明确数组契约发送，原标量筛选不变；指南见[团队说明](docs/team-data-workspace-guide.md#10-心跳快照p6-04c实际验收见状态中心)与[程序接入](docs/program-data-integration.md#9-显式心跳与服务器观测)。新的B22在原B21/SQL后追加两台合成设备，测试栈10/30秒验证自然离线及17表旧事实保护；新B22、最终SQL及原全部身份/容器/清理均已通过，本次心跳A→B→C完成；实际计数/证据只见状态中心，默认关闭，不代表生产或真实调用方验收。
+
+### 设备任务控制基础（P6-05A，完整验收待CI）
+
+ADR-027/cc38229完整方案已明确批准。A接入任务规则、独立加密/密钥注册校验、三表/0006及注册表task_encryption用途、精确权限与Token兼容；API_DEVICE_TASKS_ENABLED仍默认false，任务用例/HTTP尚未组装，强开明确失败，不是可用任务接口。任务键只从API_TASK_ENCRYPTION_KEYS/API_TASK_ACTIVE_ENCRYPTION_KEY_ID受控环境读取，独立注册命令模块为api_platform.bootstrap.register_task_keys，不能在未获授权的本机/生产执行。已使用的任务/键/scope拒绝破坏性降级，不清表恢复。完整批准范围见[方案](docs/device-task-implementation-plan.md)，实际验收只见[状态中心](PROJECT_STATUS.md)，B/C后置。

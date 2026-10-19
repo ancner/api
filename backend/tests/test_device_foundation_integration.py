@@ -113,7 +113,7 @@ async def test_device_permission_seeds_and_unused_downgrade_round_trip(identity_
         await conn.run_sync(lambda sync: migrate(sync, "0003_claim_foundation", downgrade=True))
         assert await conn.scalar(sa.select(sa.func.count()).select_from(permissions)) == 22
         await conn.run_sync(lambda sync: migrate(sync, "head"))
-        assert await conn.scalar(sa.select(sa.func.count()).select_from(permissions)) == 26
+        assert await conn.scalar(sa.select(sa.func.count()).select_from(permissions)) == 32
 
 
 @pytest.mark.parametrize(
@@ -226,9 +226,9 @@ async def test_downgrade_waits_for_inflight_binding_and_preserves_committed_iden
             assert await conn.scalar(sa.select(devices.c.id)) == subject["id"]
             assert (
                 await conn.scalar(sa.text("SELECT version_num FROM alembic_version"))
-                == "0005_device_presence"
+                == "0006_device_tasks"
             )
-            assert await conn.scalar(sa.select(sa.func.count()).select_from(permissions)) == 26
+            assert await conn.scalar(sa.select(sa.func.count()).select_from(permissions)) == 32
     finally:
         if task is not None:
             if not task.done():
@@ -251,7 +251,7 @@ async def test_downgrade_rejects_retained_snapshots_without_changing_schema(
     async with identity_engine.connect() as conn:
         assert (
             await conn.scalar(sa.text("SELECT version_num FROM alembic_version"))
-            == "0005_device_presence"
+            == "0006_device_tasks"
         )
         assert await conn.scalar(sa.select(sa.func.count()).select_from(devices)) == 0
-        assert await conn.scalar(sa.select(sa.func.count()).select_from(permissions)) == 26
+        assert await conn.scalar(sa.select(sa.func.count()).select_from(permissions)) == 32

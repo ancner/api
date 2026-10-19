@@ -22,11 +22,22 @@ from api_platform.infrastructure.identity_schema import (
     security_audit_events,
     users,
 )
+from api_platform.infrastructure.task_schema import (
+    device_task_payloads,
+    device_task_pull_requests,
+    device_tasks,
+)
 
 library = runpy.run_path(
     str(Path(__file__).with_name("device-browser-fixture.py")), run_name="fixture_library"
 )
-TABLES = library["TABLES"] + (device_presence, identity_guard)
+TABLES = library["TABLES"] + (
+    device_presence,
+    identity_guard,
+    device_tasks,
+    device_task_payloads,
+    device_task_pull_requests,
+)
 
 
 def check(value, code):
@@ -109,7 +120,7 @@ async def verify(original):
             )
             check(
                 await conn.scalar(sa.text("SELECT version_num FROM alembic_version"))
-                == "0005_device_presence",
+                == "0006_device_tasks",
                 "P04",
             )
             check(

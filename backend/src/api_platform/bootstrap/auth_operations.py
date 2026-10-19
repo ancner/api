@@ -94,11 +94,13 @@ class ComposedAuthOperations:
         claims_enabled: bool = False,
         devices_enabled: bool = False,
         presence_enabled: bool = False,
+        tasks_enabled: bool = False,
     ) -> None:
         self._publications_enabled = publications_enabled
         self._claims_enabled = claims_enabled
         self._devices_enabled = devices_enabled
         self._presence_enabled = presence_enabled
+        self._tasks_enabled = tasks_enabled
         identity = resources.identity
         if identity is None:
             raise AuthenticationLimiterUnavailable
@@ -308,6 +310,7 @@ class ComposedAuthOperations:
                 device_managed=identity.device_managed,
                 devices_enabled=self._devices_enabled,
                 presence_enabled=self._presence_enabled,
+                tasks_enabled=self._tasks_enabled,
                 claims_enabled=self._claims_enabled,
             )
         user = await _available(current_user(self._resources.token_work, self._reference(value)))
@@ -319,6 +322,7 @@ class ComposedAuthOperations:
             machine=False,
             temporary=user.state.must_change_password,
             presence_enabled=self._presence_enabled,
+            tasks_enabled=self._tasks_enabled,
             devices_enabled=self._devices_enabled,
             publications_enabled=self._publications_enabled,
             claims_enabled=self._claims_enabled,
@@ -394,6 +398,7 @@ class ComposedAuthOperations:
                 expires_in_days=days,
                 request_id=request_id,
                 presence_enabled=self._presence_enabled,
+                tasks_enabled=self._tasks_enabled,
             )
         )
 

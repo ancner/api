@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     )
 
     environment: Literal["development", "test", "production"] = "development"
+    device_tasks_enabled: bool = False
     devices_enabled: bool = False
     device_presence_enabled: bool = False
     device_heartbeat_interval_seconds: int = Field(default=60, ge=10, le=600)
@@ -32,6 +33,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_presence(self) -> "Settings":
+        if self.device_tasks_enabled and not self.devices_enabled:
+            raise ValueError("Device tasks require device management")
         if self.device_presence_enabled and not self.devices_enabled:
             raise ValueError("Device presence requires device management")
         if self.device_offline_after_seconds < 3 * self.device_heartbeat_interval_seconds:

@@ -9,6 +9,7 @@ from api_platform.application.identity_self_service import SessionMetadata
 from api_platform.application.identity_tokens import ActorReference, IssuedToken, TokenMetadata
 from api_platform.application.identity_users import CreatedUser, UserMetadata
 from api_platform.domain.claim_rules import CLAIM_ACTIONS
+from api_platform.domain.task_rules import TASK_ACTIONS, TASK_MACHINE_ACTIONS
 
 
 class IdentityOperations(AuthOperations, Protocol):
@@ -111,8 +112,17 @@ def profile_summary(
     publications_enabled: bool = False,
     devices_enabled: bool = False,
     presence_enabled: bool = False,
+    tasks_enabled: bool = False,
     device_managed: bool = False,
 ) -> dict[str, object]:
+    if not tasks_enabled or not devices_enabled:
+        permissions -= TASK_ACTIONS
+    elif machine:
+        permissions -= TASK_ACTIONS - TASK_MACHINE_ACTIONS
+        if not device_managed or role != "api_user":
+            permissions -= TASK_ACTIONS
+    elif role != "super_admin":
+        permissions -= TASK_ACTIONS
     if not presence_enabled or not devices_enabled:
         permissions -= frozenset({"device.presence.read", "device.heartbeat"})
     else:
@@ -135,6 +145,8 @@ def profile_summary(
     ranges: dict[str, list[str]] = {}
     for action in sorted(permissions):
         scope = ["self"]
+        if action in TASK_ACTIONS and not machine:
+            scope = ["machine"] if action in {"task.pull", "task.execute"} else ["all"]
         if action == "device.heartbeat" and not machine:
             scope = ["machine"]
         if action == "data.type.read":
