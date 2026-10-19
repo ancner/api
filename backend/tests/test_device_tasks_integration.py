@@ -121,15 +121,15 @@ async def running(case):
     return started
 
 
-async def report(case, value, **changes):
+async def report(case, task, **changes):
     arguments = dict(
         actor=case["machine"],
-        key=value.fact.id,
-        delivery=value.fact.delivery_id,
-        instance=value.fact.instance_id,
+        key=task.fact.id,
+        delivery=task.fact.delivery_id,
+        instance=task.fact.instance_id,
         report=uuid4(),
         outcome="succeeded",
-        expected=value.fact.revision,
+        expected=task.fact.revision,
         value={"result": "synthetic"},
         request_id="fixture",
     )
@@ -543,7 +543,7 @@ async def test_current_authority_rechecked_after_lock_free_payload_decryption(ta
                         await conn.execute(
                             auth_sessions.update()
                             .where(auth_sessions.c.id == c["session"])
-                            .values(revoked_at=datetime.now(UTC))
+                            .values(revoked_at=datetime.now(UTC), revocation_reason="task_fixture")
                         )
             return await super().__aenter__()
 
