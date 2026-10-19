@@ -127,6 +127,26 @@ export function DevicesPage() {
                 重置设备筛选
               </Button>
             </form>
+            <aside aria-label="当前设备查询条件" className="space-y-2 text-sm">
+              <p>
+                输入条件后点击“查询设备”才会应用；刷新和翻页沿用已应用条件，重置清空条件并回到第一页。
+              </p>
+              <p>已应用设备代码：{filters.code ?? '不限'}</p>
+              <p>
+                已应用设备状态：
+                {filters.status === 'active'
+                  ? '已启用'
+                  : filters.status === 'disabled'
+                    ? '已停用'
+                    : '全部'}
+              </p>
+              {!rows.isFetching && rows.isSuccess && (
+                <p role="status">
+                  本次查询匹配{rows.data.total}
+                  台设备；这是目录查询快照，启停与心跳需分别核对。
+                </p>
+              )}
+            </aside>
             {message && <p role="alert">{message}</p>}
             <Button
               variant="outline"

@@ -145,6 +145,9 @@ it('does not request or expose devices without the exact all range', async () =>
     ranges: { ...profile.ranges, 'device.read': ['self'] },
   });
   await screen.findByText('当前账号没有设备查看权限。');
+  expect(
+    screen.queryByRole('complementary', { name: '当前设备查询条件' }),
+  ).toBeNull();
   expect(calls.some((c) => c.url === '/devices')).toBe(false);
   expect(screen.queryByRole('link', { name: '设备管理' })).toBeNull();
 });
@@ -376,6 +379,9 @@ it('paginates with bounded parameters, hides stale rows while refreshing and app
     }),
   );
   await screen.findByRole('link', { name: `${device.name} · ${device.code}` });
+  await screen.findByText(
+    '本次查询匹配21台设备；这是目录查询快照，启停与心跳需分别核对。',
+  );
   await user.click(screen.getByRole('button', { name: '下一页' }));
   await screen.findByText('第2页 · 共21项');
   expect(
@@ -397,6 +403,11 @@ it('paginates with bounded parameters, hides stale rows while refreshing and app
   await user.click(screen.getByRole('button', { name: '刷新设备目录' }));
   await screen.findByText('正在读取设备…');
   expect(
+    screen.queryByText(
+      '本次查询匹配21台设备；这是目录查询快照，启停与心跳需分别核对。',
+    ),
+  ).toBeNull();
+  expect(
     screen.queryByRole('link', { name: `${device.name} · ${device.code}` }),
   ).toBeNull();
   await act(async () =>
@@ -416,6 +427,113 @@ it('paginates with bounded parameters, hides stale rows while refreshing and app
     page: 1,
     page_size: 20,
   });
+});
+
+it('keeps draft and invalid filters separate from applied conditions across refresh, pagination and reset', async () => {
+  const { handlers, user, calls } = fixture();
+  handlers.set('get /devices', (c) =>
+    ok({
+      items: [{ ...device, status: c.params?.status ?? 'active' }],
+      total: 21,
+      page: Number(c.params?.page ?? 1),
+      page_size: 20,
+    }),
+  );
+  const reads = () =>
+    calls.filter((c) => c.method === 'get' && c.url === '/devices');
+  await screen.findByRole('link', { name: `${device.name} · ${device.code}` });
+  expect(screen.getByText('已应用设备代码：不限')).toBeTruthy();
+  expect(screen.getByText('已应用设备状态：全部')).toBeTruthy();
+  const before = reads().length;
+  await user.type(screen.getByLabelText('精确设备代码'), 'BAD');
+  await user.selectOptions(screen.getByLabelText('设备状态'), 'disabled');
+  expect(reads()).toHaveLength(before);
+  await user.click(screen.getByRole('button', { name: '查询设备' }));
+  await screen.findByText('请检查完整设备代码和状态。');
+  expect(reads()).toHaveLength(before);
+  expect(screen.getByText('已应用设备代码：不限')).toBeTruthy();
+  expect(screen.getByText('已应用设备状态：全部')).toBeTruthy();
+  await user.clear(screen.getByLabelText('精确设备代码'));
+  await user.type(screen.getByLabelText('精确设备代码'), device.code);
+  await user.click(screen.getByRole('button', { name: '查询设备' }));
+  await screen.findByText(`已应用设备代码：${device.code}`);
+  await waitFor(() =>
+    expect(reads().at(-1)?.params).toEqual({
+      code: device.code,
+      status: 'disabled',
+      page: 1,
+      page_size: 20,
+    }),
+  );
+  const applied = reads().length;
+  await user.clear(screen.getByLabelText('精确设备代码'));
+  await user.type(screen.getByLabelText('精确设备代码'), 'other_device');
+  await user.selectOptions(screen.getByLabelText('设备状态'), 'active');
+  expect(reads()).toHaveLength(applied);
+  expect(screen.getByText(`已应用设备代码：${device.code}`)).toBeTruthy();
+  expect(screen.getByText('已应用设备状态：已停用')).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: '刷新设备目录' }));
+  await waitFor(() => expect(reads()).toHaveLength(applied + 1));
+  expect(reads().at(-1)?.params).toEqual({
+    code: device.code,
+    status: 'disabled',
+    page: 1,
+    page_size: 20,
+  });
+  await user.click(await screen.findByRole('button', { name: '下一页' }));
+  await screen.findByText('第2页 · 共21项');
+  expect(reads().at(-1)?.params).toEqual({
+    code: device.code,
+    status: 'disabled',
+    page: 2,
+    page_size: 20,
+  });
+  await user.click(screen.getByRole('button', { name: '重置设备筛选' }));
+  await screen.findByText('已应用设备代码：不限');
+  await waitFor(() =>
+    expect(reads().at(-1)?.params).toEqual({ page: 1, page_size: 20 }),
+  );
+  expect(screen.getByText('已应用设备状态：全部')).toBeTruthy();
+  expect(
+    (screen.getByLabelText('精确设备代码') as HTMLInputElement).value,
+  ).toBe('');
+  expect((screen.getByLabelText('设备状态') as HTMLSelectElement).value).toBe(
+    '',
+  );
+  expect(
+    calls.some((c) => c.method !== 'get' && c.url?.startsWith('/devices')),
+  ).toBe(false);
+});
+
+it('hides old snapshot counts on a failed refresh and restores a verified empty result', async () => {
+  const { handlers, user, calls } = fixture();
+  await screen.findByText(
+    '本次查询匹配1台设备；这是目录查询快照，启停与心跳需分别核对。',
+  );
+  handlers.set('get /devices', () => ({
+    status: 503,
+    data: { error_code: 'SERVICE_BUSY' },
+  }));
+  await user.click(screen.getByRole('button', { name: '刷新设备目录' }));
+  await screen.findByText('服务繁忙，请稍后再试。');
+  expect(
+    screen.queryByText(
+      '本次查询匹配1台设备；这是目录查询快照，启停与心跳需分别核对。',
+    ),
+  ).toBeNull();
+  expect(screen.getByText('已应用设备代码：不限')).toBeTruthy();
+  expect(screen.getByText('已应用设备状态：全部')).toBeTruthy();
+  handlers.set('get /devices', () =>
+    ok({ items: [], total: 0, page: 1, page_size: 20 }),
+  );
+  await user.click(screen.getByRole('button', { name: '刷新设备目录' }));
+  await screen.findByText(
+    '本次查询匹配0台设备；这是目录查询快照，启停与心跳需分别核对。',
+  );
+  expect(screen.getByText('当前条件下没有设备。')).toBeTruthy();
+  expect(
+    calls.some((c) => c.method !== 'get' && c.url?.startsWith('/devices')),
+  ).toBe(false);
 });
 
 it('requires an explicit candidate check even for unknown creation by the same operator', async () => {
