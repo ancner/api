@@ -161,7 +161,13 @@ export function DevicesPage() {
               <p role="alert">{deviceError(rows.error)}</p>
             ) : (
               <>
-                {!rows.data.items.length && <p>当前条件下没有设备。</p>}
+                {!rows.data.items.length && (
+                  <p>
+                    {rows.data.total === 0
+                      ? '当前条件下没有设备。'
+                      : '当前页没有设备，请翻页或刷新目录核对。'}
+                  </p>
+                )}
                 <ul className="space-y-3">
                   {rows.data.items.map((d) => (
                     <li className="rounded-md border p-3" key={d.id}>

@@ -433,7 +433,10 @@ it('keeps draft and invalid filters separate from applied conditions across refr
   const { handlers, user, calls } = fixture();
   handlers.set('get /devices', (c) =>
     ok({
-      items: [{ ...device, status: c.params?.status ?? 'active' }],
+      items:
+        Number(c.params?.page ?? 1) === 1
+          ? [{ ...device, status: c.params?.status ?? 'active' }]
+          : [],
       total: 21,
       page: Number(c.params?.page ?? 1),
       page_size: 20,
@@ -482,6 +485,10 @@ it('keeps draft and invalid filters separate from applied conditions across refr
   });
   await user.click(await screen.findByRole('button', { name: '下一页' }));
   await screen.findByText('第2页 · 共21项');
+  expect(
+    screen.getByText('当前页没有设备，请翻页或刷新目录核对。'),
+  ).toBeTruthy();
+  expect(screen.queryByText('当前条件下没有设备。')).toBeNull();
   expect(reads().at(-1)?.params).toEqual({
     code: device.code,
     status: 'disabled',
