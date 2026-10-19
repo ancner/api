@@ -224,11 +224,21 @@ async function createDraft() {
 }
 it('shows task id before writing, clears raw input and only reads the original after unknown create', async () => {
   const { user, handlers, calls, number, application } = await createDraft();
-  handlers.set('post /device-tasks', () => {
-    throw new Error('synthetic network loss');
-  });
-  handlers.set(`get /device-tasks/${number}`, () =>
-    ok({ ...task, id: number }),
+  let failWrite!: (error: Error) => void;
+  let finishRead!: (reply: Reply) => void;
+  handlers.set(
+    'post /device-tasks',
+    () =>
+      new Promise<Reply>((_done, reject) => {
+        failWrite = reject;
+      }),
+  );
+  handlers.set(
+    `get /device-tasks/${number}`,
+    () =>
+      new Promise<Reply>((done) => {
+        finishRead = done;
+      }),
   );
   expect(
     calls.filter(
@@ -239,7 +249,29 @@ it('shows task id before writing, clears raw input and only reads the original a
     screen.getByLabelText('我已保存任务编号，核对设备、类型、版本、期限和输入'),
   );
   await user.click(screen.getByRole('button', { name: '确认创建任务' }));
+  await screen.findByText(
+    '正在创建任务，请勿重复提交；返回结果前尚不能确认创建成功。',
+  );
+  expect(screen.queryByRole('link', { name: '查看已核对任务' })).toBeNull();
+  expect(
+    (
+      screen.getByRole('button', {
+        name: '按原任务编号核对',
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
+  await waitFor(() => expect(failWrite).toBeTypeOf('function'));
+  await act(async () => failWrite(new Error('synthetic network loss')));
   await screen.findByRole('button', { name: '按原任务编号核对' });
+  await waitFor(() =>
+    expect(
+      (
+        screen.getByRole('button', {
+          name: '按原任务编号核对',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false),
+  );
   expect(screen.queryByLabelText('任务输入 JSON')).toBeNull();
   const writes = calls.filter(
     (c) =>
@@ -250,7 +282,20 @@ it('shows task id before writing, clears raw input and only reads the original a
   expect(writes).toHaveLength(1);
   expect(JSON.parse(writes[0]!.data).task_id).toBe(number);
   await user.click(screen.getByRole('button', { name: '按原任务编号核对' }));
+  await screen.findByText('正在按原任务编号只读核对，请稍候。');
+  expect(
+    screen.queryByText(
+      '正在创建任务，请勿重复提交；返回结果前尚不能确认创建成功。',
+    ),
+  ).toBeNull();
+  await user.click(screen.getByRole('button', { name: '按原任务编号核对' }));
+  expect(calls.filter((c) => c.url === `/device-tasks/${number}`)).toHaveLength(
+    1,
+  );
+  await waitFor(() => expect(finishRead).toBeTypeOf('function'));
+  await act(async () => finishRead(ok({ ...task, id: number })));
   await screen.findByRole('link', { name: '查看已核对任务' });
+  expect(screen.queryByText('正在按原任务编号只读核对，请稍候。')).toBeNull();
   expect(
     calls.filter(
       (c) =>
@@ -264,6 +309,59 @@ it('shows task id before writing, clears raw input and only reads the original a
   ).not.toContain('synthetic-input');
   expect(application.queries.getMutationCache().getAll()).toHaveLength(0);
 });
+it('does not confirm creation until an independent read succeeds and keeps recovery read-only after read failure', async () => {
+  const { user, handlers, calls, number } = await createDraft();
+  handlers.set('post /device-tasks', () => ({
+    status: 201,
+    data: { ...task, id: number },
+  }));
+  let finishRead!: (reply: Reply) => void;
+  handlers.set(
+    `get /device-tasks/${number}`,
+    () =>
+      new Promise<Reply>((done) => {
+        finishRead = done;
+      }),
+  );
+  await user.click(
+    screen.getByLabelText('我已保存任务编号，核对设备、类型、版本、期限和输入'),
+  );
+  await user.click(screen.getByRole('button', { name: '确认创建任务' }));
+  await screen.findByText('正在按原任务编号只读核对，请稍候。');
+  expect(screen.queryByRole('link', { name: '查看已核对任务' })).toBeNull();
+  await waitFor(() => expect(finishRead).toBeTypeOf('function'));
+  await act(async () =>
+    finishRead({ status: 503, data: { error_code: 'TASK_UNAVAILABLE' } }),
+  );
+  await waitFor(() =>
+    expect(
+      (
+        screen.getByRole('button', {
+          name: '按原任务编号核对',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false),
+  );
+  expect(screen.queryByText('正在按原任务编号只读核对，请稍候。')).toBeNull();
+  expect(screen.queryByRole('link', { name: '查看已核对任务' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '确认创建任务' })).toBeNull();
+  expect(
+    (screen.getByLabelText('任务编号（提交前请保存）') as HTMLInputElement)
+      .value,
+  ).toBe(number);
+  handlers.set(`get /device-tasks/${number}`, () =>
+    ok({ ...task, id: number }),
+  );
+  await user.click(screen.getByRole('button', { name: '按原任务编号核对' }));
+  await screen.findByRole('link', { name: '查看已核对任务' });
+  expect(
+    calls.filter((c) => c.method === 'post' && c.url === '/device-tasks'),
+  ).toHaveLength(1);
+  expect(calls.filter((c) => c.url === `/device-tasks/${number}`)).toHaveLength(
+    2,
+  );
+});
+
 it('changing create input removes confirmation and hidden drafts clear plaintext', async () => {
   const { user, calls } = await createDraft();
   await user.click(
@@ -287,15 +385,28 @@ it('changing create input removes confirmation and hidden drafts clear plaintext
 });
 it('unknown cancellation is never resent and same revision cannot unlock writes', async () => {
   const { handlers, user, calls } = fixture();
-  handlers.set(`post /device-tasks/${id}/cancellations`, () => ({
-    status: 503,
-    data: { error_code: 'TASK_UNAVAILABLE' },
-  }));
+  let finish!: (reply: Reply) => void;
+  handlers.set(
+    `post /device-tasks/${id}/cancellations`,
+    () =>
+      new Promise<Reply>((done) => {
+        finish = done;
+      }),
+  );
   await user.click(
     await screen.findByLabelText('我已核对当前任务、版本及本次操作的影响'),
   );
   await user.click(screen.getByRole('button', { name: '确认取消未交付任务' }));
+  await screen.findByText('正在提交任务取消，请勿重复操作。');
+  expect(screen.queryByText('正在读取任务原文，请稍候。')).toBeNull();
+  expect(screen.getByRole('main').getAttribute('aria-busy')).toBe('true');
+  await user.click(screen.getByRole('button', { name: '确认取消未交付任务' }));
+  await waitFor(() => expect(finish).toBeTypeOf('function'));
+  await act(async () =>
+    finish({ status: 503, data: { error_code: 'TASK_UNAVAILABLE' } }),
+  );
   await screen.findByText('任务修改结果尚未确认，只读核对，不自动重发。');
+  expect(screen.queryByText('正在提交任务取消，请勿重复操作。')).toBeNull();
   await user.click(screen.getByRole('button', { name: '读取当前任务资料' }));
   await screen.findByText(
     '尚未读到更高版本；旧请求仍可能提交，请继续只读核对。',
@@ -375,6 +486,8 @@ it('late evidence stays unknown and manual close requires stopped declaration, e
   await user.click(
     screen.getByLabelText('我已核对当前任务、版本及本次操作的影响'),
   );
+  let finishWrite!: () => void;
+  let finishRead!: () => void;
   handlers.set(`post /device-tasks/${id}/reconciliations`, (c) => {
     expect(JSON.parse(c.data)).toEqual({
       expected_revision: 4,
@@ -394,11 +507,33 @@ it('late evidence stays unknown and manual close requires stopped declaration, e
       observation_reason: null,
       requires_manual_review: false,
     };
-    handlers.set(`get /device-tasks/${id}`, () => ok(closed));
-    return ok(closed);
+    handlers.set(
+      `get /device-tasks/${id}`,
+      () =>
+        new Promise<Reply>((done) => {
+          finishRead = () => done(ok(closed));
+        }),
+    );
+    return new Promise<Reply>((done) => {
+      finishWrite = () => done(ok(closed));
+    });
   });
   await user.click(button);
+  await screen.findByText('正在提交人工结案，请勿重复操作。');
+  expect(screen.queryByText('正在提交任务取消，请勿重复操作。')).toBeNull();
+  await user.click(button);
+  await waitFor(() => expect(finishWrite).toBeTypeOf('function'));
+  await act(async () => finishWrite());
+  await screen.findByText('修改请求已返回，正在读取当前任务资料，请稍候。');
+  expect(screen.queryByText('事实状态：人工结案 · 版本 5')).toBeNull();
+  expect(screen.getByRole('main').getAttribute('aria-busy')).toBe('true');
+  await waitFor(() => expect(finishRead).toBeTypeOf('function'));
+  await act(async () => finishRead());
   await screen.findByText('事实状态：人工结案 · 版本 5');
+  expect(
+    screen.queryByText('修改请求已返回，正在读取当前任务资料，请稍候。'),
+  ).toBeNull();
+  expect(screen.getByRole('main').getAttribute('aria-busy')).toBe('false');
   expect(screen.queryByLabelText('人工核对证据 JSON（非空）')).toBeNull();
   expect(
     calls.filter(
@@ -430,6 +565,8 @@ it.each(['hidden', 'permission', 'navigate'] as const)(
       await screen.findByRole('button', { name: '查看任务输入' }),
     );
     await waitFor(() => expect(resolve).toBeTypeOf('function'));
+    await screen.findByText('正在读取任务原文，请稍候。');
+    expect(screen.queryByText('正在提交任务取消，请勿重复操作。')).toBeNull();
     if (mode === 'hidden') {
       vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
       act(() => document.dispatchEvent(new Event('visibilitychange')));

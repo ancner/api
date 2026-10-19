@@ -22,6 +22,13 @@ import {
 } from './contracts';
 import { useTaskSecrets } from './use-task-secrets';
 
+const progressLabels = {
+  read: '正在读取任务原文，请稍候。',
+  cancel: '正在提交任务取消，请勿重复操作。',
+  reconcile: '正在提交人工结案，请勿重复操作。',
+  verify: '修改请求已返回，正在读取当前任务资料，请稍候。',
+};
+
 export function TaskPage() {
   const { id } = useParams();
   const profile = useOutletContext<Profile>();
@@ -37,6 +44,7 @@ function TaskDetail({
   const { session, busy } = useApplication();
   const authority = useDataBoundary(profile);
   const operation = useSecretOperation();
+  const [activity, setActivity] = useState<keyof typeof progressLabels>('read');
   const [original, setOriginal] = useState<string>();
   const [evidence, setEvidence] = useState('');
   const [stopped, setStopped] = useState(false);
@@ -80,6 +88,7 @@ function TaskDetail({
     setOriginal(undefined);
     const pending = secret.begin();
     await operation.run(async () => {
+      setActivity('read');
       try {
         const result = await session.request({
           method: 'GET',
@@ -140,6 +149,7 @@ function TaskDetail({
     setMessage(undefined);
     const pending = secret.begin();
     await operation.run(async () => {
+      setActivity(manual ? 'reconcile' : 'cancel');
       try {
         await session.request({
           method: 'POST',
@@ -154,7 +164,10 @@ function TaskDetail({
               t.status === (manual ? 'reconciled' : 'cancelled'),
           ),
         });
-        if (secret.mounted()) await refresh();
+        if (secret.mounted()) {
+          setActivity('verify');
+          await refresh();
+        }
       } catch (error) {
         if (secret.mounted()) {
           if (taskUnknownWrite(error)) setUnknown(before.revision);
@@ -168,8 +181,12 @@ function TaskDetail({
   const locked = busy || row.isFetching || unknown !== undefined || stale;
   const manual = task && ['delivered', 'running'].includes(task.status);
   return (
-    <main className="mt-8 space-y-5">
+    <main
+      className="mt-8 space-y-5"
+      aria-busy={operation.pending || row.isFetching}
+    >
       <h1 className="text-3xl font-semibold">任务详情</h1>
+      {operation.pending && <p role="status">{progressLabels[activity]}</p>}
       <Link className="nav-item" to="/account" onClick={() => secret.clear()}>
         前往验证当前密码
       </Link>

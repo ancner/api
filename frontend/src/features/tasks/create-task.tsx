@@ -27,6 +27,7 @@ export function CreateTask({
 }) {
   const { session, busy } = useApplication();
   const operation = useSecretOperation();
+  const [activity, setActivity] = useState<'create' | 'check'>('create');
   const [id] = useState(() => crypto.randomUUID());
   const [confirmed, setConfirmed] = useState(false);
   const [attempted, setAttempted] = useState(false);
@@ -64,6 +65,7 @@ export function CreateTask({
     form.setValue('input', '');
     const pending = secret.begin();
     await operation.run(async () => {
+      setActivity('create');
       try {
         await session.request({
           method: 'POST',
@@ -89,6 +91,7 @@ export function CreateTask({
     });
   }
   async function readCurrent() {
+    setActivity('check');
     try {
       await session.request({
         method: 'GET',
@@ -117,8 +120,15 @@ export function CreateTask({
     await operation.run(readCurrent);
   }
   return (
-    <section className="panel space-y-4">
+    <section className="panel space-y-4" aria-busy={operation.pending}>
       <h2 className="text-xl font-semibold">创建指定设备任务</h2>
+      {operation.pending && (
+        <p role="status">
+          {activity === 'create'
+            ? '正在创建任务，请勿重复提交；返回结果前尚不能确认创建成功。'
+            : '正在按原任务编号只读核对，请稍候。'}
+        </p>
+      )}
       <Field
         id="task-create-id"
         label="任务编号（提交前请保存）"
