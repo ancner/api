@@ -14,7 +14,7 @@ UX-01列表体验已由#207签收，ADR-024统计增量已由#220完整验收。
 
 程序接入从[程序数据闭环接入指南](docs/program-data-integration.md)开始：涵盖Token范围、提交/领取编号、未知结果核对和独立原文读取。该指南只说明现有契约，不提供SDK或自动重试实现。
 
-机器接入统一入口见[接入索引与离线契约](docs/machine-api-integration.md)，详细边界见[已批准ADR-028完整方案](docs/open-api-review.md)。沿用现有API Token和精确scope；离线制品存在不代表验收完成，在线文档保持关闭，实际阶段见状态中心。
+机器接入统一入口见[接入索引与离线契约](docs/machine-api-integration.md)，详细边界见[已批准ADR-028完整方案](docs/open-api-review.md)。沿用现有API Token和精确scope；本次离线契约与行为绑定已按A→B完整签收，在线文档保持关闭，实际证据及未覆盖的真实调用方/生产范围见状态中心。
 
 开始协作先读 [AGENTS.md](AGENTS.md) 和 [PROJECT_STATUS.md](PROJECT_STATUS.md)，阶段计划见 [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md)，架构依据见 [DECISIONS.md](DECISIONS.md)。本文件只说明工程使用方式，不重复维护状态。
 

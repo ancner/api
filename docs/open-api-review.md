@@ -1,6 +1,6 @@
 # P7 首批机器接入契约方案（ADR-028已批准）
 
-日期：2026-10-19。**用户已对6f0abfe完整§1–12明确回复“批准完整方案，按 A→B 实施并验收”。P7-00已退出，A/52de4c9/#453完整签收；B实施与验收进行中。** 当前功能基线为251ef17/#444及文档交接6f4754c。实际状态唯一见[PROJECT_STATUS.md](../PROJECT_STATUS.md)，规范见[AGENTS.md](../AGENTS.md)。
+日期：2026-10-19。**用户已对6f0abfe完整§1–12明确回复“批准完整方案，按 A→B 实施并验收”。P7-00已退出，A/52de4c9/#453与B/7392d4d/#454均已八项完整签收，本次A→B全部完成；实际证据仅见状态中心。** 当前功能基线为251ef17/#444及文档交接6f4754c。实际状态唯一见[PROJECT_STATUS.md](../PROJECT_STATUS.md)，规范见[AGENTS.md](../AGENTS.md)。
 
 ## 1. 已确认需求与边界
 
@@ -14,9 +14,9 @@
 
 本方案先经三项需求确认，再由用户对完整§1–12另行明确批准。授权包含本方案中的离线制品、兼容检查及CI验收，不包含新增接口、表、权限、依赖或部署。
 
-## 2. 源码现状与缺口
+## 2. 审查时源码现状与缺口（实施前基线）
 
-| 核对项 | 当前事实 | P7需要补齐的内容 |
+| 核对项 | 审查时事实 | 本次P7补齐目标 |
 | --- | --- | --- |
 | 认证 | apt1不透明凭据；服务端保存完整凭据的SHA-256摘要，恒定时间比较；JWT用于原有人类会话 | 明确机器凭据说明，避免把apt1误写成JWT或OAuth2 |
 | 生命周期 | Token默认30天，可选1–90天；新Token单次交付，存在撤销/主体启停/动态权限交集 | 固化签发前提、手动更替和撤销后的调用方行为，不增加刷新协议 |
@@ -27,7 +27,7 @@
 | 现有说明 | 已有程序数据指南和设备任务指南，分散描述了恢复与scope规则 | 提供一个机器入口索引及可自动检查的契约基线 |
 | 兼容保障 | 既有HTTP/PG/HTTPS已验收；没有独立机器OpenAPI制品/契约漂移门槛 | 把已有承诺固定为可审查制品，并关联真实响应与拒绝场景 |
 
-证据：[app工厂](../backend/src/api_platform/bootstrap/app.py)、[Token规则](../backend/src/api_platform/application/identity_tokens.py)、[凭据格式](../backend/src/api_platform/infrastructure/credentials.py)、[摘要适配](../backend/src/api_platform/infrastructure/token_security.py)、[机器限流](../backend/src/api_platform/infrastructure/token_limiter.py)、[传输层](../backend/src/api_platform/presentation/identity.py)、[数据指南](program-data-integration.md)、[任务指南](device-task-integration.md)。这些是只读源码结论，本轮没有调用服务或验证新功能。
+证据：[app工厂](../backend/src/api_platform/bootstrap/app.py)、[Token规则](../backend/src/api_platform/application/identity_tokens.py)、[凭据格式](../backend/src/api_platform/infrastructure/credentials.py)、[摘要适配](../backend/src/api_platform/infrastructure/token_security.py)、[机器限流](../backend/src/api_platform/infrastructure/token_limiter.py)、[传输层](../backend/src/api_platform/presentation/identity.py)、[数据指南](program-data-integration.md)、[任务指南](device-task-integration.md)。以上保留形成提案时的只读核对；后续A/B已经实施并签收，实际结果唯一见状态中心，不把历史缺口当成当前待办。
 
 ## 3. 首批操作白名单（21项／19条路径）
 
@@ -151,4 +151,4 @@ CI仅在原既有任务内增加契约检查和必要测试资产，不变镜像
 
 推荐批准§1–11所述：对已知团队程序/设备，以现有apt1及精确scope，固化21操作/19路径、13scope的机器契约；仅新增仓库内OpenAPI 3.1.0 JSON制品、接入索引和现有工具下的漂移/秘密/真实行为验收，按P7-01A→B分批退出。保持所有原认证、授权、DTO、限流、幂等、永久归属、任务未知人工核对、默认开关与完整兼容门槛。
 
-不新增依赖、表、索引、缓存、权限、HTTP接口、前端或配置；不改变宿主/Runner/镜像权限/TLS/生产，不实现OAuth2/OIDC、新API Key体系、Webhook、SDK、执行器、通用重试、在线文档或公网发布。用户三项回复先确认需求与评估方向，随后已对6f0abfe完整§1–12明确回复**“批准完整方案，按 A→B 实施并验收”**。A已由52de4c9/#453八项完整验收，当前B按原批准范围实施，不重复请求确认；实际结果唯一见状态中心。
+不新增依赖、表、索引、缓存、权限、HTTP接口、前端或配置；不改变宿主/Runner/镜像权限/TLS/生产，不实现OAuth2/OIDC、新API Key体系、Webhook、SDK、执行器、通用重试、在线文档或公网发布。用户三项回复先确认需求与评估方向，随后已对6f0abfe完整§1–12明确回复**“批准完整方案，按 A→B 实施并验收”**。A已由52de4c9/#453八项完整验收，B已由7392d4d/#454完整签收，本次范围全部完成，不重复请求确认；实际结果唯一见状态中心。

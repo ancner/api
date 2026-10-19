@@ -3,7 +3,7 @@
   "info": {
     "title": "API existing machine contract",
     "version": "1.0.0",
-    "description": "ADR-028 approved 2026-10-19, P7-01A candidate baseline. Known administrator-provisioned team callers only. Offline private repository artifact; not a firewall, public deployment, OAuth2 flow, SDK or runtime documentation endpoint. Feature gates remain disabled by default. A complete standards validator and real caller validation are not provided."
+    "description": "ADR-028 approved 2026-10-19, Machine API v1 baseline; acceptance evidence is in PROJECT_STATUS.md. Known administrator-provisioned team callers only. Offline private repository artifact; not a firewall, public deployment, OAuth2 flow, SDK or runtime documentation endpoint. Feature gates remain disabled by default. A complete standards validator and real caller validation are not provided."
   },
   "servers": [
     {
