@@ -236,14 +236,12 @@ def test_payload_bounds_and_evidence_requirement(payload, kind):
         encode_task_payload(JcsCanonicalizer(), payload, kind)
 
 
-def test_task_switch_default_and_no_unassembled_entry(settings):
+def test_task_switch_default_and_requires_device_management(settings):
     assert not settings.device_tasks_enabled
     with pytest.raises(ValidationError):
         Settings(**(settings.model_dump() | {"device_tasks_enabled": True}))
-    with pytest.raises(RuntimeError, match="not assembled"):
-        create_app(
-            settings.model_copy(update={"device_tasks_enabled": True, "devices_enabled": True})
-        )
+    with pytest.raises(RuntimeError, match="require device management"):
+        create_app(settings.model_copy(update={"device_tasks_enabled": True}))
 
 
 def test_explicit_secret_mapping_and_redacted_errors():

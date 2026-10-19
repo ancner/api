@@ -19,6 +19,7 @@ from api_platform.infrastructure.identity_tokens import SqlTokenWork
 from api_platform.infrastructure.identity_users import SqlUserWork
 
 if TYPE_CHECKING:
+    from api_platform.application.task_crypto import TaskProtector
     from api_platform.bootstrap.auth_resources import IdentityResources
     from api_platform.infrastructure.data_crypto import AeadDataProtector
 
@@ -29,6 +30,7 @@ class Resources:
     redis: Redis
     identity: "IdentityResources | None" = None
     data: "AeadDataProtector | None" = None
+    tasks: "TaskProtector | None" = None
 
     def unit_of_work(self) -> SqlAlchemyUnitOfWork:
         return SqlAlchemyUnitOfWork(self.sessions)

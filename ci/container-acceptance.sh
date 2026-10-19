@@ -102,6 +102,8 @@ for path, method, limit, error in (
     ("/api/v1/devices", "POST", 16384, "REQUEST_TOO_LARGE"),
     ("/api/v1/device-heartbeats", "POST", 16384, "REQUEST_TOO_LARGE"),
     ("/api/v1/device-presence", "GET", 16384, "REQUEST_TOO_LARGE"),
+    ("/api/v1/device-tasks", "POST", 16384, "REQUEST_TOO_LARGE"),
+    ("/api/v1/device-task-pulls", "POST", 16384, "REQUEST_TOO_LARGE"),
 ):
     connection = http.client.HTTPConnection("frontend", 8080, timeout=5)
     connection.request(method, path, b"x" * (limit + 1), {"Content-Type": "application/json"})
@@ -116,7 +118,7 @@ for path, method, limit, error in (
 # Default-off routes must remain JSON API 404s, never SPA HTML.
 compose exec -T backend python -c '
 import http.client, json
-for path, method in (("/api/v1/device-heartbeats", "POST"), ("/api/v1/device-presence", "GET")):
+for path, method in (("/api/v1/device-heartbeats", "POST"), ("/api/v1/device-presence", "GET"), ("/api/v1/device-tasks", "POST"), ("/api/v1/device-task-pulls", "POST")):
     connection = http.client.HTTPConnection("frontend", 8080, timeout=5)
     connection.request(method, path, "{}" if method == "POST" else None, {"Content-Type": "application/json"})
     response = connection.getresponse()

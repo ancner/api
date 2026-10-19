@@ -15,6 +15,7 @@ from api_platform.application.data_crypto import DataUnavailableError
 from api_platform.application.data_publications import PublicationConflict
 from api_platform.application.data_records import DataConflict
 from api_platform.application.data_types import DataPolicyChanged
+from api_platform.application.device_tasks import TaskConflict, TaskNotFound
 from api_platform.application.devices import DeviceConflict
 from api_platform.application.identity_sessions import (
     AuthenticationCsrfFailed,
@@ -37,6 +38,7 @@ from api_platform.application.identity_users import (
 )
 from api_platform.domain.data_rules import DataValidationError
 from api_platform.domain.identity import InvalidPassword
+from api_platform.domain.task_rules import TaskUnavailableError, TaskValidationError
 from api_platform.presentation.auth import ProtocolFailure, failure
 
 logger = logging.getLogger("api_platform.http")
@@ -44,7 +46,11 @@ logger = logging.getLogger("api_platform.http")
 
 def identity_path(path: str) -> bool:
     return (
-        path in {"/api/v1/device-heartbeats", "/api/v1/device-presence"}
+        path == "/api/v1/device-tasks"
+        or path.startswith("/api/v1/device-tasks/")
+        or path == "/api/v1/device-task-pulls"
+        or path.startswith("/api/v1/device-task-pulls/")
+        or path in {"/api/v1/device-heartbeats", "/api/v1/device-presence"}
         or path == "/api/v1/devices"
         or path.startswith("/api/v1/devices/")
         or path.startswith("/api/v1/auth/")
@@ -67,6 +73,18 @@ def identity_path(path: str) -> bool:
 
 def register_error_handlers(app: FastAPI) -> None:
     async def auth_error(request: Request, exc: Exception) -> JSONResponse:
+        if isinstance(exc, AuthenticationLimiterUnavailable) and request.url.path.startswith(
+            ("/api/v1/device-tasks", "/api/v1/device-task-pulls")
+        ):
+            return failure(503, "TASK_UNAVAILABLE")
+        if isinstance(exc, TaskConflict):
+            return failure(409, exc.code)
+        if isinstance(exc, TaskNotFound):
+            return failure(404, "TASK_NOT_FOUND")
+        if isinstance(exc, TaskValidationError):
+            return failure(422, "TASK_INVALID_REQUEST")
+        if isinstance(exc, TaskUnavailableError):
+            return failure(503, "TASK_UNAVAILABLE")
         if isinstance(exc, ClaimRequestConflict):
             return failure(409, "DATA_CLAIM_REQUEST_CONFLICT")
         if isinstance(exc, (DataConflict, PublicationConflict)):
@@ -98,6 +116,10 @@ def register_error_handlers(app: FastAPI) -> None:
         if isinstance(exc, IdentityNotFound):
             return failure(404, "RESOURCE_NOT_FOUND")
         if isinstance(exc, ProtocolFailure):
+            if exc.status == 422 and request.url.path.startswith(
+                ("/api/v1/device-tasks", "/api/v1/device-task-pulls")
+            ):
+                return failure(422, "TASK_INVALID_REQUEST")
             return failure(exc.status, exc.code)
         if isinstance(exc, AuthenticationCsrfFailed):
             return failure(403, "AUTH_CSRF_INVALID")
@@ -110,6 +132,10 @@ def register_error_handlers(app: FastAPI) -> None:
         return failure(503, "AUTH_UNAVAILABLE")
 
     for error_type in (
+        TaskConflict,
+        TaskNotFound,
+        TaskValidationError,
+        TaskUnavailableError,
         DataConflict,
         PublicationConflict,
         ClaimRequestConflict,

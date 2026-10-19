@@ -218,4 +218,8 @@ P6-04C（b0f12db/#402八项完整签收）：现有设备目录/详情加入独�
 
 ### 设备任务控制基础（P6-05A，已完整验收）
 
-ADR-027/cc38229完整方案已明确批准。A由7c8a047/#423八项完整验收，接入任务规则、独立加密/密钥注册校验、三表/0006及注册表task_encryption用途、精确权限与Token兼容；API_DEVICE_TASKS_ENABLED仍默认false，任务用例/HTTP尚未组装，强开明确失败，不是可用任务接口。任务键只从API_TASK_ENCRYPTION_KEYS/API_TASK_ACTIVE_ENCRYPTION_KEY_ID受控环境读取，独立注册命令模块为api_platform.bootstrap.register_task_keys，不能在未获授权的本机/生产执行。已使用的任务/键/scope拒绝破坏性降级，不清表恢复。完整批准范围见[方案](docs/device-task-implementation-plan.md)，实际证据只见[状态中心](PROJECT_STATUS.md)；B协议前置已满足，C体验须B完整退出。
+ADR-027/cc38229完整方案已明确批准。A由7c8a047/#423八项完整验收，接入任务规则、独立加密/密钥注册校验、三表/0006及注册表task_encryption用途、精确权限与Token兼容；API_DEVICE_TASKS_ENABLED仍默认false，A验收时任务用例/HTTP尚未组装，强开明确失败；B后续组装状态见下节。任务键只从API_TASK_ENCRYPTION_KEYS/API_TASK_ACTIVE_ENCRYPTION_KEY_ID受控环境读取，独立注册命令模块为api_platform.bootstrap.register_task_keys，不能在未获授权的本机/生产执行。已使用的任务/键/scope拒绝破坏性降级，不清表恢复。完整批准范围见[方案](docs/device-task-implementation-plan.md)，实际证据只见[状态中心](PROJECT_STATUS.md)；B协议前置已满足，C体验须B完整退出。
+
+### 设备任务协议（P6-05B，完整验收待CI）
+
+已接入指定设备任务创建/列表/详情、独立原文、取消/人工核对、永久编号拉取/核对、显式开始及不可覆盖回报。API_DEVICE_TASKS_ENABLED默认false；开启需设备/身份资源、0006和显式注册的独立任务密钥，启动只校验、不注册或改表；不依赖数据或心跳开关。Compose仅转发批准的开关/密钥环境变量。超时、启用周期变化或迟到结果均须核对，不自动释放在途资格；人工关闭是操作者确认设备已经停止，不是平台远程停止能力。接口/恢复/精确scope见[已批准方案](docs/device-task-implementation-plan.md)，本批实际验证见[状态中心](PROJECT_STATUS.md)；页面与新HTTPS在B完整退出后的C交付。

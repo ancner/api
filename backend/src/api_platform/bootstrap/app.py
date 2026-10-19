@@ -19,6 +19,7 @@ from api_platform.bootstrap.device_operations import ComposedDeviceOperations
 from api_platform.bootstrap.device_presence_operations import ComposedPresenceOperations
 from api_platform.bootstrap.resources import Resources
 from api_platform.bootstrap.settings import Settings
+from api_platform.bootstrap.task_operations import ComposedTaskOperations
 from api_platform.infrastructure.data_json import decode_payload
 from api_platform.presentation.auth import router as auth_router
 from api_platform.presentation.data_claims import router as data_claims_router
@@ -28,6 +29,7 @@ from api_platform.presentation.data_statistics import claims_router as claim_sta
 from api_platform.presentation.data_statistics import records_router as record_statistics_router
 from api_platform.presentation.data_types import router as data_types_router
 from api_platform.presentation.device_presence import router as presence_router
+from api_platform.presentation.device_tasks import router as tasks_router
 from api_platform.presentation.devices import router as devices_router
 from api_platform.presentation.http import RequestContextMiddleware, register_error_handlers
 from api_platform.presentation.identity import router as identity_router
@@ -44,8 +46,8 @@ def create_app(
     config = settings if settings is not None else Settings()
     if config.device_presence_enabled and not config.devices_enabled:
         raise RuntimeError("Device presence requires device management")
-    if config.device_tasks_enabled:
-        raise RuntimeError("Device tasks are not assembled yet")
+    if config.device_tasks_enabled and not config.devices_enabled:
+        raise RuntimeError("Device tasks require device management")
     data_config = DataSettings()
     if data_config.claims_enabled and not data_config.enabled:
         raise DataUnavailableError()
@@ -71,6 +73,11 @@ def create_app(
             app.state.devices = (
                 ComposedDeviceOperations(resources, app.state.authentication)
                 if config.devices_enabled
+                else None
+            )
+            app.state.device_tasks = (
+                ComposedTaskOperations(resources, app.state.authentication)
+                if config.device_tasks_enabled
                 else None
             )
             app.state.device_presence = (
@@ -110,6 +117,7 @@ def create_app(
             try:
                 yield
             finally:
+                del app.state.device_tasks
                 del app.state.device_presence
                 del app.state.devices
                 del app.state.resources
@@ -133,6 +141,8 @@ def create_app(
         app.include_router(devices_router)
     if config.device_presence_enabled:
         app.include_router(presence_router)
+    if config.device_tasks_enabled:
+        app.include_router(tasks_router)
     if data_config.enabled:
         app.include_router(data_types_router)
         app.include_router(data_records_router)
