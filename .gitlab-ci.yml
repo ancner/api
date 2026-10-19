@@ -126,6 +126,10 @@ backend_check:
     - export TEST_REDIS_URL="redis://test-redis:6379/15"
     - cd backend
     - uv sync --locked
+    - uv run --locked python ../ci/machine_contract.py
+    - uv run --locked ruff check ../ci/machine_contract.py ../ci/test_machine_contract.py
+    - uv run --locked ruff format --check ../ci/machine_contract.py ../ci/test_machine_contract.py
+    - uv run --locked python -m unittest discover -s ../ci -p test_machine_contract.py
     - uv run --locked ruff check . ../ci/bootstrap-uv.py ../ci/test-auth-environment.py ../ci/browser-fixture.py ../ci/data-browser-fixture.py ../ci/claims-browser-fixture.py ../ci/test_claims_browser_fixture.py ../ci/device-browser-fixture.py ../ci/test_device_browser_fixture.py ../ci/presence-browser-fixture.py ../ci/test_presence_browser_fixture.py ../ci/task-browser-fixture.py ../ci/test_task_browser_fixture.py ../ci/browser-resource-download.py ../ci/test_browser_resource_download.py ../ci/test_data_browser_fixture.py
     - uv run --locked ruff format --check . ../ci/bootstrap-uv.py ../ci/test-auth-environment.py ../ci/browser-fixture.py ../ci/data-browser-fixture.py ../ci/claims-browser-fixture.py ../ci/test_claims_browser_fixture.py ../ci/device-browser-fixture.py ../ci/test_device_browser_fixture.py ../ci/presence-browser-fixture.py ../ci/test_presence_browser_fixture.py ../ci/task-browser-fixture.py ../ci/test_task_browser_fixture.py ../ci/browser-resource-download.py ../ci/test_browser_resource_download.py ../ci/test_data_browser_fixture.py
     - uv run --locked python -m unittest discover -s ../ci -p test_browser_resource_download.py

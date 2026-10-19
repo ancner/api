@@ -1,0 +1,4786 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "API existing machine contract",
+    "version": "1.0.0",
+    "description": "ADR-028 approved 2026-10-19, P7-01A candidate baseline. Known administrator-provisioned team callers only. Offline private repository artifact; not a firewall, public deployment, OAuth2 flow, SDK or runtime documentation endpoint. Feature gates remain disabled by default. A complete standards validator and real caller validation are not provided."
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "security": [
+    {
+      "ApiToken": []
+    }
+  ],
+  "x-source-ast-sha256": {
+    "presentation/auth.py": "9cd5602c8b27f74c717fab4372bd0d554e0a019a103361fadaa80f9649245dcd",
+    "presentation/identity.py": "2060a76e65dc8f0a097489fa47efdaec6877db3c81060a90be331d018b486fcb",
+    "presentation/http.py": "e691f5e499b28bfdb8ddb84c25267d104e14b6bfe49702085848e5c504ca9c57",
+    "presentation/data_types.py": "1e750316b03c79646925c3fd0719156883c6f64f16ae10d6a8e2ccafc3506a41",
+    "presentation/data_records.py": "70a9e048d0a89eafce889b424c44b2b3c8fc65b31058cd33feb3a2f8a34aaab3",
+    "presentation/data_claims.py": "5cf72bafb8a19ae2425431d5454fc3f9e52468ee459a3315a7ca2fd97ca78100",
+    "presentation/data_statistics.py": "3078bb015df805ba11e053d88a565ab3c71ffbbc681f2837e8222518a6f5d113",
+    "presentation/device_presence.py": "754aad76b25f76bbc13807f761e802a965b9cdabec6580f317ecaf5660105f02",
+    "presentation/device_tasks.py": "81b9f4ac2869c0347ea7b9cabc5cb52fb6f66a15f3505525de3b3280f08f6b4a",
+    "application/identity_http.py": "7a119937adf847806cf2d9c36422684d5b89250755a30b608fd9a1b3f1f44053",
+    "application/identity_tokens.py": "3ee83c3d59a9fd37c63f69d7d48d45b0bd2b943bc7a7e4062220d7f7a06f17ae",
+    "application/data_queries.py": "2b09215e9ba945eee31230a3c10180f74ecb463f2f9af3131c0adcbfe1434180",
+    "application/data_claims.py": "6adda1213df6a05e6e135a68aeceaf11171b53be441981d0780bbb45d5a45582",
+    "application/data_records.py": "9d2d87276c442833d6cb9f449ebebb123d1a6e80028436f62e68640d365a16ad",
+    "application/data_statistics.py": "a50d58da9f952f108acd4b55e760694ebe1c208d2587c3fdfa43b750652f3d32",
+    "application/device_presence.py": "06ba2f254d086c9e647822ce91d5892c0632098cc29d8fb1023440287eb9cdd9",
+    "application/device_tasks.py": "da832c5300cf8740a7fb39c86d9291bdd51b44ae0fe4f85031c4d0f30e19a096",
+    "domain/data_definition.py": "2bef1da1e44285dffe2cc8b016779e664cb13d71728e8eb632cebc714cf484f3",
+    "domain/data_rules.py": "52ecb047801ad944f76f139a818bcce2b58069fc26e7ae95be6e5af34805108e",
+    "domain/task_rules.py": "67cfd0c1f8af471338fa2fbbdcca6de3db8855b389f4def5809e7e2fae2aeb80",
+    "bootstrap/app.py": "0c71e9cf4ae0b22758a8d79bfdad3baa7de2d29e4695ae67bb1ad1c923e54daf",
+    "bootstrap/settings.py": "e2863ec2d67b195369174b23caaea5b639db20ac924f562d155b0d4eff6fd656",
+    "bootstrap/auth_operations.py": "4ba5095a57bcacddb66472047a4298651c3450ea67e84031c92495fd93ce7aa4",
+    "bootstrap/task_operations.py": "2c4d7da29642c5e9fa559778ed78d68cc3fedd29ddb4754ba503a414b5d8f993",
+    "bootstrap/data_operations.py": "13f263b9af6ac8bf1db48a7536ba68c43c803b092e1169468dfa722c5e0d27f8",
+    "infrastructure/credentials.py": "045805958dd17f85ab03bcfcfd204a8845a545bb13bd457d98719607ac4b0346",
+    "infrastructure/token_limiter.py": "5234ffcc4b786b492ab46246c1139693b0ad2c7e9ec682e2071dd1337b5212bf"
+  },
+  "x-limitations": [
+    "Bounded project structural checks, not complete OpenAPI/JSON Schema certification.",
+    "Actual caller integration and production capacity are separately unverified.",
+    "Proxy-produced errors can use REQUEST_REJECTED and omit X-Request-ID; unhandled infrastructure is not an automatic retry signal."
+  ],
+  "paths": {
+    "/api/v1/me": {
+      "get": {
+        "operationId": "readMachineProfile",
+        "summary": "readMachineProfile",
+        "tags": [
+          "Identity"
+        ],
+        "description": "Optional profile.read introspection; heartbeat/task-only tokens can be denied here while their scoped operation remains usable.",
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-required-scopes": [
+          "profile.read"
+        ],
+        "x-principal-constraint": "current-principal-self",
+        "x-feature-gates": [],
+        "x-requires-identity-resources": true,
+        "x-recovery": "Optional profile.read introspection; heartbeat/task-only tokens can be denied here while their scoped operation remains usable.",
+        "x-sensitive-response": false,
+        "x-wire-rules": {
+          "unknown-query": "ignored",
+          "duplicate-query": "ignored",
+          "get-body": "not-explicitly-read"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success200Profile"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401_AUTH_INVALID"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404_REQUEST_REJECTED_RESOURCE_NOT_FOUND"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422_VALIDATION_FAILED"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503_AUTH_UNAVAILABLE"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500_INTERNAL_ERROR"
+          }
+        }
+      }
+    },
+    "/api/v1/data-types": {
+      "get": {
+        "operationId": "listDataTypes",
+        "summary": "listDataTypes",
+        "tags": [
+          "Data"
+        ],
+        "description": "Paginated current type catalogue includes draft/paused; catalogue presence does not promise active ingestion or claim availability.",
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-required-scopes": [
+          "data.type.read"
+        ],
+        "x-principal-constraint": "type-catalogue",
+        "x-feature-gates": [
+          "API_DATA_ENABLED"
+        ],
+        "x-requires-identity-resources": true,
+        "x-recovery": "Paginated current type catalogue includes draft/paused; catalogue presence does not promise active ingestion or claim availability.",
+        "x-sensitive-response": false,
+        "x-wire-rules": {
+          "unknown-query": "rejected",
+          "duplicate-query": "rejected",
+          "get-body": "not-explicitly-read"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success200DataTypePage"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401_AUTH_INVALID"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404_REQUEST_REJECTED_RESOURCE_NOT_FOUND"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422_VALIDATION_FAILED"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503_AUTH_UNAVAILABLE_DATA_UNAVAILABLE"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500_INTERNAL_ERROR"
+          }
+        },
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999999,
+              "default": 1
+            },
+            "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            },
+            "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          }
+        ]
+      }
+    },
+    "/api/v1/data-types/{type_id}": {
+      "get": {
+        "operationId": "readDataType",
+        "summary": "readDataType",
+        "tags": [
+          "Data"
+        ],
+        "description": "Read current authorized metadata; do not infer absent writes from 404.",
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-required-scopes": [
+          "data.type.read"
+        ],
+        "x-principal-constraint": "type-catalogue",
+        "x-feature-gates": [
+          "API_DATA_ENABLED"
+        ],
+        "x-requires-identity-resources": true,
+        "x-recovery": "Read current authorized metadata; do not infer absent writes from 404.",
+        "x-sensitive-response": false,
+        "x-wire-rules": {
+          "unknown-query": "rejected",
+          "duplicate-query": "rejected",
+          "get-body": "not-explicitly-read"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success200DataType"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401_AUTH_INVALID"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404_REQUEST_REJECTED_RESOURCE_NOT_FOUND"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422_VALIDATION_FAILED"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503_AUTH_UNAVAILABLE_DATA_UNAVAILABLE"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500_INTERNAL_ERROR"
+          }
+        },
+        "parameters": [
+          {
+            "name": "type_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "description": "Canonical lowercase UUID"
+          }
+        ]
+      }
+    },
+    "/api/v1/data-records": {
+      "post": {
+        "operationId": "submitDataRecord",
+        "summary": "submitDataRecord",
+        "tags": [
+          "Data"
+        ],
+        "description": "Persist submission_id before sending. Duplicate submission/content rejected. Unknown result: read original submission_id; 404 is not proof of non-commit. No automatic write retry.",
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-required-scopes": [
+          "data.submit"
+        ],
+        "x-principal-constraint": "current-principal-self",
+        "x-feature-gates": [
+          "API_DATA_ENABLED"
+        ],
+        "x-requires-identity-resources": true,
+        "x-recovery": "Persist submission_id before sending. Duplicate submission/content rejected. Unknown result: read original submission_id; 404 is not proof of non-commit. No automatic write retry.",
+        "x-sensitive-response": false,
+        "x-wire-rules": {
+          "unknown-query": "rejected",
+          "duplicate-query": "rejected",
+          "get-body": "not-applicable"
+        },
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/Success201Record"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401_AUTH_INVALID"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404_REQUEST_REJECTED_RESOURCE_NOT_FOUND"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422_VALIDATION_FAILED"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503_AUTH_UNAVAILABLE_DATA_UNAVAILABLE"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500_INTERNAL_ERROR"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409_DATA_DUPLICATE_DATA_SUBMISSION_CONFLICT_DATA_TYPE_NOT_ACTIVE_DATA_POLICY_CHANGED"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413_PAYLOAD_TOO_LARGE_REQUEST_TOO_LARGE"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415_UNSUPPORTED_MEDIA_TYPE"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitRecord"
+              }
+            }
+          }
+        },
+        "x-max-request-bytes": 65536,
+        "x-json-rules": "UTF-8 JSON object; exact Content-Type application/json or application/json; charset=utf-8; duplicate/extra keys, non-finite numbers and coercion rejected."
+      },
+      "get": {
+        "operationId": "listOwnDataRecords",
+        "summary": "listOwnDataRecords",
+        "tags": [
+          "Data"
+        ],
+        "description": "Own records only; stable created_at/id ascending pagination, optional UTC [from,to) bounds with from<to. Query original submission_id to reconcile unknown submissions; 404/empty does not prove non-commit.",
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-required-scopes": [
+          "data.read"
+        ],
+        "x-principal-constraint": "current-principal-self",
+        "x-feature-gates": [
+          "API_DATA_ENABLED"
+        ],
+        "x-requires-identity-resources": true,
+        "x-recovery": "Own records only; stable created_at/id ascending pagination, optional UTC [from,to) bounds with from<to. Query original submission_id to reconcile unknown submissions; 404/empty does not prove non-commit.",
+        "x-sensitive-response": false,
+        "x-wire-rules": {
+          "unknown-query": "rejected",
+          "duplicate-query": "rejected",
+          "get-body": "not-explicitly-read"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success200RecordPage"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401_AUTH_INVALID"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404_REQUEST_REJECTED_RESOURCE_NOT_FOUND"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422_VALIDATION_FAILED"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503_AUTH_UNAVAILABLE_DATA_UNAVAILABLE"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500_INTERNAL_ERROR"
+          }
+        },
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999999,
+              "default": 1
+            },
+            "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            },
+            "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          },
+          {
+            "name": "type_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          },
+          {
+            "name": "owner_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "description": "Omit or current principal UUID; another owner is forbidden."
+          },
+          {
+            "name": "submission_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+            },
+            "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          },
+          {
+            "name": "created_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+            },
+            "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          }
+        ]
+      }
+    },
+    "/api/v1/data-records/{record_id}": {
+      "get": {
+        "operationId": "readOwnDataRecord",
+        "summary": "readOwnDataRecord",
+        "tags": [
+          "Data"
+        ],
+        "description": "Read current authorized metadata; do not infer absent writes from 404.",
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-required-scopes": [
+          "data.read"
+        ],
+        "x-principal-constraint": "current-principal-self",
+        "x-feature-gates": [
+          "API_DATA_ENABLED"
+        ],
+        "x-requires-identity-resources": true,
+        "x-recovery": "Read current authorized metadata; do not infer absent writes from 404.",
+        "x-sensitive-response": false,
+        "x-wire-rules": {
+          "unknown-query": "rejected",
+          "duplicate-query": "rejected",
+          "get-body": "not-explicitly-read"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success200Record"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401_AUTH_INVALID"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404_REQUEST_REJECTED_RESOURCE_NOT_FOUND"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422_VALIDATION_FAILED"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503_AUTH_UNAVAILABLE_DATA_UNAVAILABLE"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500_INTERNAL_ERROR"
+          }
+        },
+        "parameters": [
+          {
+            "name": "record_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "description": "Canonical lowercase UUID"
+          }
+        ]
+      }
+    },
+    "/api/v1/data-records/{record_id}/payload": {
+      "get": {
+        "operationId": "readOwnDataRecordPayload",
+        "summary": "readOwnDataRecordPayload",
+        "tags": [
+          "Data"
+        ],
+        "description": "Explicit own original read with independent scope, current authorization recheck and audit; raw business object is data itself. Do not cache/log or generically retry audited reads.",
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-required-scopes": [
+          "data.payload.read"
+        ],
+        "x-principal-constraint": "current-principal-self",
+        "x-feature-gates": [
+          "API_DATA_ENABLED"
+        ],
+        "x-requires-identity-resources": true,
+        "x-recovery": "Explicit own original read with independent scope, current authorization recheck and audit; raw business object is data itself. Do not cache/log or generically retry audited reads.",
+        "x-sensitive-response": true,
+        "x-wire-rules": {
+          "unknown-query": "rejected",
+          "duplicate-query": "rejected",
+          "get-body": "not-explicitly-read"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success200BusinessObject"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401_AUTH_INVALID"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404_REQUEST_REJECTED_RESOURCE_NOT_FOUND"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422_VALIDATION_FAILED"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503_AUTH_UNAVAILABLE_DATA_UNAVAILABLE"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500_INTERNAL_ERROR"
+          }
+        },
+        "parameters": [
+          {
+            "name": "record_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "description": "Canonical lowercase UUID"
+          }
+        ]
+      }
+    },
+    "/api/v1/data-statistics/records": {
+      "get": {
+        "operationId": "readOwnRecordsStatistics",
+        "summary": "readOwnRecordsStatistics",
+        "tags": [
+          "Data"
+        ],
+        "description": "Own single SQL snapshot for UTC [created_from,created_to), span >0 and <=31 days; not current available inventory.",
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-required-scopes": [
+          "data.read"
+        ],
+        "x-principal-constraint": "current-principal-self",
+        "x-feature-gates": [
+          "API_DATA_ENABLED"
+        ],
+        "x-requires-identity-resources": true,
+        "x-recovery": "Own single SQL snapshot for UTC [created_from,created_to), span >0 and <=31 days; not current available inventory.",
+        "x-sensitive-response": false,
+        "x-wire-rules": {
+          "unknown-query": "rejected",
+          "duplicate-query": "rejected",
+          "get-body": "not-explicitly-read"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success200RecordsStatistics"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401_AUTH_INVALID"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404_REQUEST_REJECTED_RESOURCE_NOT_FOUND"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422_VALIDATION_FAILED"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503_AUTH_UNAVAILABLE_DATA_UNAVAILABLE"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500_INTERNAL_ERROR"
+          }
+        },
+        "parameters": [
+          {
+            "name": "created_from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+            },
+            "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          },
+          {
+            "name": "created_to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+            },
+            "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          },
+          {
+            "name": "type_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          },
+          {
+            "name": "owner_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "description": "Omit or current principal; other owner forbidden."
+          }
+        ]
+      }
+    },
+    "/api/v1/data-statistics/claims": {
+      "get": {
+        "operationId": "readOwnClaimsStatistics",
+        "summary": "readOwnClaimsStatistics",
+        "tags": [
+          "Claims"
+        ],
+        "description": "Own single SQL snapshot for UTC [created_from,created_to), span >0 and <=31 days; not current available inventory.",
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-required-scopes": [
+          "data.claim.read"
+        ],
+        "x-principal-constraint": "current-principal-self",
+        "x-feature-gates": [
+          "API_DATA_ENABLED",
+          "API_DATA_CLAIMS_ENABLED"
+        ],
+        "x-requires-identity-resources": true,
+        "x-recovery": "Own single SQL snapshot for UTC [created_from,created_to), span >0 and <=31 days; not current available inventory.",
+        "x-sensitive-response": false,
+        "x-wire-rules": {
+          "unknown-query": "rejected",
+          "duplicate-query": "rejected",
+          "get-body": "not-explicitly-read"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success200ClaimsStatistics"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401_AUTH_INVALID"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404_REQUEST_REJECTED_RESOURCE_NOT_FOUND"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422_VALIDATION_FAILED"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503_AUTH_UNAVAILABLE_DATA_UNAVAILABLE"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500_INTERNAL_ERROR"
+          }
+        },
+        "parameters": [
+          {
+            "name": "created_from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+            },
+            "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          },
+          {
+            "name": "created_to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+            },
+            "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          },
+          {
+            "name": "type_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          }
+        ]
+      }
+    },
+    "/api/v1/data-claims": {
+      "post": {
+        "operationId": "claimDataRecord",
+        "summary": "claimDataRecord",
+        "tags": [
+          "Claims"
+        ],
+        "description": "Persist request_id before sending. New original outcome is 201; exact replay 200; changed type conflicts. allocated/no_candidate permanent. Unknown result: query original request_id, never change identifier to chase or reassign.",
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-required-scopes": [
+          "data.claim"
+        ],
+        "x-principal-constraint": "current-principal-self",
+        "x-feature-gates": [
+          "API_DATA_ENABLED",
+          "API_DATA_CLAIMS_ENABLED"
+        ],
+        "x-requires-identity-resources": true,
+        "x-recovery": "Persist request_id before sending. New original outcome is 201; exact replay 200; changed type conflicts. allocated/no_candidate permanent. Unknown result: query original request_id, never change identifier to chase or reassign.",
+        "x-sensitive-response": false,
+        "x-wire-rules": {
+          "unknown-query": "rejected",
+          "duplicate-query": "rejected",
+          "get-body": "not-applicable"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success200Claim"
+          },
+          "201": {
+            "$ref": "#/components/responses/Success201Claim"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401_AUTH_INVALID"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404_REQUEST_REJECTED_RESOURCE_NOT_FOUND"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422_VALIDATION_FAILED"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503_AUTH_UNAVAILABLE_DATA_UNAVAILABLE"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500_INTERNAL_ERROR"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409_DATA_CLAIM_REQUEST_CONFLICT"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413_PAYLOAD_TOO_LARGE_REQUEST_TOO_LARGE"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415_UNSUPPORTED_MEDIA_TYPE"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimBody"
+              }
+            }
+          }
+        },
+        "x-max-request-bytes": 16384,
+        "x-json-rules": "UTF-8 JSON object; exact Content-Type application/json or application/json; charset=utf-8; duplicate/extra keys, non-finite numbers and coercion rejected."
+      },
+      "get": {
+        "operationId": "listOwnDataClaims",
+        "summary": "listOwnDataClaims",
+        "tags": [
+          "Claims"
+        ],
+        "description": "Own permanent receipts, created_at/id descending; original request_id recovery requires data.claim.read. Empty does not prove non-commit.",
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-required-scopes": [
+          "data.claim.read"
+        ],
+        "x-principal-constraint": "current-principal-self",
+        "x-feature-gates": [
+          "API_DATA_ENABLED",
+          "API_DATA_CLAIMS_ENABLED"
+        ],
+        "x-requires-identity-resources": true,
+        "x-recovery": "Own permanent receipts, created_at/id descending; original request_id recovery requires data.claim.read. Empty does not prove non-commit.",
+        "x-sensitive-response": false,
+        "x-wire-rules": {
+          "unknown-query": "rejected",
+          "duplicate-query": "rejected",
+          "get-body": "not-explicitly-read"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success200ClaimPage"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401_AUTH_INVALID"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404_REQUEST_REJECTED_RESOURCE_NOT_FOUND"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422_VALIDATION_FAILED"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503_AUTH_UNAVAILABLE_DATA_UNAVAILABLE"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500_INTERNAL_ERROR"
+          }
+        },
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999999,
+              "default": 1
+            },
+            "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            },
+            "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          },
+          {
+            "name": "request_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          },
+          {
+            "name": "type_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          }
+        ]
+      }
+    },
+    "/api/v1/data-claims/{claim_id}": {
+      "get": {
+        "operationId": "readOwnDataClaim",
+        "summary": "readOwnDataClaim",
+        "tags": [
+          "Claims"
+        ],
+        "description": "Read current authorized metadata; do not infer absent writes from 404.",
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-required-scopes": [
+          "data.claim.read"
+        ],
+        "x-principal-constraint": "current-principal-self",
+        "x-feature-gates": [
+          "API_DATA_ENABLED",
+          "API_DATA_CLAIMS_ENABLED"
+        ],
+        "x-requires-identity-resources": true,
+        "x-recovery": "Read current authorized metadata; do not infer absent writes from 404.",
+        "x-sensitive-response": false,
+        "x-wire-rules": {
+          "unknown-query": "rejected",
+          "duplicate-query": "rejected",
+          "get-body": "not-explicitly-read"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success200Claim"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401_AUTH_INVALID"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404_REQUEST_REJECTED_RESOURCE_NOT_FOUND"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422_VALIDATION_FAILED"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503_AUTH_UNAVAILABLE_DATA_UNAVAILABLE"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500_INTERNAL_ERROR"
+          }
+        },
+        "parameters": [
+          {
+            "name": "claim_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "description": "Canonical lowercase UUID"
+          }
+        ]
+      }
+    },
+    "/api/v1/data-claims/{claim_id}/payload": {
+      "get": {
+        "operationId": "readOwnDataClaimPayload",
+        "summary": "readOwnDataClaimPayload",
+        "tags": [
+          "Claims"
+        ],
+        "description": "Explicit independently authorized own allocated original with audit; no_candidate has no payload. Data is business object itself; retrieve original allocation only, never reassign after loss.",
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-required-scopes": [
+          "data.claim.payload.read"
+        ],
+        "x-principal-constraint": "current-principal-self",
+        "x-feature-gates": [
+          "API_DATA_ENABLED",
+          "API_DATA_CLAIMS_ENABLED"
+        ],
+        "x-requires-identity-resources": true,
+        "x-recovery": "Explicit independently authorized own allocated original with audit; no_candidate has no payload. Data is business object itself; retrieve original allocation only, never reassign after loss.",
+        "x-sensitive-response": true,
+        "x-wire-rules": {
+          "unknown-query": "rejected",
+          "duplicate-query": "rejected",
+          "get-body": "not-explicitly-read"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success200BusinessObject"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401_AUTH_INVALID"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404_REQUEST_REJECTED_RESOURCE_NOT_FOUND"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422_VALIDATION_FAILED"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503_AUTH_UNAVAILABLE_DATA_UNAVAILABLE"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500_INTERNAL_ERROR"
+          }
+        },
+        "parameters": [
+          {
+            "name": "claim_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "description": "Canonical lowercase UUID"
+          }
+        ]
+      }
+    },
+    "/api/v1/device-heartbeats": {
+      "post": {
+        "operationId": "sendDeviceHeartbeat",
+        "summary": "sendDeviceHeartbeat",
+        "tags": [
+          "Presence"
+        ],
+        "description": "Explicit telemetry for bound device; empty JSON object. Lost response: next scheduled telemetry may be sent. Online/offline display never changes task/data rights or ownership.",
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-required-scopes": [
+          "device.heartbeat"
+        ],
+        "x-principal-constraint": "bound-device-self",
+        "x-feature-gates": [
+          "API_DEVICES_ENABLED",
+          "API_DEVICE_PRESENCE_ENABLED"
+        ],
+        "x-requires-identity-resources": true,
+        "x-recovery": "Explicit telemetry for bound device; empty JSON object. Lost response: next scheduled telemetry may be sent. Online/offline display never changes task/data rights or ownership.",
+        "x-sensitive-response": false,
+        "x-wire-rules": {
+          "unknown-query": "rejected",
+          "duplicate-query": "rejected",
+          "get-body": "not-applicable"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success200Heartbeat"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401_AUTH_INVALID"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404_REQUEST_REJECTED_RESOURCE_NOT_FOUND"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422_VALIDATION_FAILED"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503_AUTH_UNAVAILABLE"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500_INTERNAL_ERROR"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413_PAYLOAD_TOO_LARGE_REQUEST_TOO_LARGE"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415_UNSUPPORTED_MEDIA_TYPE"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyBody"
+              }
+            }
+          }
+        },
+        "x-max-request-bytes": 16384,
+        "x-json-rules": "UTF-8 JSON object; exact Content-Type application/json or application/json; charset=utf-8; duplicate/extra keys, non-finite numbers and coercion rejected."
+      }
+    },
+    "/api/v1/device-tasks": {
+      "get": {
+        "operationId": "listOwnDeviceTasks",
+        "summary": "listOwnDeviceTasks",
+        "tags": [
+          "Tasks"
+        ],
+        "description": "Bound device own tasks; machine device_id query is forbidden even if equal to self. Stable created_at/id descending pagination; observations do not authorize re-execution.",
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-required-scopes": [
+          "task.read"
+        ],
+        "x-principal-constraint": "bound-device-self",
+        "x-feature-gates": [
+          "API_DEVICES_ENABLED",
+          "API_DEVICE_TASKS_ENABLED"
+        ],
+        "x-requires-identity-resources": true,
+        "x-recovery": "Bound device own tasks; machine device_id query is forbidden even if equal to self. Stable created_at/id descending pagination; observations do not authorize re-execution.",
+        "x-sensitive-response": false,
+        "x-wire-rules": {
+          "unknown-query": "rejected",
+          "duplicate-query": "rejected",
+          "get-body": "rejected-if-nonempty"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success200TaskPage"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401_AUTH_INVALID"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404_REQUEST_REJECTED_TASK_NOT_FOUND"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422_TASK_INVALID_REQUEST"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503_TASK_UNAVAILABLE"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500_INTERNAL_ERROR"
+          }
+        },
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999999,
+              "default": 1
+            },
+            "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            },
+            "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "queued",
+                "delivered",
+                "running",
+                "succeeded",
+                "failed",
+                "cancelled",
+                "reconciled"
+              ]
+            },
+            "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          }
+        ]
+      }
+    },
+    "/api/v1/device-tasks/{task_id}": {
+      "get": {
+        "operationId": "readOwnDeviceTask",
+        "summary": "readOwnDeviceTask",
+        "tags": [
+          "Tasks"
+        ],
+        "description": "Read current authorized metadata; do not infer absent writes from 404.",
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-required-scopes": [
+          "task.read"
+        ],
+        "x-principal-constraint": "bound-device-self",
+        "x-feature-gates": [
+          "API_DEVICES_ENABLED",
+          "API_DEVICE_TASKS_ENABLED"
+        ],
+        "x-requires-identity-resources": true,
+        "x-recovery": "Read current authorized metadata; do not infer absent writes from 404.",
+        "x-sensitive-response": false,
+        "x-wire-rules": {
+          "unknown-query": "rejected",
+          "duplicate-query": "rejected",
+          "get-body": "rejected-if-nonempty"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success200Task"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401_AUTH_INVALID"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404_REQUEST_REJECTED_TASK_NOT_FOUND"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422_TASK_INVALID_REQUEST"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503_TASK_UNAVAILABLE"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500_INTERNAL_ERROR"
+          }
+        },
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "description": "Canonical lowercase UUIDv4"
+          }
+        ]
+      }
+    },
+    "/api/v1/device-tasks/{task_id}/payload": {
+      "get": {
+        "operationId": "readOwnDeviceTaskPayload",
+        "summary": "readOwnDeviceTaskPayload",
+        "tags": [
+          "Tasks"
+        ],
+        "description": "Explicit audited sensitive payload, both task scopes required. Envelope data has task_id/kind/payload. No generic cache/log/retry; current authorization and facts rechecked.",
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-required-scopes": [
+          "task.read",
+          "task.payload.read"
+        ],
+        "x-principal-constraint": "bound-device-self",
+        "x-feature-gates": [
+          "API_DEVICES_ENABLED",
+          "API_DEVICE_TASKS_ENABLED"
+        ],
+        "x-requires-identity-resources": true,
+        "x-recovery": "Explicit audited sensitive payload, both task scopes required. Envelope data has task_id/kind/payload. No generic cache/log/retry; current authorization and facts rechecked.",
+        "x-sensitive-response": true,
+        "x-wire-rules": {
+          "unknown-query": "rejected",
+          "duplicate-query": "rejected",
+          "get-body": "rejected-if-nonempty"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success200TaskPayload"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401_AUTH_INVALID"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404_REQUEST_REJECTED_TASK_NOT_FOUND"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422_TASK_INVALID_REQUEST"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503_TASK_UNAVAILABLE"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500_INTERNAL_ERROR"
+          }
+        },
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "description": "Canonical lowercase UUIDv4"
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "input",
+                "result"
+              ]
+            },
+            "description": "input after delivery; result if present. reconciliation is forbidden to machines (403), unknown kind is invalid."
+          }
+        ]
+      }
+    },
+    "/api/v1/device-task-pulls": {
+      "post": {
+        "operationId": "pullOwnDeviceTask",
+        "summary": "pullOwnDeviceTask",
+        "tags": [
+          "Tasks"
+        ],
+        "description": "Persist pull_id before request. First receipt 201, original replay 200. One in-flight per device across tokens. Unknown: GET original pull_id; no_task receipt permanent, no automatic resend or reassignment.",
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-required-scopes": [
+          "task.read",
+          "task.pull"
+        ],
+        "x-principal-constraint": "bound-device-self",
+        "x-feature-gates": [
+          "API_DEVICES_ENABLED",
+          "API_DEVICE_TASKS_ENABLED"
+        ],
+        "x-requires-identity-resources": true,
+        "x-recovery": "Persist pull_id before request. First receipt 201, original replay 200. One in-flight per device across tokens. Unknown: GET original pull_id; no_task receipt permanent, no automatic resend or reassignment.",
+        "x-sensitive-response": false,
+        "x-wire-rules": {
+          "unknown-query": "rejected",
+          "duplicate-query": "rejected",
+          "get-body": "not-applicable"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success200Pull"
+          },
+          "201": {
+            "$ref": "#/components/responses/Success201Pull"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401_AUTH_INVALID"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404_REQUEST_REJECTED_TASK_NOT_FOUND"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422_TASK_INVALID_REQUEST"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503_TASK_UNAVAILABLE"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500_INTERNAL_ERROR"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413_PAYLOAD_TOO_LARGE_REQUEST_TOO_LARGE"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415_UNSUPPORTED_MEDIA_TYPE"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PullTask"
+              }
+            }
+          }
+        },
+        "x-max-request-bytes": 16384,
+        "x-json-rules": "UTF-8 JSON object; exact Content-Type application/json or application/json; charset=utf-8; duplicate/extra keys, non-finite numbers and coercion rejected.",
+        "x-max-canonical-payload-bytes": 8192
+      }
+    },
+    "/api/v1/device-task-pulls/{pull_id}": {
+      "get": {
+        "operationId": "readOwnDeviceTaskPull",
+        "summary": "readOwnDeviceTaskPull",
+        "tags": [
+          "Tasks"
+        ],
+        "description": "Read original permanent pull receipt for current bound device; 404 does not establish non-commit. Does not create or allocate.",
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-required-scopes": [
+          "task.read"
+        ],
+        "x-principal-constraint": "bound-device-self",
+        "x-feature-gates": [
+          "API_DEVICES_ENABLED",
+          "API_DEVICE_TASKS_ENABLED"
+        ],
+        "x-requires-identity-resources": true,
+        "x-recovery": "Read original permanent pull receipt for current bound device; 404 does not establish non-commit. Does not create or allocate.",
+        "x-sensitive-response": false,
+        "x-wire-rules": {
+          "unknown-query": "rejected",
+          "duplicate-query": "rejected",
+          "get-body": "rejected-if-nonempty"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success200Pull"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401_AUTH_INVALID"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404_REQUEST_REJECTED_TASK_NOT_FOUND"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422_TASK_INVALID_REQUEST"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503_TASK_UNAVAILABLE"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500_INTERNAL_ERROR"
+          }
+        },
+        "parameters": [
+          {
+            "name": "pull_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "description": "Canonical lowercase UUIDv4"
+          }
+        ]
+      }
+    },
+    "/api/v1/device-tasks/{task_id}/starts": {
+      "post": {
+        "operationId": "startOwnDeviceTask",
+        "summary": "startOwnDeviceTask",
+        "tags": [
+          "Tasks"
+        ],
+        "description": "Use original delivery_id, durably saved instance_id and expected_revision. Exact instance replay is checked by existing rules; response loss requires read-only reconciliation. running does not prove external action did not execute; never automatically re-execute.",
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-required-scopes": [
+          "task.read",
+          "task.execute"
+        ],
+        "x-principal-constraint": "bound-device-self",
+        "x-feature-gates": [
+          "API_DEVICES_ENABLED",
+          "API_DEVICE_TASKS_ENABLED"
+        ],
+        "x-requires-identity-resources": true,
+        "x-recovery": "Use original delivery_id, durably saved instance_id and expected_revision. Exact instance replay is checked by existing rules; response loss requires read-only reconciliation. running does not prove external action did not execute; never automatically re-execute.",
+        "x-sensitive-response": false,
+        "x-wire-rules": {
+          "unknown-query": "rejected",
+          "duplicate-query": "rejected",
+          "get-body": "not-applicable"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success200Task"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401_AUTH_INVALID"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404_REQUEST_REJECTED_TASK_NOT_FOUND"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422_TASK_INVALID_REQUEST"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503_TASK_UNAVAILABLE"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500_INTERNAL_ERROR"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409_TASK_REVISION_CONFLICT_TASK_REVISION_EXHAUSTED_TASK_STATE_CONFLICT_TASK_INSTANCE_CONFLICT_TASK_REPORT_CONFLICT"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413_PAYLOAD_TOO_LARGE_REQUEST_TOO_LARGE"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415_UNSUPPORTED_MEDIA_TYPE"
+          }
+        },
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "description": "Canonical lowercase UUIDv4"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartTask"
+              }
+            }
+          }
+        },
+        "x-max-request-bytes": 16384,
+        "x-json-rules": "UTF-8 JSON object; exact Content-Type application/json or application/json; charset=utf-8; duplicate/extra keys, non-finite numbers and coercion rejected.",
+        "x-max-canonical-payload-bytes": 8192
+      }
+    },
+    "/api/v1/device-tasks/{task_id}/reports": {
+      "post": {
+        "operationId": "reportOwnDeviceTask",
+        "summary": "reportOwnDeviceTask",
+        "tags": [
+          "Tasks"
+        ],
+        "description": "Durably retain original IDs and exact result. Report immutable; exact evidence replay subject to existing checks. Late/unknown results preserve in-flight slot for human review. No automatic re-execution or overwrite.",
+        "security": [
+          {
+            "ApiToken": []
+          }
+        ],
+        "x-required-scopes": [
+          "task.read",
+          "task.execute"
+        ],
+        "x-principal-constraint": "bound-device-self",
+        "x-feature-gates": [
+          "API_DEVICES_ENABLED",
+          "API_DEVICE_TASKS_ENABLED"
+        ],
+        "x-requires-identity-resources": true,
+        "x-recovery": "Durably retain original IDs and exact result. Report immutable; exact evidence replay subject to existing checks. Late/unknown results preserve in-flight slot for human review. No automatic re-execution or overwrite.",
+        "x-sensitive-response": false,
+        "x-wire-rules": {
+          "unknown-query": "rejected",
+          "duplicate-query": "rejected",
+          "get-body": "not-applicable"
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Success200Task"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401_AUTH_INVALID"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404_REQUEST_REJECTED_TASK_NOT_FOUND"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error422_TASK_INVALID_REQUEST"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429_RATE_LIMITED"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503_TASK_UNAVAILABLE"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500_INTERNAL_ERROR"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409_TASK_REVISION_CONFLICT_TASK_REVISION_EXHAUSTED_TASK_STATE_CONFLICT_TASK_INSTANCE_CONFLICT_TASK_REPORT_CONFLICT"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413_PAYLOAD_TOO_LARGE_REQUEST_TOO_LARGE"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415_UNSUPPORTED_MEDIA_TYPE"
+          }
+        },
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "description": "Canonical lowercase UUIDv4"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportTask"
+              }
+            }
+          }
+        },
+        "x-max-request-bytes": 16384,
+        "x-json-rules": "UTF-8 JSON object; exact Content-Type application/json or application/json; charset=utf-8; duplicate/extra keys, non-finite numbers and coercion rejected.",
+        "x-max-canonical-payload-bytes": 8192
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ApiToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "apt1",
+        "description": "Existing opaque API Token, not JWT. Provisioned by authorized human; SHA-256 digest verification, default 30 days, allowed 1–90. No refresh/self-issue. Current user authority intersect token scopes and machine allowance; device operations require bound device. 120/minute/token with burst capacity20/refill2 per second; Redis unavailable denies. Never put credentials in query, logs or contract."
+      }
+    },
+    "schemas": {
+      "JsonValue": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JsonValue"
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            }
+          }
+        ],
+        "description": "Finite JSON, valid UTF-8, no NUL; maximum depth 20 / 10000 nodes; integer magnitude <= 2^53-1 including integral float. Server applies these semantic checks."
+      },
+      "BusinessObject": {
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/components/schemas/JsonValue"
+        },
+        "description": "Sensitive business JSON, not fixed metadata. Existing type rules and bounded canonicalization remain authoritative."
+      },
+      "Projection": {
+        "type": "object",
+        "additionalProperties": {
+          "$ref": "#/components/schemas/JsonValue"
+        },
+        "description": "Only explicitly configured low-sensitivity projection; no automatic original disclosure."
+      },
+      "FieldRule": {
+        "type": "object",
+        "properties": {
+          "pointer": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "null",
+                "boolean",
+                "number",
+                "string",
+                "array",
+                "object"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 6,
+            "uniqueItems": true
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "min_length": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65536
+          },
+          "max_length": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65536
+          }
+        },
+        "required": [
+          "pointer",
+          "kinds",
+          "required",
+          "min_length",
+          "max_length"
+        ],
+        "additionalProperties": false
+      },
+      "ProjectionRule": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "pointer": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "low_sensitivity": {
+            "const": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "pointer",
+          "low_sensitivity"
+        ],
+        "additionalProperties": false
+      },
+      "TypeDefinition": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "fields",
+              "content"
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "type"
+            ]
+          },
+          "canonical_version": {
+            "type": "string",
+            "enum": [
+              "jcs-1"
+            ]
+          },
+          "pointers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "maxItems": 8,
+            "uniqueItems": true
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldRule"
+            },
+            "maxItems": 32
+          },
+          "projections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectionRule"
+            },
+            "maxItems": 8
+          }
+        },
+        "required": [
+          "mode",
+          "scope",
+          "canonical_version",
+          "pointers",
+          "fields",
+          "projections"
+        ],
+        "additionalProperties": false,
+        "description": "Read-only encoded policy: fields mode has 1–8 pointers; content mode none. JSON Pointer semantics, unique codes/paths and dependent bounds are enforced by domain rules."
+      },
+      "DataType": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "code": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9_-]{2,63}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "active",
+              "paused"
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "definition": {
+            "$ref": "#/components/schemas/TypeDefinition"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+          },
+          "frozen_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "status",
+          "revision",
+          "definition",
+          "created_at",
+          "updated_at",
+          "frozen_at"
+        ],
+        "additionalProperties": false
+      },
+      "Record": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "type_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "owner_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "submission_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+          },
+          "projection": {
+            "$ref": "#/components/schemas/Projection"
+          }
+        },
+        "required": [
+          "id",
+          "type_id",
+          "owner_id",
+          "submission_id",
+          "created_at",
+          "projection"
+        ],
+        "additionalProperties": false
+      },
+      "Claim": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "type_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "allocated",
+              "no_candidate"
+            ]
+          },
+          "record_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+          }
+        },
+        "required": [
+          "id",
+          "request_id",
+          "type_id",
+          "outcome",
+          "record_id",
+          "created_at"
+        ],
+        "additionalProperties": false,
+        "description": "allocated has record_id; no_candidate has null. Both outcomes are permanent for the original subject/request_id."
+      },
+      "SubmitRecord": {
+        "type": "object",
+        "properties": {
+          "type_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "submission_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/BusinessObject"
+          }
+        },
+        "required": [
+          "type_id",
+          "submission_id",
+          "payload"
+        ],
+        "additionalProperties": false
+      },
+      "ClaimBody": {
+        "type": "object",
+        "properties": {
+          "type_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          }
+        },
+        "required": [
+          "type_id",
+          "request_id"
+        ],
+        "additionalProperties": false
+      },
+      "EmptyBody": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "Heartbeat": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "last_heartbeat_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+          },
+          "heartbeat_interval_seconds": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 600
+          },
+          "offline_after_seconds": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 3600
+          }
+        },
+        "required": [
+          "device_id",
+          "last_heartbeat_at",
+          "heartbeat_interval_seconds",
+          "offline_after_seconds"
+        ],
+        "additionalProperties": false,
+        "description": "Explicit telemetry only; defaults 60/180 seconds, deployment configuration bounds and interval relationship apply. Does not change authorization or task ownership."
+      },
+      "Profile": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "principal_type": {
+            "type": "string",
+            "enum": [
+              "human",
+              "machine"
+            ]
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "super_admin",
+              "admin",
+              "user",
+              "api_user"
+            ]
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ranges": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "must_change_password": {
+            "type": "boolean",
+            "const": false
+          }
+        },
+        "required": [
+          "id",
+          "principal_type",
+          "role",
+          "actions",
+          "ranges",
+          "must_change_password"
+        ],
+        "additionalProperties": false,
+        "description": "Effective actions/ranges depend on current authority and feature gates; profile.read is optional for other machine operations."
+      },
+      "Task": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "device_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "created_by": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "task_type": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{2,63}$"
+          },
+          "task_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "minimum": 30,
+            "maximum": 86400
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "delivered",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "reconciled"
+            ]
+          },
+          "delivery_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "instance_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "report_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reconciled_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "delivered_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reported_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "terminal_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "report_outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "succeeded",
+                  "failed",
+                  "rejected"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "confirmed_success",
+                  "confirmed_failure",
+                  "stopped_unknown"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "has_result": {
+            "type": "boolean"
+          },
+          "has_reconciliation": {
+            "type": "boolean"
+          },
+          "deadline_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observation": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "in_progress",
+              "result_unknown",
+              "terminal"
+            ]
+          },
+          "observation_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "clock_anomaly",
+                  "device_disabled",
+                  "identity_changed",
+                  "deadline_exceeded",
+                  "review_required"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requires_manual_review": {
+            "type": "boolean"
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+          }
+        },
+        "required": [
+          "id",
+          "device_id",
+          "created_by",
+          "task_type",
+          "task_version",
+          "timeout_seconds",
+          "created_at",
+          "updated_at",
+          "revision",
+          "status",
+          "delivery_id",
+          "instance_id",
+          "report_id",
+          "reconciled_by",
+          "delivered_at",
+          "started_at",
+          "reported_at",
+          "terminal_at",
+          "report_outcome",
+          "resolution",
+          "has_result",
+          "has_reconciliation",
+          "deadline_at",
+          "observation",
+          "observation_reason",
+          "requires_manual_review",
+          "checked_at"
+        ],
+        "additionalProperties": false,
+        "description": "Metadata only. result_unknown preserves device ownership and in-flight slot. Neither running nor a platform response proves external execution."
+      },
+      "Pull": {
+        "type": "object",
+        "properties": {
+          "pull_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "delivered",
+              "existing",
+              "review_required",
+              "no_task"
+            ]
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "delivery_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+          }
+        },
+        "required": [
+          "pull_id",
+          "outcome",
+          "task_id",
+          "delivery_id",
+          "created_at"
+        ],
+        "additionalProperties": false,
+        "description": "Permanent original pull receipt; no_task has null task/delivery. Other outcomes retain original device assignment."
+      },
+      "PullTask": {
+        "type": "object",
+        "properties": {
+          "pull_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          }
+        },
+        "required": [
+          "pull_id"
+        ],
+        "additionalProperties": false
+      },
+      "StartTask": {
+        "type": "object",
+        "properties": {
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "delivery_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "instance_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          }
+        },
+        "required": [
+          "expected_revision",
+          "delivery_id",
+          "instance_id"
+        ],
+        "additionalProperties": false
+      },
+      "ReportTask": {
+        "type": "object",
+        "properties": {
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "delivery_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "instance_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "report_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "succeeded",
+              "failed",
+              "rejected"
+            ]
+          },
+          "result": {
+            "$ref": "#/components/schemas/BusinessObject"
+          }
+        },
+        "required": [
+          "expected_revision",
+          "delivery_id",
+          "instance_id",
+          "report_id",
+          "outcome",
+          "result"
+        ],
+        "additionalProperties": false,
+        "description": "instance_id must be null iff outcome=rejected. Other outcomes require the original instance. Canonical result <=8192 bytes; report evidence immutable, late reports can remain unknown."
+      },
+      "TaskPayload": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "input",
+              "result"
+            ]
+          },
+          "payload": {
+            "$ref": "#/components/schemas/BusinessObject"
+          }
+        },
+        "required": [
+          "task_id",
+          "kind",
+          "payload"
+        ],
+        "additionalProperties": false,
+        "description": "Sensitive audited original, not cacheable metadata. reconciliation is denied to machine principals."
+      },
+      "RecordsStatistics": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "self"
+            ]
+          },
+          "created_from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+          },
+          "created_to": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+          },
+          "counts": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "total"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "scope",
+          "created_from",
+          "created_to",
+          "as_of",
+          "counts"
+        ],
+        "additionalProperties": false,
+        "description": "UTC half-open window >0 and <=31 days; single SQL snapshot, not available inventory. Claim total = allocated + no_candidate."
+      },
+      "ClaimsStatistics": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "self"
+            ]
+          },
+          "created_from": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+          },
+          "created_to": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
+          },
+          "counts": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "allocated": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "no_candidate": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "total",
+              "allocated",
+              "no_candidate"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "scope",
+          "created_from",
+          "created_to",
+          "as_of",
+          "counts"
+        ],
+        "additionalProperties": false,
+        "description": "UTC half-open window >0 and <=31 days; single SQL snapshot, not available inventory. Claim total = allocated + no_candidate."
+      },
+      "DataTypePage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DataType"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999999
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "additionalProperties": false
+      },
+      "RecordPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Record"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999999
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "additionalProperties": false
+      },
+      "ClaimPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Claim"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999999
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "additionalProperties": false
+      },
+      "TaskPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Task"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999999
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "responses": {
+      "Success200Profile": {
+        "description": "Current authorized result or exact original receipt",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 200
+                },
+                "message": {
+                  "type": "string",
+                  "const": "success"
+                },
+                "data": {
+                  "$ref": "#/components/schemas/Profile"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Error401_AUTH_INVALID": {
+        "description": "Known rejection; inspect data.error_code. Disabled routes return REQUEST_REJECTED.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          },
+          "WWW-Authenticate": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "Bearer"
+            },
+            "description": "Authentication challenge"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 401
+                },
+                "message": {
+                  "type": "string",
+                  "const": "Request rejected"
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "error_code": {
+                      "type": "string",
+                      "enum": [
+                        "AUTH_INVALID"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error_code"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Error403_AUTH_FORBIDDEN_AUTH_PASSWORD_CHANGE_REQUIRED": {
+        "description": "Known rejection; inspect data.error_code. Disabled routes return REQUEST_REJECTED.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 403
+                },
+                "message": {
+                  "type": "string",
+                  "const": "Request rejected"
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "error_code": {
+                      "type": "string",
+                      "enum": [
+                        "AUTH_FORBIDDEN",
+                        "AUTH_PASSWORD_CHANGE_REQUIRED"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error_code"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Error404_REQUEST_REJECTED_RESOURCE_NOT_FOUND": {
+        "description": "Known rejection; inspect data.error_code. Disabled routes return REQUEST_REJECTED.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 404
+                },
+                "message": {
+                  "type": "string",
+                  "const": "Request rejected"
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "error_code": {
+                      "type": "string",
+                      "enum": [
+                        "REQUEST_REJECTED",
+                        "RESOURCE_NOT_FOUND"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error_code"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Error422_VALIDATION_FAILED": {
+        "description": "Known rejection; inspect data.error_code. Disabled routes return REQUEST_REJECTED.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 422
+                },
+                "message": {
+                  "type": "string",
+                  "const": "Request rejected"
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "error_code": {
+                      "type": "string",
+                      "enum": [
+                        "VALIDATION_FAILED"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error_code"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Error429_RATE_LIMITED": {
+        "description": "Known rejection; inspect data.error_code. Disabled routes return REQUEST_REJECTED.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          },
+          "Retry-After": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "900"
+            },
+            "description": "Conservative seconds; not automatic POST retry permission."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 429
+                },
+                "message": {
+                  "type": "string",
+                  "const": "Request rejected"
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "error_code": {
+                      "type": "string",
+                      "enum": [
+                        "RATE_LIMITED"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error_code"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Error503_AUTH_UNAVAILABLE": {
+        "description": "Known rejection; inspect data.error_code. Disabled routes return REQUEST_REJECTED.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 503
+                },
+                "message": {
+                  "type": "string",
+                  "const": "Request rejected"
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "error_code": {
+                      "type": "string",
+                      "enum": [
+                        "AUTH_UNAVAILABLE"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error_code"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Error500_INTERNAL_ERROR": {
+        "description": "Known rejection; inspect data.error_code. Disabled routes return REQUEST_REJECTED.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 500
+                },
+                "message": {
+                  "type": "string",
+                  "const": "Internal server error"
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "error_code": {
+                      "type": "string",
+                      "enum": [
+                        "INTERNAL_ERROR"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error_code"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Success200DataTypePage": {
+        "description": "Current authorized result or exact original receipt",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 200
+                },
+                "message": {
+                  "type": "string",
+                  "const": "success"
+                },
+                "data": {
+                  "$ref": "#/components/schemas/DataTypePage"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Error503_AUTH_UNAVAILABLE_DATA_UNAVAILABLE": {
+        "description": "Known rejection; inspect data.error_code. Disabled routes return REQUEST_REJECTED.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 503
+                },
+                "message": {
+                  "type": "string",
+                  "const": "Request rejected"
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "error_code": {
+                      "type": "string",
+                      "enum": [
+                        "AUTH_UNAVAILABLE",
+                        "DATA_UNAVAILABLE"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error_code"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Success200DataType": {
+        "description": "Current authorized result or exact original receipt",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 200
+                },
+                "message": {
+                  "type": "string",
+                  "const": "success"
+                },
+                "data": {
+                  "$ref": "#/components/schemas/DataType"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Success201Record": {
+        "description": "Created original receipt",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 201
+                },
+                "message": {
+                  "type": "string",
+                  "const": "success"
+                },
+                "data": {
+                  "$ref": "#/components/schemas/Record"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Error409_DATA_DUPLICATE_DATA_SUBMISSION_CONFLICT_DATA_TYPE_NOT_ACTIVE_DATA_POLICY_CHANGED": {
+        "description": "Known rejection; inspect data.error_code. Disabled routes return REQUEST_REJECTED.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 409
+                },
+                "message": {
+                  "type": "string",
+                  "const": "Request rejected"
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "error_code": {
+                      "type": "string",
+                      "enum": [
+                        "DATA_DUPLICATE",
+                        "DATA_SUBMISSION_CONFLICT",
+                        "DATA_TYPE_NOT_ACTIVE",
+                        "DATA_POLICY_CHANGED"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error_code"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Error413_PAYLOAD_TOO_LARGE_REQUEST_TOO_LARGE": {
+        "description": "Known rejection; inspect data.error_code. Disabled routes return REQUEST_REJECTED.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 413
+                },
+                "message": {
+                  "type": "string",
+                  "const": "Request rejected"
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "error_code": {
+                      "type": "string",
+                      "enum": [
+                        "PAYLOAD_TOO_LARGE",
+                        "REQUEST_TOO_LARGE"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error_code"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Error415_UNSUPPORTED_MEDIA_TYPE": {
+        "description": "Known rejection; inspect data.error_code. Disabled routes return REQUEST_REJECTED.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 415
+                },
+                "message": {
+                  "type": "string",
+                  "const": "Request rejected"
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "error_code": {
+                      "type": "string",
+                      "enum": [
+                        "UNSUPPORTED_MEDIA_TYPE"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error_code"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Success200RecordPage": {
+        "description": "Current authorized result or exact original receipt",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 200
+                },
+                "message": {
+                  "type": "string",
+                  "const": "success"
+                },
+                "data": {
+                  "$ref": "#/components/schemas/RecordPage"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Success200Record": {
+        "description": "Current authorized result or exact original receipt",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 200
+                },
+                "message": {
+                  "type": "string",
+                  "const": "success"
+                },
+                "data": {
+                  "$ref": "#/components/schemas/Record"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Success200BusinessObject": {
+        "description": "Current authorized result or exact original receipt",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 200
+                },
+                "message": {
+                  "type": "string",
+                  "const": "success"
+                },
+                "data": {
+                  "$ref": "#/components/schemas/BusinessObject"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Success200RecordsStatistics": {
+        "description": "Current authorized result or exact original receipt",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 200
+                },
+                "message": {
+                  "type": "string",
+                  "const": "success"
+                },
+                "data": {
+                  "$ref": "#/components/schemas/RecordsStatistics"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Success200ClaimsStatistics": {
+        "description": "Current authorized result or exact original receipt",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 200
+                },
+                "message": {
+                  "type": "string",
+                  "const": "success"
+                },
+                "data": {
+                  "$ref": "#/components/schemas/ClaimsStatistics"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Success200Claim": {
+        "description": "Current authorized result or exact original receipt",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 200
+                },
+                "message": {
+                  "type": "string",
+                  "const": "success"
+                },
+                "data": {
+                  "$ref": "#/components/schemas/Claim"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Success201Claim": {
+        "description": "Created original receipt",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 201
+                },
+                "message": {
+                  "type": "string",
+                  "const": "success"
+                },
+                "data": {
+                  "$ref": "#/components/schemas/Claim"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Error409_DATA_CLAIM_REQUEST_CONFLICT": {
+        "description": "Known rejection; inspect data.error_code. Disabled routes return REQUEST_REJECTED.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 409
+                },
+                "message": {
+                  "type": "string",
+                  "const": "Request rejected"
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "error_code": {
+                      "type": "string",
+                      "enum": [
+                        "DATA_CLAIM_REQUEST_CONFLICT"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error_code"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Success200ClaimPage": {
+        "description": "Current authorized result or exact original receipt",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 200
+                },
+                "message": {
+                  "type": "string",
+                  "const": "success"
+                },
+                "data": {
+                  "$ref": "#/components/schemas/ClaimPage"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Success200Heartbeat": {
+        "description": "Current authorized result or exact original receipt",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 200
+                },
+                "message": {
+                  "type": "string",
+                  "const": "success"
+                },
+                "data": {
+                  "$ref": "#/components/schemas/Heartbeat"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Success200TaskPage": {
+        "description": "Current authorized result or exact original receipt",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 200
+                },
+                "message": {
+                  "type": "string",
+                  "const": "success"
+                },
+                "data": {
+                  "$ref": "#/components/schemas/TaskPage"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Error404_REQUEST_REJECTED_TASK_NOT_FOUND": {
+        "description": "Known rejection; inspect data.error_code. Disabled routes return REQUEST_REJECTED.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 404
+                },
+                "message": {
+                  "type": "string",
+                  "const": "Request rejected"
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "error_code": {
+                      "type": "string",
+                      "enum": [
+                        "REQUEST_REJECTED",
+                        "TASK_NOT_FOUND"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error_code"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Error422_TASK_INVALID_REQUEST": {
+        "description": "Known rejection; inspect data.error_code. Disabled routes return REQUEST_REJECTED.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 422
+                },
+                "message": {
+                  "type": "string",
+                  "const": "Request rejected"
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "error_code": {
+                      "type": "string",
+                      "enum": [
+                        "TASK_INVALID_REQUEST"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error_code"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Error503_TASK_UNAVAILABLE": {
+        "description": "Known rejection; inspect data.error_code. Disabled routes return REQUEST_REJECTED.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 503
+                },
+                "message": {
+                  "type": "string",
+                  "const": "Request rejected"
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "error_code": {
+                      "type": "string",
+                      "enum": [
+                        "TASK_UNAVAILABLE"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error_code"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Success200Task": {
+        "description": "Current authorized result or exact original receipt",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 200
+                },
+                "message": {
+                  "type": "string",
+                  "const": "success"
+                },
+                "data": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Success200TaskPayload": {
+        "description": "Current authorized result or exact original receipt",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 200
+                },
+                "message": {
+                  "type": "string",
+                  "const": "success"
+                },
+                "data": {
+                  "$ref": "#/components/schemas/TaskPayload"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Success200Pull": {
+        "description": "Current authorized result or exact original receipt",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 200
+                },
+                "message": {
+                  "type": "string",
+                  "const": "success"
+                },
+                "data": {
+                  "$ref": "#/components/schemas/Pull"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Success201Pull": {
+        "description": "Created original receipt",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 201
+                },
+                "message": {
+                  "type": "string",
+                  "const": "success"
+                },
+                "data": {
+                  "$ref": "#/components/schemas/Pull"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "Error409_TASK_REVISION_CONFLICT_TASK_REVISION_EXHAUSTED_TASK_STATE_CONFLICT_TASK_INSTANCE_CONFLICT_TASK_REPORT_CONFLICT": {
+        "description": "Known rejection; inspect data.error_code. Disabled routes return REQUEST_REJECTED.",
+        "headers": {
+          "Cache-Control": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            },
+            "description": "No caching, including errors."
+          },
+          "X-Request-ID": {
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            },
+            "description": "Server-generated correlation identifier, not an idempotency key. Proxy-generated rejection may omit this header."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "integer",
+                  "const": 409
+                },
+                "message": {
+                  "type": "string",
+                  "const": "Request rejected"
+                },
+                "data": {
+                  "type": "object",
+                  "properties": {
+                    "error_code": {
+                      "type": "string",
+                      "enum": [
+                        "TASK_REVISION_CONFLICT",
+                        "TASK_REVISION_EXHAUSTED",
+                        "TASK_STATE_CONFLICT",
+                        "TASK_INSTANCE_CONFLICT",
+                        "TASK_REPORT_CONFLICT"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error_code"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "data"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      }
+    }
+  }
+}
