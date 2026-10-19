@@ -188,6 +188,64 @@ it('requires confirmation, clears it on changes and never issues a credential du
   expect(calls.some((c) => c.url?.includes('/tokens'))).toBe(false);
 });
 
+it('announces pending creation and read-only recovery without claiming success or resending', async () => {
+  const { handlers, user, calls } = fixture();
+  let rejectWrite!: (error: Error) => void;
+  handlers.set(
+    'post /devices',
+    () =>
+      new Promise<Reply>((_done, reject) => {
+        rejectWrite = reject;
+      }),
+  );
+  await fillCreate(user);
+  await user.click(
+    screen.getByLabelText('我确认创建独立设备主体，之后单独签发凭据'),
+  );
+  await user.click(screen.getByRole('button', { name: '确认创建设备' }));
+  await screen.findByText(
+    '正在创建设备，请勿重复提交；返回结果前尚不能确认创建成功。',
+  );
+  expect(screen.queryByRole('heading', { name: '设备已创建' })).toBeNull();
+  expect(
+    (screen.getByRole('button', { name: '确认创建设备' }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+  await user.click(screen.getByRole('button', { name: '确认创建设备' }));
+  await act(async () => rejectWrite(new ApiError(0, 'NETWORK_UNAVAILABLE')));
+  await screen.findByRole('heading', { name: '设备创建结果尚未确认' });
+  expect(
+    screen.queryByText(
+      '正在创建设备，请勿重复提交；返回结果前尚不能确认创建成功。',
+    ),
+  ).toBeNull();
+  let finishRead!: (reply: Reply) => void;
+  handlers.set(
+    'get /devices',
+    () =>
+      new Promise<Reply>((done) => {
+        finishRead = done;
+      }),
+  );
+  await user.click(screen.getByRole('button', { name: '按原代码核对' }));
+  await screen.findByText('正在按原代码只读核对，请稍候。');
+  expect(
+    (screen.getByRole('button', { name: '按原代码核对' }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
+  await act(async () =>
+    finishRead(ok({ items: [], total: 0, page: 1, page_size: 20 })),
+  );
+  await screen.findByText(
+    '暂未查到原代码；请求仍可能提交，请稍后继续只读核对。',
+  );
+  expect(screen.queryByText('正在按原代码只读核对，请稍候。')).toBeNull();
+  expect(screen.queryByRole('button', { name: '确认创建设备' })).toBeNull();
+  expect(
+    calls.filter((c) => c.method === 'post' && c.url === '/devices'),
+  ).toHaveLength(1);
+});
+
 it('keeps unknown creation read-only including an empty or foreign candidate result', async () => {
   const { handlers, user, calls } = fixture();
   handlers.set('post /devices', () => {
@@ -391,8 +449,15 @@ it('keeps a successful status change locked until current metadata is independen
   const { handlers, user, calls } = fixture(profile, `/devices/${key}`);
   await screen.findByRole('heading', { name: device.name });
   const next = { ...device, status: 'disabled', revision: 2 };
+  let finishWrite!: (v: Reply) => void;
   let resolve!: (v: Reply) => void;
-  handlers.set(`put /devices/${key}/status`, () => ok(next));
+  handlers.set(
+    `put /devices/${key}/status`,
+    () =>
+      new Promise<Reply>((done) => {
+        finishWrite = done;
+      }),
+  );
   handlers.set(
     `get /devices/${key}`,
     () =>
@@ -406,13 +471,27 @@ it('keeps a successful status change locked until current metadata is independen
   await user.click(
     screen.getByRole('button', { name: '确认停用设备并撤销凭据' }),
   );
+  await screen.findByText('正在提交设备修改并读取当前资料，请勿重复操作。');
+  expect(screen.getByRole('main').getAttribute('aria-busy')).toBe('true');
+  await user.click(
+    screen.getByRole('button', { name: '确认停用设备并撤销凭据' }),
+  );
+  expect(calls.filter((c) => c.method === 'put')).toHaveLength(1);
+  await act(async () => finishWrite(ok(next)));
   await screen.findByText('正在读取设备资料…');
+  expect(
+    screen.getByText('正在提交设备修改并读取当前资料，请勿重复操作。'),
+  ).toBeTruthy();
   expect(screen.queryByRole('button', { name: '确认重新启用设备' })).toBeNull();
   await act(async () => resolve(ok(next)));
   const enable = await screen.findByRole('button', {
     name: '确认重新启用设备',
   });
   expect((enable as HTMLButtonElement).disabled).toBe(true);
+  expect(
+    screen.queryByText('正在提交设备修改并读取当前资料，请勿重复操作。'),
+  ).toBeNull();
+  expect(screen.getByRole('main').getAttribute('aria-busy')).toBe('false');
   expect(calls.filter((c) => c.method === 'put')).toHaveLength(1);
   expect(JSON.parse(calls.find((c) => c.method === 'put')!.data)).toEqual({
     expected_revision: 1,

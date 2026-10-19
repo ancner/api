@@ -105,10 +105,17 @@ export function CreateDevice({
     });
   }
   return (
-    <section className="panel space-y-4">
+    <section className="panel space-y-4" aria-busy={operation.pending}>
       <h2 className="text-xl font-semibold">
         {result ? '设备已创建' : unknown ? '设备创建结果尚未确认' : '创建设备'}
       </h2>
+      {operation.pending && (
+        <p role="status">
+          {unknown
+            ? '正在按原代码只读核对，请稍候。'
+            : '正在创建设备，请勿重复提交；返回结果前尚不能确认创建成功。'}
+        </p>
+      )}
       {(message ?? operation.message) && (
         <p role="alert">{message ?? operation.message}</p>
       )}

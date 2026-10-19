@@ -492,6 +492,17 @@ def validate_value(doc: dict, schema: dict, value: object, depth: int = 0) -> No
             except ValueError:
                 raise ContractError("schema UUID rejected") from None
         if schema.get("format") == "date-time":
+            # fromisoformat also accepts week/compact dates, omitted seconds and
+            # second-resolution offsets. Those are not the declared wire shape.
+            require(
+                re.fullmatch(
+                    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+                    r"(?:\.[0-9]+)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])",
+                    value,
+                )
+                is not None,
+                "schema timestamp rejected",
+            )
             try:
                 parsed = datetime.fromisoformat(value)
                 require(

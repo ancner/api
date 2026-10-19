@@ -123,7 +123,10 @@ function DeviceView({
   const locked = busy || row.isFetching || unknown !== undefined || stale;
   const editable = permitsDevice(profile, 'device.manage');
   return (
-    <main className="mt-8 space-y-5">
+    <main
+      className="mt-8 space-y-5"
+      aria-busy={operation.pending || row.isFetching}
+    >
       <h1 className="text-3xl font-semibold">设备资料</h1>
       <Link className="nav-item" to="/devices">
         返回设备管理
@@ -133,6 +136,9 @@ function DeviceView({
       </Link>
       {(message ?? operation.message) && (
         <p role="alert">{message ?? operation.message}</p>
+      )}
+      {operation.pending && (
+        <p role="status">正在提交设备修改并读取当前资料，请勿重复操作。</p>
       )}
       {unknown !== undefined && (
         <p className="notice">

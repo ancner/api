@@ -194,6 +194,39 @@ class MachineContractChecks(unittest.TestCase):
             self.baseline, {"type": "string", "format": "date-time"}, "2026-10-19T00:00:00+00:00"
         )
 
+    def test_iso_parser_extensions_do_not_pass_wire_timestamp_validation(self):
+        schema = {"type": "string", "format": "date-time"}
+        for value in (
+            "20261020T12:30:00+00:00",
+            "2026-W43-2T12:30:00+00:00",
+            "2026-10-20T12:30+00:00",
+            "2026-10-20T12:30:00+00:00:30",
+            "2026-10-20T12:30:00+00:60",
+            "2026-10-20T12:30:00,5Z",
+            "2026-10-20T12:30:00.5+0000",
+            "2026-02-30T12:30:00Z",
+            "2026-10-20T24:00:00Z",
+            "2026-10-20T12:30:00+24:00",
+        ):
+            with self.subTest(value=value):
+                with self.assertRaises(ContractError) as result:
+                    validate_value(self.baseline, schema, value)
+                self.assertNotIn(value, str(result.exception))
+
+    def test_existing_wire_timestamp_forms_remain_valid(self):
+        schema = {"type": "string", "format": "date-time"}
+        for value in (
+            "2026-10-20T12:30:00Z",
+            "2026-10-20T12:30:00+00:00",
+            "2026-10-20T12:30:00.123456+00:00",
+            "2026-10-20T12:30:00.123456789Z",
+            "2026-10-20T12:30:00+08:00",
+            "2026-10-20T12:30:00-05:30",
+            "2024-02-29T23:59:59Z",
+        ):
+            with self.subTest(value=value):
+                validate_value(self.baseline, schema, value)
+
     def test_array_limits_uniqueness_and_nullable(self):
         schema = {
             "type": "array",
