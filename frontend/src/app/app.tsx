@@ -65,6 +65,12 @@ const DevicesPage = lazy(async () => ({
 const DevicePage = lazy(async () => ({
   default: (await import('@/features/devices/device-page')).DevicePage,
 }));
+const TasksPage = lazy(async () => ({
+  default: (await import('@/features/tasks/tasks-page')).TasksPage,
+}));
+const TaskPage = lazy(async () => ({
+  default: (await import('@/features/tasks/task-page')).TaskPage,
+}));
 
 function ApplicationRoutes() {
   const { ready } = useApplication();
@@ -82,6 +88,8 @@ function ApplicationRoutes() {
       <Route element={<ProtectedArea />}>
         <Route path="/devices" element={<DevicesPage />} />
         <Route path="/devices/:id" element={<DevicePage />} />
+        <Route path="/devices/:id/tasks" element={<TasksPage />} />
+        <Route path="/device-tasks/:id" element={<TaskPage />} />
         <Route path="/account" element={<AccountPage />} />
         <Route path="/password" element={<PasswordPage />} />
         <Route path="/users" element={<UsersPage />} />

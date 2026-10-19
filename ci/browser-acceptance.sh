@@ -123,6 +123,13 @@ if [ "$BROWSER_SUITE" = data ]; then
   done
   compose run --rm --no-deps --name "$browser_name" -e BROWSER_SUITE=presence browser
   compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /presence-browser-fixture.py verify
+  # Append only after all original B22 facts have passed; never replace earlier SQL.
+  compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /task-browser-fixture.py initialize
+  for service in backend frontend entry; do
+    compose up --detach --no-deps --force-recreate --wait --wait-timeout 180 "$service"
+  done
+  compose run --rm --no-deps --name "$browser_name" -e BROWSER_SUITE=tasks browser
+  compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /task-browser-fixture.py verify
 else
   echo 'B01/B02/B05/B07/B08/B10/B11/B13 batch: trusted HTTPS security cross-site unknown-write and cross-tab persistence passed.'
 fi

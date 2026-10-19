@@ -11,6 +11,7 @@ import { useDataBoundary } from '@/features/data/use-data-boundary';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/field';
 import { PresencePanel } from './presence-panel';
+import { permitsTask } from '@/features/tasks/contracts';
 import {
   deviceSchema,
   renameDeviceForm,
@@ -170,6 +171,11 @@ function DeviceView({
             profile={profile}
             devices={[row.data]}
           />
+          {permitsTask(profile) && (
+            <Link className="nav-item" to={`/devices/${row.data.id}/tasks`}>
+              管理此设备的任务
+            </Link>
+          )}
           {hasScope(profile, 'user.read') &&
             hasScope(profile, 'token.read') && (
               <Link
