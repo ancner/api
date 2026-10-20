@@ -11,6 +11,7 @@ import { publicError, uncertainWrite } from '@/features/auth/feedback';
 import { useSecretOperation } from '@/features/auth/use-secret-operation';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/field';
+import { ApiError } from '@/lib/http';
 import { MetadataPagination } from '@/features/identity/metadata-pagination';
 import {
   allows,
@@ -192,8 +193,14 @@ function CreateType({ refresh }: { refresh: () => void }) {
         }
       } catch (error) {
         if (alive.current) {
-          setBlocked(uncertainWrite(error));
-          setMessage(dataError(error) ?? publicError(error));
+          const cancelled =
+            error instanceof ApiError && error.code === 'REQUEST_CANCELLED';
+          setBlocked(uncertainWrite(error) || cancelled);
+          setMessage(
+            cancelled
+              ? '创建请求已中断，结果尚未确认。请按原类型代码只读核对。'
+              : (dataError(error) ?? publicError(error)),
+          );
         }
       }
     });
@@ -327,8 +334,14 @@ function TypeDetail({
         if (alive.current) refresh();
       } catch (error) {
         if (alive.current) {
-          setBlocked(uncertainWrite(error));
-          setMessage(dataError(error) ?? publicError(error));
+          const cancelled =
+            error instanceof ApiError && error.code === 'REQUEST_CANCELLED';
+          setBlocked(uncertainWrite(error) || cancelled);
+          setMessage(
+            cancelled
+              ? '修改请求已中断，结果尚未确认。请刷新目录核对当前版本。'
+              : (dataError(error) ?? publicError(error)),
+          );
         }
       }
     });

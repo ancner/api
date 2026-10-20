@@ -576,6 +576,89 @@ describe('data workspace', () => {
     ).toHaveLength(1);
   });
 
+  it('keeps cancelled type creation unknown without allowing another write', async () => {
+    const { calls, handlers, user } = fixture('/data-types', typeManager);
+    await user.type(await screen.findByLabelText('类型代码'), 'dataset');
+    await user.type(screen.getByLabelText('类型名称'), 'Data type');
+    fireEvent.change(screen.getByLabelText('类型定义（JSON对象）'), {
+      target: { value: JSON.stringify(dtype.definition) },
+    });
+    await user.click(screen.getByLabelText(creationConfirmation));
+    handlers.set('post /data-types', () => {
+      throw new CanceledError('synthetic cancellation');
+    });
+    await user.click(screen.getByRole('button', { name: '创建草稿' }));
+    await screen.findByText(
+      '创建结果尚未确认。请按代码刷新目录核对，不要直接重复创建。',
+    );
+    expect(screen.queryByRole('button', { name: '创建草稿' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '打开配置助手' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '刷新类型目录' }));
+    await screen.findByRole('button', { name: 'Data type · draft · 版本1' });
+    expect(screen.queryByRole('button', { name: '创建草稿' })).toBeNull();
+    expect(
+      calls.filter((v) => v.method === 'post' && v.url === '/data-types'),
+    ).toHaveLength(1);
+  });
+
+  it.each([
+    ['draft', 'definition', '保存草稿定义'],
+    ['draft', 'status', '激活并冻结类型'],
+    ['active', 'status', '暂停接收'],
+    ['paused', 'status', '恢复接收'],
+  ])(
+    'keeps cancelled type %s %s unknown until explicit catalogue review',
+    async (status, target, label) => {
+      const { calls, handlers, user } = fixture('/data-types', typeManager);
+      const current = {
+        ...dtype,
+        status,
+        frozen_at: status === 'draft' ? null : row.created_at,
+      };
+      handlers.set('get /data-types', () =>
+        ok({ items: [current], total: 1, page: 1, page_size: 20 }),
+      );
+      handlers.set(`put /data-types/${tid}/${target}`, () => {
+        throw new CanceledError('synthetic cancellation');
+      });
+      await user.click(
+        await screen.findByRole('button', {
+          name: `Data type · ${status} · 版本1`,
+        }),
+      );
+      const confirmation = '确认当前版本、去重范围和本次状态变更影响';
+      expect(
+        (screen.getByRole('button', { name: label }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      await user.click(screen.getByLabelText(confirmation));
+      await user.click(screen.getByRole('button', { name: label }));
+      await screen.findByText('结果未知，请刷新目录核对，禁止直接重复写入。');
+      expect(screen.queryByLabelText(confirmation)).toBeNull();
+      expect(screen.queryByLabelText('修订草稿定义')).toBeNull();
+      expect(screen.queryByRole('button', { name: label })).toBeNull();
+      const writes = calls.filter((v) => v.method === 'put');
+      expect(writes).toHaveLength(1);
+      expect(JSON.parse(writes[0]?.data as string).expected_revision).toBe(1);
+      await user.click(screen.getByRole('button', { name: '刷新类型目录' }));
+      await user.click(
+        await screen.findByRole('button', {
+          name: `Data type · ${status} · 版本1`,
+        }),
+      );
+      expect(
+        (screen.getByLabelText(confirmation) as HTMLInputElement).checked,
+      ).toBe(false);
+      expect(
+        (screen.getByRole('button', { name: label }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      if (status !== 'draft')
+        expect(screen.queryByLabelText('修订草稿定义')).toBeNull();
+      expect(calls.filter((v) => v.method === 'put')).toHaveLength(1);
+    },
+  );
+
   it('does not provide an assistant to a catalogue-only user', async () => {
     const { user } = fixture('/data-types');
     await user.click(
