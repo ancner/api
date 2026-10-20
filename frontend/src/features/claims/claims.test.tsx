@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   AxiosHeaders,
+  CanceledError,
   type AxiosAdapter,
   type InternalAxiosRequestConfig,
 } from 'axios';
@@ -169,6 +170,133 @@ function noSecrets(application: ApplicationSession) {
   );
 }
 describe('permanent claim workspace', () => {
+  it.each(['page', 'size', 'request', 'type', 'count'] as const)(
+    'keeps an unknown claim frozen after recovery %s mismatch, then accepts its original terminal result',
+    async (fault) => {
+      const { calls, handlers, user } = fixture();
+      handlers.set('post /data-claims', () => fail(503, 'DATA_UNAVAILABLE'));
+      await user.type(await screen.findByLabelText('领取类型编号'), tid);
+      const request = (
+        screen.getByLabelText('领取编号（请保留用于核对）') as HTMLInputElement
+      ).value;
+      await user.click(screen.getByRole('button', { name: '确认领取一条' }));
+      await screen.findByRole('button', { name: '核对领取结果' });
+      handlers.set('get /data-claims', () =>
+        ok({
+          items: [
+            {
+              ...claim,
+              request_id: fault === 'request' ? other : request,
+              type_id: fault === 'type' ? other : tid,
+            },
+          ],
+          page: fault === 'page' ? 2 : 1,
+          page_size: fault === 'size' ? 1 : 20,
+          total: fault === 'count' ? 2 : 1,
+        }),
+      );
+      await user.click(screen.getByRole('button', { name: '核对领取结果' }));
+      await screen.findByText(
+        '未能确认返回结果，请核对操作，不要直接重复写入。',
+      );
+      expect(screen.queryByText('已永久分配一条数据。')).toBeNull();
+      expect(
+        screen.queryByRole('button', { name: '开始新的领取请求' }),
+      ).toBeNull();
+      expect(screen.queryByRole('button', { name: '确认领取一条' })).toBeNull();
+      expect(
+        (
+          screen.getByLabelText(
+            '领取编号（请保留用于核对）',
+          ) as HTMLInputElement
+        ).value,
+      ).toBe(request);
+      expect(
+        calls.filter((c) => c.method === 'get' && c.params?.request_id)[0]
+          ?.params,
+      ).toEqual({ request_id: request, page: 1, page_size: 20 });
+      handlers.set('get /data-claims', () =>
+        ok(
+          page([
+            {
+              ...claim,
+              request_id: request,
+              outcome: 'no_candidate',
+              record_id: null,
+            },
+          ]),
+        ),
+      );
+      await user.click(screen.getByRole('button', { name: '核对领取结果' }));
+      await screen.findByText('本次未分配，结果已固定；不代表全局没有数据。');
+      expect(
+        calls.filter((c) => c.method === 'post' && c.url === '/data-claims'),
+      ).toHaveLength(1);
+      expect(calls.some((c) => c.url?.endsWith('/payload'))).toBe(false);
+    },
+  );
+  it('keeps a cancelled claim unknown until its original request is read', async () => {
+    const { calls, handlers, user } = fixture();
+    handlers.set('post /data-claims', () => {
+      throw new CanceledError('synthetic interrupted claim');
+    });
+    await user.type(await screen.findByLabelText('领取类型编号'), tid);
+    const request = (
+      screen.getByLabelText('领取编号（请保留用于核对）') as HTMLInputElement
+    ).value;
+    await user.click(screen.getByRole('button', { name: '确认领取一条' }));
+    await screen.findByRole('button', { name: '核对领取结果' });
+    expect(
+      screen.getByText(
+        '领取请求已中断，结果尚未确认。请保留原编号，只读核对。',
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole('button', { name: '开始新的领取请求' }),
+    ).toBeNull();
+    expect(
+      (screen.getByLabelText('领取类型编号') as HTMLInputElement).disabled,
+    ).toBe(true);
+    await user.click(screen.getByRole('button', { name: '核对领取结果' }));
+    await screen.findByText(
+      '暂未查到终态；原请求仍可能提交。请稍后再次核对，不能据此重新领取。',
+    );
+    expect(
+      (screen.getByLabelText('领取编号（请保留用于核对）') as HTMLInputElement)
+        .value,
+    ).toBe(request);
+    expect(
+      calls.filter((c) => c.method === 'post' && c.url === '/data-claims'),
+    ).toHaveLength(1);
+    expect(calls.some((c) => c.url?.endsWith('/payload'))).toBe(false);
+  });
+  it('does not grant recovery read permission to a cancelled claim-only account', async () => {
+    const { calls, handlers, user } = fixture('/claims', {
+      ...profile,
+      actions: ['profile.read', 'data.claim'],
+    });
+    handlers.set('post /data-claims', () => {
+      throw new CanceledError('synthetic cancelled claim');
+    });
+    await user.type(await screen.findByLabelText('领取类型编号'), tid);
+    await user.click(screen.getByRole('button', { name: '确认领取一条' }));
+    await screen.findByText(
+      '请保留编号；需要本账号的领取记录查询权限才能核对。',
+    );
+    expect(screen.queryByRole('button', { name: '核对领取结果' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '确认领取一条' })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: '开始新的领取请求' }),
+    ).toBeNull();
+    expect(
+      calls.some(
+        (c) => c.method === 'get' && c.url?.startsWith('/data-claims'),
+      ),
+    ).toBe(false);
+    expect(
+      calls.filter((c) => c.method === 'post' && c.url === '/data-claims'),
+    ).toHaveLength(1);
+  });
   it.each([
     {
       path: '/claims',

@@ -14,6 +14,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   AxiosHeaders,
+  CanceledError,
   type AxiosAdapter,
   type InternalAxiosRequestConfig,
 } from 'axios';
@@ -157,6 +158,208 @@ function fixture(path = '/data', authority = profile) {
   return { calls, handlers, application, user: userEvent.setup() };
 }
 describe('data workspace', () => {
+  it.each([
+    {
+      label: 'page with a match',
+      page: 2,
+      page_size: 20,
+      found: true,
+      override: {},
+    },
+    {
+      label: 'size with a match',
+      page: 1,
+      page_size: 1,
+      found: true,
+      override: {},
+    },
+    {
+      label: 'page with no match',
+      page: 2,
+      page_size: 20,
+      found: false,
+      override: {},
+    },
+    {
+      label: 'size with no match',
+      page: 1,
+      page_size: 1,
+      found: false,
+      override: {},
+    },
+    {
+      label: 'another owner',
+      page: 1,
+      page_size: 20,
+      found: true,
+      override: { owner_id: other },
+    },
+    {
+      label: 'another type',
+      page: 1,
+      page_size: 20,
+      found: true,
+      override: { type_id: other },
+    },
+    {
+      label: 'another submission',
+      page: 1,
+      page_size: 20,
+      found: true,
+      override: { submission_id: other },
+    },
+  ])(
+    'keeps submission unknown after mismatched recovery $label',
+    async ({ page, page_size, found, override }) => {
+      const { calls, handlers, user } = fixture();
+      handlers.set('post /data-records', () => ({
+        status: 503,
+        data: { error_code: 'DATA_UNAVAILABLE' },
+      }));
+      await user.type(await screen.findByLabelText('类型编号'), tid);
+      const submission = (
+        screen.getByLabelText('提交编号（请保留用于核对）') as HTMLInputElement
+      ).value;
+      await user.click(screen.getByLabelText('数据内容（JSON对象）'));
+      await user.paste('{"value":"synthetic-recovery"}');
+      await user.click(screen.getByRole('button', { name: '提交数据' }));
+      await screen.findByRole('button', { name: '核对提交结果' });
+      handlers.set('get /data-records', () =>
+        ok({
+          items: found
+            ? [{ ...row, submission_id: submission, ...override }]
+            : [],
+          total: found ? 1 : 0,
+          page,
+          page_size,
+        }),
+      );
+      await user.click(screen.getByRole('button', { name: '核对提交结果' }));
+      await screen.findByText(
+        '未能确认返回结果，请核对操作，不要直接重复写入。',
+      );
+      expect(screen.queryByText('已找到该提交编号对应的记录。')).toBeNull();
+      expect(
+        screen.queryByText(
+          '暂未查到记录；旧请求仍可能稍后提交，请稍后再次核对，不要自动重发。',
+        ),
+      ).toBeNull();
+      expect(screen.queryByRole('button', { name: '提交数据' })).toBeNull();
+      expect(
+        screen.queryByRole('button', { name: '开始新的数据提交' }),
+      ).toBeNull();
+      expect(
+        (
+          screen.getByLabelText(
+            '提交编号（请保留用于核对）',
+          ) as HTMLInputElement
+        ).value,
+      ).toBe(submission);
+      const reads = calls.filter(
+        (c) => c.method === 'get' && c.params?.submission_id,
+      );
+      expect(reads).toHaveLength(1);
+      expect(reads[0]?.params).toEqual({
+        submission_id: submission,
+        owner_id: id,
+        page: 1,
+        page_size: 20,
+      });
+      expect(
+        calls.filter((c) => c.method === 'post' && c.url === '/data-records'),
+      ).toHaveLength(1);
+      handlers.set('get /data-records', () =>
+        ok({
+          items: [{ ...row, submission_id: submission }],
+          total: 1,
+          page: 1,
+          page_size: 20,
+        }),
+      );
+      await user.click(screen.getByRole('button', { name: '核对提交结果' }));
+      await screen.findByText('已找到该提交编号对应的记录。');
+      expect(
+        calls.filter((c) => c.method === 'post' && c.url === '/data-records'),
+      ).toHaveLength(1);
+    },
+  );
+  it('keeps a cancelled submission unknown and recovers only its original number', async () => {
+    const { calls, handlers, user } = fixture();
+    handlers.set('post /data-records', () => {
+      throw new CanceledError('synthetic interrupted response');
+    });
+    await user.type(await screen.findByLabelText('类型编号'), tid);
+    const submission = (
+      screen.getByLabelText('提交编号（请保留用于核对）') as HTMLInputElement
+    ).value;
+    await user.click(screen.getByLabelText('数据内容（JSON对象）'));
+    await user.paste('{"value":"synthetic-cancelled"}');
+    await user.click(screen.getByRole('button', { name: '提交数据' }));
+    await screen.findByRole('button', { name: '核对提交结果' });
+    expect(
+      screen.getByText(
+        '提交请求已中断，结果尚未确认。请保留原编号，只读核对。',
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '提交数据' })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: '开始新的数据提交' }),
+    ).toBeNull();
+    expect(screen.queryByLabelText('数据内容（JSON对象）')).toBeNull();
+    handlers.set('get /data-records', () =>
+      ok({ items: [], total: 0, page: 1, page_size: 20 }),
+    );
+    await user.click(screen.getByRole('button', { name: '核对提交结果' }));
+    await screen.findByText(
+      '暂未查到记录；旧请求仍可能稍后提交，请稍后再次核对，不要自动重发。',
+    );
+    expect(
+      (screen.getByLabelText('提交编号（请保留用于核对）') as HTMLInputElement)
+        .value,
+    ).toBe(submission);
+    expect(
+      calls.filter((c) => c.method === 'get' && c.params?.submission_id)[0]
+        ?.params,
+    ).toEqual({
+      submission_id: submission,
+      owner_id: id,
+      page: 1,
+      page_size: 20,
+    });
+    expect(
+      calls.filter((c) => c.method === 'post' && c.url === '/data-records'),
+    ).toHaveLength(1);
+    expect(calls.some((c) => c.url?.endsWith('/payload'))).toBe(false);
+  });
+  it('does not grant recovery read permission to a cancelled submit-only account', async () => {
+    const { calls, handlers, user } = fixture('/data', {
+      ...profile,
+      actions: ['profile.read', 'data.submit'],
+    });
+    handlers.set('post /data-records', () => {
+      throw new CanceledError('synthetic cancelled write');
+    });
+    await user.type(await screen.findByLabelText('类型编号'), tid);
+    await user.click(screen.getByLabelText('数据内容（JSON对象）'));
+    await user.paste('{"value":"synthetic-submit-only"}');
+    await user.click(screen.getByRole('button', { name: '提交数据' }));
+    await screen.findByText(
+      '当前账号缺少数据查看权限，请由授权人员按本账号和编号核对。',
+    );
+    expect(screen.queryByRole('button', { name: '核对提交结果' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '提交数据' })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: '开始新的数据提交' }),
+    ).toBeNull();
+    expect(
+      calls.some(
+        (c) => c.method === 'get' && c.url?.startsWith('/data-records'),
+      ),
+    ).toBe(false);
+    expect(
+      calls.filter((c) => c.method === 'post' && c.url === '/data-records'),
+    ).toHaveLength(1);
+  });
   it('prevents reopening old type details while a new catalogue snapshot is loading', async () => {
     const { calls, handlers, user } = fixture('/data-types', typeManager);
     await user.click(

@@ -5,6 +5,7 @@ import type { Profile } from '@/features/auth/profile';
 import { useSecretOperation } from '@/features/auth/use-secret-operation';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/field';
+import { ApiError } from '@/lib/http';
 import { TypePicker } from '@/features/data/type-picker';
 import {
   claimError,
@@ -67,7 +68,11 @@ export function ClaimForm({
       } catch (error) {
         if (alive.current) {
           setUnknown(unknownWrite(error));
-          setMessage(claimError(error));
+          setMessage(
+            error instanceof ApiError && error.code === 'REQUEST_CANCELLED'
+              ? '领取请求已中断，结果尚未确认。请保留原编号，只读核对。'
+              : claimError(error),
+          );
         }
       }
     });

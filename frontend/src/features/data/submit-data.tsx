@@ -9,6 +9,7 @@ import { publicError, uncertainWrite } from '@/features/auth/feedback';
 import { useSecretOperation } from '@/features/auth/use-secret-operation';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/field';
+import { ApiError } from '@/lib/http';
 import {
   allows,
   dataError,
@@ -83,8 +84,14 @@ export function SubmitData({
         }
       } catch (error) {
         if (!alive.current) return;
-        setUnknown(uncertainWrite(error));
-        setMessage(dataError(error) ?? publicError(error));
+        const cancelled =
+          error instanceof ApiError && error.code === 'REQUEST_CANCELLED';
+        setUnknown(uncertainWrite(error) || cancelled);
+        setMessage(
+          cancelled
+            ? '提交请求已中断，结果尚未确认。请保留原编号，只读核对。'
+            : (dataError(error) ?? publicError(error)),
+        );
       }
     });
   }
@@ -102,6 +109,8 @@ export function SubmitData({
           },
           schema: recordPageSchema.refine(
             (v) =>
+              v.page === 1 &&
+              v.page_size === 20 &&
               v.total <= 1 &&
               v.items.length === v.total &&
               v.items.every(
