@@ -41,12 +41,12 @@ cancelled=0
 cleanup() {
   stopping=false
   for pid in "$a" "$b"; do
-    if [ -n "$pid" ] && kill -TERM -- "-$pid" 2>/dev/null; then stopping=true; fi
+    if [ -n "$pid" ] && kill -TERM "-$pid" 2>/dev/null; then stopping=true; fi
   done
   if [ "$stopping" = true ]; then sleep 1; fi
   for pid in "$a" "$b"; do
     if [ -n "$pid" ]; then
-      kill -KILL -- "-$pid" 2>/dev/null || true
+      kill -KILL "-$pid" 2>/dev/null || true
       wait "$pid" 2>/dev/null || true
     fi
   done

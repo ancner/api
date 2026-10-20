@@ -31,6 +31,35 @@ async function until(check) {
   throw new Error("Controlled build did not reach its expected phase");
 }
 
+function watchdog(child, lines) {
+  return setTimeout(async () => {
+    try {
+      const own = await readFile("/proc/self/stat", "utf8");
+      const ownGroup = Number(
+        own.slice(own.lastIndexOf(")") + 2).split(" ")[2],
+      );
+      for (const line of (await lines()).filter((v) =>
+        v.startsWith("start "),
+      )) {
+        try {
+          const stat = await readFile(
+            `/proc/${line.split(" ")[2]}/stat`,
+            "utf8",
+          );
+          const group = Number(
+            stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2],
+          );
+          if (group > 0 && group !== ownGroup) process.kill(-group, "SIGKILL");
+        } catch (error) {
+          if (error.code !== "ENOENT" && error.code !== "ESRCH") throw error;
+        }
+      }
+    } finally {
+      child.kill("SIGKILL");
+    }
+  }, 10000);
+}
+
 async function fixture(scenario, action) {
   const directory = await mkdtemp(join(tmpdir(), "api-build-pair-"));
   const trace = join(directory, "trace");
@@ -78,6 +107,7 @@ printf 'done %s\n' "$phase" >> "$TRACE"
   });
   const lines = async () => (await readFile(trace, "utf8")).trim().split("\n");
   const release = (phase) => writeFile(`${trace}.${phase}`, "go");
+  const limit = watchdog(child, lines);
   try {
     await until(
       async () =>
@@ -105,6 +135,7 @@ printf 'done %s\n' "$phase" >> "$TRACE"
     if (child.exitCode === null && child.signalCode === null)
       child.kill("SIGTERM");
     await closed;
+    clearTimeout(limit);
     await rm(directory, { recursive: true, force: true });
   }
 }
@@ -234,7 +265,7 @@ case "$1" in
   run) printf 'synthetic-test-resource' ;;
   compose)
     case "$*" in
-      *'fixture prepare') printf 'prepare\n' >> "$TRACE"; exit 17 ;;
+      *' prepare') printf 'prepare\n' >> "$TRACE"; exit 17 ;;
     esac
     ;;
   image) printf 'cleanup\n' >> "$TRACE" ;;
@@ -267,6 +298,7 @@ esac
       });
       const lines = async () =>
         (await readFile(trace, "utf8")).trim().split("\n");
+      const limit = watchdog(child, lines);
       try {
         await until(
           async () =>
@@ -304,6 +336,7 @@ esac
         if (child.exitCode === null && child.signalCode === null)
           child.kill("SIGTERM");
         await closed;
+        clearTimeout(limit);
         await rm(directory, { recursive: true, force: true });
       }
     },
