@@ -637,6 +637,49 @@ describe('API Token and read-only audit workspace', () => {
       expect(application.queries.getMutationCache().getAll()).toHaveLength(0);
     },
   );
+  it('preserves initial issuance alongside a pending read but requires a valid read after delivery closes', async () => {
+    const { user, handlers, calls } = tokenFixture();
+    let release!: (reply: Reply) => void;
+    handlers.set(
+      `get ${tokenBase}`,
+      () =>
+        new Promise<Reply>((done) => {
+          release = done;
+        }),
+    );
+    await waitFor(() => expect(release).toBeTypeOf('function'));
+    expect(
+      (screen.getByRole('button', { name: '签发 Token' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+    expect(screen.queryByRole('button', { name: '撤销此 Token' })).toBeNull();
+    await fillToken(user);
+    await user.click(screen.getByRole('button', { name: '确认签发' }));
+    await screen.findByLabelText('API Token 原文');
+    await user.click(
+      screen.getByRole('button', { name: '完成并清除 Token 原文' }),
+    );
+    expect(screen.queryByLabelText('API Token 原文')).toBeNull();
+    expect(
+      (screen.getByRole('button', { name: '签发 Token' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    await act(async () =>
+      release(ok({ items: [tokenMetadata], total: 1, page: 1, page_size: 20 })),
+    );
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole('button', {
+            name: '签发 Token',
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false),
+    );
+    expect(
+      calls.filter((call) => call.method === 'post' && call.url === tokenBase),
+    ).toHaveLength(1);
+  });
   it('blocks other human tokens despite user visibility', async () => {
     const profile: Profile = {
       ...adminProfile,

@@ -98,6 +98,7 @@ function TokenList({
   const base = `/users/${owner.id}/tokens`;
   const [page, setPage] = useState(1);
   const [issuing, setIssuing] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [selection, setSelection] = useState<{
     item: z.infer<typeof tokenPageSchema>['items'][number];
     snapshot: z.infer<typeof tokenPageSchema> | undefined;
@@ -148,12 +149,16 @@ function TokenList({
   async function reread() {
     setSelected(undefined);
     setIssuing(false);
+    setChecking(true);
     await queries.invalidateQueries({
       queryKey: ['identity', 'tokens', owner.id],
       refetchType: 'none',
     });
     const result = await entries.refetch();
-    if (alive.current && result.isSuccess) setUncertain(false);
+    if (alive.current && result.isSuccess) {
+      setUncertain(false);
+      setChecking(false);
+    }
   }
   async function revoke() {
     if (!selected || uncertain || !canRevoke || entries.isFetching) return;
@@ -254,8 +259,9 @@ function TokenList({
             <Button
               disabled={
                 busy ||
-                entries.isFetching ||
-                !entries.isSuccess ||
+                checking ||
+                entries.isError ||
+                (entries.isFetching && !entries.isPending) ||
                 Boolean(selected) ||
                 uncertain
               }
@@ -318,7 +324,7 @@ function TokenList({
                   entries.isFetching || busy || Boolean(selected) || uncertain
                 }
                 onClick={() => {
-                  void entries.refetch();
+                  void reread();
                 }}
               >
                 刷新 Token
