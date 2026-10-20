@@ -99,7 +99,6 @@ frontend_check:
     - npm run check
     - npm run build
     - node --test ../ci/browser-resource-cache.test.mjs
-    - node --test ../ci/build-pair.test.mjs
 
 backend_check:
   stage: quality

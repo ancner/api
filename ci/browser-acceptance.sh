@@ -22,15 +22,9 @@ export BROWSER_FRONTEND_IMAGE="$project-frontend:$CI_COMMIT_SHORT_SHA"
 export BROWSER_PROXY_IMAGE="$project-proxy:$CI_COMMIT_SHORT_SHA"
 export BROWSER_TEST_IMAGE="$project-tests:$CI_COMMIT_SHORT_SHA"
 base_image="$project-base-backend:$CI_COMMIT_SHORT_SHA"
-export resource_directory="$CI_PROJECT_DIR/.cache/browser-resources-$CI_JOB_ID"
-build_pair_pid=''
+resource_directory="$CI_PROJECT_DIR/.cache/browser-resources-$CI_JOB_ID"
 compose() { docker compose -p "$project" -f ci/browser-compose.yaml "$@"; }
 cleanup() {
-  trap '' INT TERM
-  if [ -n "$build_pair_pid" ]; then
-    kill -TERM "$build_pair_pid" 2>/dev/null || true
-    wait "$build_pair_pid" 2>/dev/null || true
-  fi
   compose down --volumes --remove-orphans --timeout 30 >/dev/null 2>&1 || true
   docker image rm "$BROWSER_BACKEND_IMAGE" "$BROWSER_FRONTEND_IMAGE" "$BROWSER_PROXY_IMAGE" "$BROWSER_TEST_IMAGE" "$base_image" >/dev/null 2>&1 || true
   rm -f "$resource_directory/chrome-headless-shell-linux64.zip"
@@ -40,28 +34,19 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 compose config --quiet
-command -v setsid >/dev/null
-build_started=$(date +%s)
 docker build --pull -t "$base_image" -f deploy/backend.Dockerfile backend
-printf 'build_timing suite=%s phase=base_backend result=success elapsed_seconds=%s\n' "$BROWSER_SUITE" "$(($(date +%s) - build_started))"
-build_started=$(date +%s)
 docker build --build-arg "BACKEND_IMAGE=$base_image" -t "$BROWSER_BACKEND_IMAGE" -f deploy/test-browser-backend.Dockerfile .
-printf 'build_timing suite=%s phase=test_backend result=success elapsed_seconds=%s\n' "$BROWSER_SUITE" "$(($(date +%s) - build_started))"
-build_cancelled=0
-trap 'build_cancelled=130' INT
-trap 'build_cancelled=143' TERM
-sh ci/run-build-pair.sh ci/browser-build-branch.sh &
-build_pair_pid=$!
-trap 'exit 130' INT
-trap 'exit 143' TERM
-test "$build_cancelled" -eq 0 || exit "$build_cancelled"
-if wait "$build_pair_pid"; then
-  build_pair_pid=''
-else
-  build_rc=$?
-  build_pair_pid=''
-  exit "$build_rc"
-fi
+docker build --pull -t "$BROWSER_FRONTEND_IMAGE" -f deploy/frontend.Dockerfile .
+docker build --pull -t "$BROWSER_PROXY_IMAGE" -f deploy/test-browser-proxy.Dockerfile .
+mkdir -p "$resource_directory"
+echo 'Downloading pinned private browser resource; authentication is not printed.'
+docker run --rm -i --log-driver none --read-only --tmpfs /tmp:size=192m \
+  --memory 512m --cpus 1 --cap-drop ALL --security-opt no-new-privileges \
+  -e CI_API_V4_URL -e CI_PROJECT_ID -e CI_JOB_TOKEN --entrypoint python \
+  "$BROWSER_BACKEND_IMAGE" /browser-resource-download.py < ci/browser-resources.json \
+  > "$resource_directory/chrome-headless-shell-linux64.zip"
+docker build --pull --build-context "browser-assets=$resource_directory" \
+  -t "$BROWSER_TEST_IMAGE" -f deploy/test-browser.Dockerfile .
 fixture prepare
 compose up --detach --wait --wait-timeout 120 postgres redis
 fixture initialize
