@@ -3,10 +3,18 @@ import { StrictMode } from 'react';
 import { MemoryRouter } from 'react-router';
 import {
   AxiosHeaders,
+  CanceledError,
   type AxiosAdapter,
   type InternalAxiosRequestConfig,
 } from 'axios';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ApiError, createApiClient } from '@/lib/http';
@@ -1397,6 +1405,225 @@ describe('user lifecycle and login sessions', () => {
     await user.click(screen.getByRole('button', { name: '刷新会话核对' }));
     expect(calls.filter((call) => call.method === 'delete')).toHaveLength(1);
   });
+  it.each([
+    [false, false],
+    [false, true],
+    [true, false],
+  ])(
+    'keeps cancelled session revocation unknown (current=%s managed=%s)',
+    async (current, managed) => {
+      const { user, handlers, calls, base, application } = sessionsFixture(
+        current,
+        managed,
+      );
+      handlers.set(`delete ${base}/${sid}`, () => {
+        throw new CanceledError('synthetic cancellation');
+      });
+      await user.click(
+        await screen.findByRole('button', {
+          name: current ? '撤销当前登录' : '撤销此登录',
+        }),
+      );
+      await user.click(screen.getByRole('button', { name: '确认撤销' }));
+      if (current) {
+        await screen.findByRole('heading', { name: '登录工作空间' });
+        expect(application.session.store.getState().status).toBe('anonymous');
+      } else {
+        await screen.findByText(
+          '撤销结果尚未确认，请先刷新会话核对，不要重复提交。',
+        );
+        expect(screen.queryByRole('button', { name: '确认撤销' })).toBeNull();
+        expect(application.session.store.getState().status).toBe(
+          'authenticated',
+        );
+      }
+      expect(calls.filter((call) => call.method === 'delete')).toHaveLength(1);
+    },
+  );
+
+  it('keeps unknown session revocation locked during slow verification', async () => {
+    const { user, handlers, calls, base } = sessionsFixture();
+    handlers.set(`delete ${base}/${sid}`, () =>
+      denied(503, 'AUTH_UNAVAILABLE'),
+    );
+    await user.click(await screen.findByRole('button', { name: '撤销此登录' }));
+    await user.click(screen.getByRole('button', { name: '确认撤销' }));
+    await screen.findByText(
+      '撤销结果尚未确认，请先刷新会话核对，不要重复提交。',
+    );
+    let release!: (reply: Reply) => void;
+    handlers.set(
+      `get ${base}`,
+      () =>
+        new Promise<Reply>((resolve) => {
+          release = resolve;
+        }),
+    );
+    await user.click(screen.getByRole('button', { name: '刷新会话核对' }));
+    await waitFor(() => expect(release).toBeTypeOf('function'));
+    expect(screen.queryByRole('button', { name: '撤销此登录' })).toBeNull();
+    expect(
+      screen.getByText('撤销结果尚未确认，请先刷新会话核对，不要重复提交。'),
+    ).toBeTruthy();
+    await act(async () =>
+      release(
+        ok({
+          items: [{ ...sessionItem, revoked_at: '2026-10-08T01:00:00+00:00' }],
+          total: 1,
+          page: 1,
+          page_size: 20,
+        }),
+      ),
+    );
+    await screen.findByText('其他登录 · 已撤销');
+    expect(screen.queryByRole('button', { name: '刷新会话核对' })).toBeNull();
+    expect(calls.filter((call) => call.method === 'delete')).toHaveLength(1);
+  });
+
+  it.each([
+    ['failed read', denied(503, 'AUTH_UNAVAILABLE')],
+    [
+      'wrong page',
+      ok({ items: [sessionItem], total: 1, page: 2, page_size: 20 }),
+    ],
+    [
+      'wrong page size',
+      ok({ items: [sessionItem], total: 1, page: 1, page_size: 10 }),
+    ],
+  ])(
+    'does not unlock unknown session revocation after %s',
+    async (_label, response) => {
+      const { user, handlers, calls, base } = sessionsFixture();
+      handlers.set(`delete ${base}/${sid}`, () =>
+        denied(503, 'AUTH_UNAVAILABLE'),
+      );
+      await user.click(
+        await screen.findByRole('button', { name: '撤销此登录' }),
+      );
+      await user.click(screen.getByRole('button', { name: '确认撤销' }));
+      await screen.findByText(
+        '撤销结果尚未确认，请先刷新会话核对，不要重复提交。',
+      );
+      handlers.set(`get ${base}`, () => response);
+      await user.click(screen.getByRole('button', { name: '刷新会话核对' }));
+      await within(
+        screen.getByRole('heading', { name: '会话列表' }).closest('section')!,
+      ).findByText(
+        _label === 'failed read'
+          ? '服务暂时不可用，请稍后再试。'
+          : '未能确认服务返回的结果，请重新登录核对。',
+      );
+      expect(
+        screen.getByText('撤销结果尚未确认，请先刷新会话核对，不要重复提交。'),
+      ).toBeTruthy();
+      expect(screen.queryByRole('button', { name: '撤销此登录' })).toBeNull();
+      handlers.set(`get ${base}`, () =>
+        ok({
+          items: [{ ...sessionItem, revoked_at: '2026-10-08T01:00:00+00:00' }],
+          total: 1,
+          page: 1,
+          page_size: 20,
+        }),
+      );
+      await user.click(screen.getByRole('button', { name: '刷新会话核对' }));
+      await screen.findByText('其他登录 · 已撤销');
+      expect(calls.filter((call) => call.method === 'delete')).toHaveLength(1);
+    },
+  );
+
+  it('hides old session controls during an ordinary refresh', async () => {
+    const { user, handlers, calls, base } = sessionsFixture();
+    await screen.findByRole('button', { name: '撤销此登录' });
+    let release!: (reply: Reply) => void;
+    handlers.set(
+      `get ${base}`,
+      () =>
+        new Promise<Reply>((resolve) => {
+          release = resolve;
+        }),
+    );
+    await user.click(screen.getByRole('button', { name: '刷新会话' }));
+    await waitFor(() => expect(release).toBeTypeOf('function'));
+    expect(screen.queryByRole('button', { name: '撤销此登录' })).toBeNull();
+    await act(async () =>
+      release(ok({ items: [sessionItem], total: 1, page: 1, page_size: 20 })),
+    );
+    await user.click(await screen.findByRole('button', { name: '撤销此登录' }));
+    await screen.findByRole('button', { name: '确认撤销' });
+    expect(calls.filter((call) => call.method === 'delete')).toHaveLength(0);
+  });
+
+  it('requires a new selection after a session snapshot refreshes', async () => {
+    const { user, handlers, calls, base, application } = sessionsFixture();
+    await user.click(await screen.findByRole('button', { name: '撤销此登录' }));
+    await screen.findByRole('button', { name: '确认撤销' });
+    let release!: (reply: Reply) => void;
+    handlers.set(
+      `get ${base}`,
+      () =>
+        new Promise<Reply>((resolve) => {
+          release = resolve;
+        }),
+    );
+    let refreshing!: Promise<void>;
+    await act(async () => {
+      refreshing = application.queries.invalidateQueries({
+        queryKey: ['identity', 'sessions', id],
+      });
+    });
+    await waitFor(() => expect(release).toBeTypeOf('function'));
+    expect(screen.queryByRole('button', { name: '确认撤销' })).toBeNull();
+    await act(async () => {
+      release(
+        ok({
+          items: [
+            { ...sessionItem, last_refreshed_at: '2026-10-08T01:00:00+00:00' },
+          ],
+          total: 1,
+          page: 1,
+          page_size: 20,
+        }),
+      );
+      await refreshing;
+    });
+    await screen.findByRole('button', { name: '撤销此登录' });
+    expect(screen.queryByRole('button', { name: '确认撤销' })).toBeNull();
+    expect(calls.filter((call) => call.method === 'delete')).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: '撤销此登录' }));
+    await screen.findByRole('button', { name: '确认撤销' });
+  });
+
+  it('does not let a late current-session revocation cancel a replacement login', async () => {
+    const { user, handlers, application, base, calls } = sessionsFixture(true);
+    let release!: (reply: Reply) => void;
+    handlers.set(
+      `delete ${base}/${sid}`,
+      () =>
+        new Promise<Reply>((resolve) => {
+          release = resolve;
+        }),
+    );
+    await user.click(
+      await screen.findByRole('button', { name: '撤销当前登录' }),
+    );
+    await user.click(screen.getByRole('button', { name: '确认撤销' }));
+    await waitFor(() => expect(release).toBeTypeOf('function'));
+    await act(async () => application.session.clear());
+    await screen.findByRole('heading', { name: '登录工作空间' });
+    await act(async () => {
+      const login = application.session.login(
+        'fresh.fixture',
+        'fresh-password-fixture',
+      );
+      release(denied(503, 'AUTH_UNAVAILABLE'));
+      await login;
+    });
+    await waitFor(() =>
+      expect(application.session.store.getState().status).toBe('authenticated'),
+    );
+    expect(calls.filter((call) => call.method === 'delete')).toHaveLength(1);
+  });
+
   it('never offers revoke for already-revoked entries', async () => {
     const { handlers, base } = sessionsFixture();
     handlers.set(`get ${base}`, () =>

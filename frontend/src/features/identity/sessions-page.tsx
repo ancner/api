@@ -4,6 +4,7 @@ import { Link, useOutletContext, useParams } from 'react-router';
 import { z } from 'zod';
 import { useApplication } from '@/app/context';
 import { Button } from '@/components/ui/button';
+import { ApiError } from '@/lib/http';
 import { hasScope, type Profile } from '@/features/auth/profile';
 import { publicError, uncertainWrite } from '@/features/auth/feedback';
 import { useSecretOperation } from '@/features/auth/use-secret-operation';
@@ -94,8 +95,11 @@ function SessionList({
   const allowed = visibleTarget(profile, owner, 'session.read');
   const base = target ? `/users/${target.id}/sessions` : '/me/sessions';
   const [page, setPage] = useState(1);
-  const [selected, setSelected] =
-    useState<z.infer<typeof sessionPageSchema>['items'][number]>();
+  const [selection, setSelection] = useState<{
+    item: z.infer<typeof sessionPageSchema>['items'][number];
+    snapshot: z.infer<typeof sessionPageSchema> | undefined;
+    readAt: number;
+  }>();
   const [uncertain, setUncertain] = useState(false);
   const operation = useSecretOperation();
   const alive = useRef(true);
@@ -116,20 +120,39 @@ function SessionList({
         signal,
         schema: sessionPageSchema.refine(
           (value) =>
-            owner.id === profile.id ||
-            value.items.every((item) => !item.is_current),
+            value.page === page &&
+            value.page_size === 20 &&
+            (owner.id === profile.id ||
+              value.items.every((item) => !item.is_current)),
         ),
       }),
   });
+  const selected =
+    !entries.isFetching &&
+    selection?.snapshot === entries.data &&
+    selection?.readAt === entries.dataUpdatedAt
+      ? selection?.item
+      : undefined;
+  function setSelected(
+    item?: z.infer<typeof sessionPageSchema>['items'][number],
+  ) {
+    setSelection(
+      item
+        ? { item, snapshot: entries.data, readAt: entries.dataUpdatedAt }
+        : undefined,
+    );
+  }
   async function reread() {
-    setUncertain(false);
     setSelected(undefined);
     await queries.invalidateQueries({
       queryKey: ['identity', 'sessions', owner.id],
+      refetchType: 'none',
     });
+    const result = await entries.refetch();
+    if (alive.current && result.isSuccess) setUncertain(false);
   }
   async function revoke() {
-    if (!selected || uncertain) return;
+    if (!selected || uncertain || entries.isFetching) return;
     const current = selected.is_current && owner.id === profile.id;
     await operation.run(async () => {
       try {
@@ -147,7 +170,11 @@ function SessionList({
           await reread();
         }
       } catch (error: unknown) {
-        if (uncertainWrite(error)) {
+        if (!alive.current) throw error;
+        if (
+          uncertainWrite(error) ||
+          (error instanceof ApiError && error.code === 'REQUEST_CANCELLED')
+        ) {
           if (current) {
             setNotice(
               '当前会话撤销结果尚未确认，本机登录已清除，请重新登录核对。',
@@ -166,7 +193,10 @@ function SessionList({
       </p>
     );
   return (
-    <main className="mt-8 space-y-6">
+    <main
+      className="mt-8 space-y-6"
+      aria-busy={entries.isFetching || operation.pending}
+    >
       {target && (
         <Link to={`/users/${target.id}`} className="text-sm underline">
           返回用户详情
@@ -192,7 +222,7 @@ function SessionList({
         <section className="panel space-y-4">
           <p role="alert">撤销结果尚未确认，请先刷新会话核对，不要重复提交。</p>
           <Button
-            disabled={busy}
+            disabled={busy || entries.isFetching}
             onClick={() => {
               void reread();
             }}
@@ -200,7 +230,7 @@ function SessionList({
             刷新会话核对
           </Button>
         </section>
-      ) : selected ? (
+      ) : selected && !entries.isFetching && !entries.isError ? (
         <section className="panel space-y-4">
           <h2 className="font-semibold">确认撤销会话</h2>
           <p className="notice">
@@ -243,7 +273,7 @@ function SessionList({
             刷新会话
           </Button>
         </div>
-        {entries.isPending ? (
+        {entries.isPending || entries.isFetching ? (
           <p role="status">正在读取会话…</p>
         ) : entries.isError ? (
           <p role="alert">{publicError(entries.error)}</p>
