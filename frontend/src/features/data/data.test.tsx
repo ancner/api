@@ -157,6 +157,132 @@ function fixture(path = '/data', authority = profile) {
   return { calls, handlers, application, user: userEvent.setup() };
 }
 describe('data workspace', () => {
+  it('prevents reopening old type details while a new catalogue snapshot is loading', async () => {
+    const { calls, handlers, user } = fixture('/data-types', typeManager);
+    await user.click(
+      await screen.findByRole('button', { name: 'Data type · draft · 版本1' }),
+    );
+    await screen.findByRole('heading', { name: '类型定义：Data type' });
+    let finish!: (reply: Reply) => void;
+    handlers.set(
+      'get /data-types',
+      () =>
+        new Promise<Reply>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await user.click(screen.getByRole('button', { name: '刷新类型目录' }));
+    await waitFor(() => expect(finish).toBeTypeOf('function'));
+    expect(
+      screen.queryByRole('button', { name: 'Data type · draft · 版本1' }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole('heading', { name: '类型定义：Data type' }),
+    ).toBeNull();
+    expect(screen.queryByLabelText('修订草稿定义')).toBeNull();
+    expect(screen.getByText('正在读取类型目录…')).toBeTruthy();
+    await act(async () =>
+      finish(
+        ok({
+          items: [{ ...dtype, revision: 2 }],
+          total: 1,
+          page: 1,
+          page_size: 20,
+        }),
+      ),
+    );
+    await user.click(
+      await screen.findByRole('button', { name: 'Data type · draft · 版本2' }),
+    );
+    await screen.findByRole('heading', { name: '类型定义：Data type' });
+    expect(
+      (
+        screen.getByLabelText(
+          '确认当前版本、去重范围和本次状态变更影响',
+        ) as HTMLInputElement
+      ).checked,
+    ).toBe(false);
+    expect(
+      (
+        screen.getByRole('button', {
+          name: '保存草稿定义',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    expect(calls.some((c) => c.method === 'put')).toBe(false);
+  });
+  it('does not restore an old selected type after creation refreshes the catalogue', async () => {
+    const { calls, handlers, user } = fixture('/data-types', typeManager);
+    await user.click(
+      await screen.findByRole('button', { name: 'Data type · draft · 版本1' }),
+    );
+    await screen.findByRole('heading', { name: '类型定义：Data type' });
+    handlers.set('post /data-types', () => ({
+      status: 201,
+      data: { ...dtype, id: other, code: 'another_type', name: 'Another type' },
+    }));
+    handlers.set('get /data-types', () =>
+      ok({
+        items: [{ ...dtype, revision: 2 }],
+        total: 1,
+        page: 1,
+        page_size: 20,
+      }),
+    );
+    await user.type(screen.getByLabelText('类型代码'), 'another_type');
+    await user.type(screen.getByLabelText('类型名称'), 'Another type');
+    await user.click(screen.getByLabelText('类型定义（JSON对象）'));
+    await user.paste('{"mode":"content","scope":"owner"}');
+    await user.click(screen.getByLabelText(creationConfirmation));
+    await user.click(screen.getByRole('button', { name: '创建草稿' }));
+    await screen.findByRole('button', { name: 'Data type · draft · 版本2' });
+    expect(
+      screen.queryByRole('heading', { name: '类型定义：Data type' }),
+    ).toBeNull();
+    expect(screen.queryByLabelText('修订草稿定义')).toBeNull();
+    expect(
+      calls.filter((c) => c.method === 'post' && c.url === '/data-types'),
+    ).toHaveLength(1);
+    expect(calls.some((c) => c.method === 'put')).toBe(false);
+  });
+  it('keeps an empty type page distinct from an empty catalogue and preserves the requested page through failure', async () => {
+    const { calls, handlers, user } = fixture('/data-types', typeManager);
+    handlers.set('get /data-types', (c) =>
+      ok({
+        items: c.params.page === 1 ? [dtype] : [],
+        total: 21,
+        page: c.params.page,
+        page_size: 20,
+      }),
+    );
+    await screen.findByText('第1页 · 共21项');
+    await user.click(screen.getByRole('button', { name: '下一页' }));
+    await screen.findByText('当前页没有数据类型，请翻页或刷新目录核对。');
+    expect(screen.queryByText('还没有数据类型。')).toBeNull();
+    expect(screen.getByText('第2页 · 共21项')).toBeTruthy();
+    handlers.set('get /data-types', () => ({
+      status: 503,
+      data: { error_code: 'DATA_UNAVAILABLE' },
+    }));
+    await user.click(screen.getByRole('button', { name: '刷新类型目录' }));
+    await screen.findByRole('alert');
+    expect(
+      screen.queryByText('当前页没有数据类型，请翻页或刷新目录核对。'),
+    ).toBeNull();
+    expect(screen.queryByText('还没有数据类型。')).toBeNull();
+    handlers.set('get /data-types', (c) =>
+      ok({ items: [], total: 0, page: c.params.page, page_size: 20 }),
+    );
+    await user.click(screen.getByRole('button', { name: '刷新类型目录' }));
+    await screen.findByText('还没有数据类型。');
+    expect(screen.getByText('第2页 · 共0项')).toBeTruthy();
+    expect(calls.filter((c) => c.url === '/data-types').at(-1)?.params).toEqual(
+      { page: 2, page_size: 20 },
+    );
+    expect(
+      calls.some((c) => c.method !== 'get' && !c.url?.startsWith('/auth/')),
+    ).toBe(false);
+  });
   it('distinguishes an empty record page from zero matches and preserves explicit paging', async () => {
     const { calls, handlers, user } = fixture();
     handlers.set('get /data-records', (c) =>

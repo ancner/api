@@ -67,7 +67,7 @@ export function TypesPage() {
       <p className="notice">
         类型定义校验、去重和可见投影。首次激活后定义冻结；请勿把密码或Token写入类型配置或低敏投影。
       </p>
-      <section className="panel space-y-4">
+      <section className="panel space-y-4" aria-busy={types.isFetching}>
         <Button
           disabled={busy || types.isFetching}
           onClick={() => {
@@ -77,7 +77,7 @@ export function TypesPage() {
         >
           刷新类型目录
         </Button>
-        {types.isPending ? (
+        {types.isPending || types.isFetching ? (
           <p role="status">正在读取类型目录…</p>
         ) : types.isError ? (
           <p role="alert">
@@ -85,7 +85,13 @@ export function TypesPage() {
           </p>
         ) : (
           <>
-            {types.data.items.length === 0 && <p>还没有数据类型。</p>}
+            {types.data.items.length === 0 && (
+              <p>
+                {types.data.total === 0
+                  ? '还没有数据类型。'
+                  : '当前页没有数据类型，请翻页或刷新目录核对。'}
+              </p>
+            )}
             <ul className="space-y-3">
               {types.data.items.map((v) => (
                 <li key={v.id} className="rounded-md border p-3">
@@ -119,7 +125,7 @@ export function TypesPage() {
           </>
         )}
       </section>
-      {selected && !types.isError && (
+      {selected && !types.isFetching && !types.isError && (
         <TypeDetail
           key={`${selected.id}:${selected.revision}`}
           value={selected}
@@ -133,6 +139,7 @@ export function TypesPage() {
       {allows(profile, 'data.type.manage') && (
         <CreateType
           refresh={() => {
+            setSelected(undefined);
             void types.refetch();
           }}
         />

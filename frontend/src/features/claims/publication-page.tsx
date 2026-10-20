@@ -69,6 +69,7 @@ function PublicationView({
   });
   async function refresh() {
     setConfirmed(false);
+    setMessage(undefined);
     const result = await row.refetch();
     if (!alive.current || !result.isSuccess) return;
     setStale(false);
@@ -85,7 +86,8 @@ function PublicationView({
     }
   }
   async function change(status: 'published' | 'withdrawn') {
-    if (!confirmed || unknown || stale || !row.isSuccess) return;
+    if (!confirmed || unknown || stale || !row.isSuccess || row.isFetching)
+      return;
     const revision = row.data?.revision ?? 0;
     setMessage(undefined);
     setConfirmed(false);
@@ -130,7 +132,10 @@ function PublicationView({
   const locked =
     busy || row.isFetching || !confirmed || Boolean(unknown) || stale;
   return (
-    <main className="mt-8 space-y-5">
+    <main
+      className="mt-8 space-y-5"
+      aria-busy={row.isFetching || operation.pending}
+    >
       <h1 className="text-3xl font-semibold">发布设置</h1>
       <Link className="nav-item" to="/publications">
         返回发布管理
@@ -154,7 +159,7 @@ function PublicationView({
       >
         {unknown ? '核对发布结果' : '读取当前发布状态'}
       </Button>
-      {row.isPending ? (
+      {row.isPending || row.isFetching ? (
         <p role="status">正在读取发布设置…</p>
       ) : row.isError ? (
         <p role="alert">{claimError(row.error)}</p>

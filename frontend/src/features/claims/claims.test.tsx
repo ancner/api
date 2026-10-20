@@ -707,6 +707,38 @@ describe('permanent claim workspace', () => {
   });
 });
 describe('explicit publication workspace', () => {
+  it('hides the old publication confirmation during refresh and requires confirmation of the new state', async () => {
+    const { calls, handlers, user } = fixture(`/publications/${rid}`, admin);
+    await screen.findByText('已发布 · 版本 1');
+    await user.click(screen.getByRole('checkbox'));
+    let finish!: (reply: Reply) => void;
+    handlers.set(
+      `get /data-publications/${rid}`,
+      () =>
+        new Promise<Reply>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await user.click(screen.getByRole('button', { name: '读取当前发布状态' }));
+    await waitFor(() => expect(finish).toBeTypeOf('function'));
+    expect(screen.queryByText('已发布 · 版本 1')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: '确认撤回' })).toBeNull();
+    expect(screen.getByText('正在读取发布设置…')).toBeTruthy();
+    await act(async () =>
+      finish(ok({ ...publication, revision: 2, status: 'withdrawn' })),
+    );
+    await screen.findByText('已撤回 · 版本 2');
+    expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(
+      false,
+    );
+    expect(
+      (screen.getByRole('button', { name: '确认发布' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(calls.some((c) => c.method === 'put')).toBe(false);
+    expect(calls.some((c) => c.url?.endsWith('/payload'))).toBe(false);
+  });
   it('requires confirmation and uses the read revision without loading plaintext', async () => {
     const { calls, handlers, user } = fixture(`/publications/${rid}`, admin);
     handlers.set(`get /data-publications/${rid}`, () =>
@@ -763,7 +795,21 @@ describe('explicit publication workspace', () => {
     await user.click(screen.getByRole('checkbox'));
     await user.click(screen.getByRole('button', { name: '确认撤回' }));
     await screen.findByRole('button', { name: '核对发布结果' });
+    const oldMessage = screen.getByRole('alert').textContent!;
+    let finish!: (reply: Reply) => void;
+    handlers.set(
+      `get /data-publications/${rid}`,
+      () =>
+        new Promise<Reply>((resolve) => {
+          finish = resolve;
+        }),
+    );
     await user.click(screen.getByRole('button', { name: '核对发布结果' }));
+    await waitFor(() => expect(finish).toBeTypeOf('function'));
+    expect(screen.queryByText(oldMessage)).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.getByText('正在读取发布设置…')).toBeTruthy();
+    await act(async () => finish(ok(publication)));
     await screen.findByText(
       '暂未查到更高版本；旧请求仍可能提交，请稍后继续核对，不能重复写入。',
     );
