@@ -98,8 +98,11 @@ function TokenList({
   const base = `/users/${owner.id}/tokens`;
   const [page, setPage] = useState(1);
   const [issuing, setIssuing] = useState(false);
-  const [selected, setSelected] =
-    useState<z.infer<typeof tokenPageSchema>['items'][number]>();
+  const [selection, setSelection] = useState<{
+    item: z.infer<typeof tokenPageSchema>['items'][number];
+    snapshot: z.infer<typeof tokenPageSchema> | undefined;
+    readAt: number;
+  }>();
   const [uncertain, setUncertain] = useState(false);
   const operation = useSecretOperation();
   const alive = useRef(true);
@@ -126,16 +129,34 @@ function TokenList({
         ),
       }),
   });
+  const selected =
+    !entries.isFetching &&
+    entries.isSuccess &&
+    selection?.snapshot === entries.data &&
+    selection?.readAt === entries.dataUpdatedAt
+      ? selection?.item
+      : undefined;
+  function setSelected(
+    item?: z.infer<typeof tokenPageSchema>['items'][number],
+  ) {
+    setSelection(
+      item
+        ? { item, snapshot: entries.data, readAt: entries.dataUpdatedAt }
+        : undefined,
+    );
+  }
   async function reread() {
     setSelected(undefined);
-    setUncertain(false);
     setIssuing(false);
     await queries.invalidateQueries({
       queryKey: ['identity', 'tokens', owner.id],
+      refetchType: 'none',
     });
+    const result = await entries.refetch();
+    if (alive.current && result.isSuccess) setUncertain(false);
   }
   async function revoke() {
-    if (!selected || uncertain || !canRevoke) return;
+    if (!selected || uncertain || !canRevoke || entries.isFetching) return;
     await operation.run(async () => {
       try {
         await session.request({
@@ -165,7 +186,10 @@ function TokenList({
       </p>
     );
   return (
-    <main className="mt-8 space-y-6">
+    <main
+      className="mt-8 space-y-6"
+      aria-busy={entries.isFetching || operation.pending}
+    >
       {target && (
         <Link to={`/users/${target.id}`} className="text-sm underline">
           返回用户详情
@@ -228,7 +252,13 @@ function TokenList({
         <>
           {canIssue && (
             <Button
-              disabled={busy || Boolean(selected) || uncertain}
+              disabled={
+                busy ||
+                entries.isFetching ||
+                !entries.isSuccess ||
+                Boolean(selected) ||
+                uncertain
+              }
               onClick={() => setIssuing(true)}
             >
               签发 Token
@@ -245,7 +275,7 @@ function TokenList({
                 撤销结果尚未确认，请先刷新 Token 核对，不要重复提交。
               </p>
               <Button
-                disabled={busy}
+                disabled={busy || entries.isFetching}
                 onClick={() => {
                   void reread();
                 }}
@@ -294,7 +324,7 @@ function TokenList({
                 刷新 Token
               </Button>
             </div>
-            {entries.isPending ? (
+            {entries.isPending || entries.isFetching ? (
               <p role="status">正在读取 Token…</p>
             ) : entries.isError ? (
               <p role="alert">{publicError(entries.error)}</p>

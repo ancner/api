@@ -390,6 +390,253 @@ describe('API Token and read-only audit workspace', () => {
     await screen.findByText('未能确认服务返回的结果，请重新登录核对。');
     expect(screen.queryByRole('button', { name: '撤销此 Token' })).toBeNull();
   });
+  it.each(['failure', 'page', 'size', 'owner'])(
+    'keeps token reconciliation locked after an invalid %s read',
+    async (kind) => {
+      const { user, handlers, calls } = tokenFixture();
+      await user.click(
+        await screen.findByRole('button', { name: '撤销此 Token' }),
+      );
+      handlers.set(`delete ${tokenBase}/${tokenId}`, () =>
+        denied(503, 'AUTH_UNAVAILABLE'),
+      );
+      await user.click(screen.getByRole('button', { name: '确认撤销 Token' }));
+      await screen.findByText(
+        '撤销结果尚未确认，请先刷新 Token 核对，不要重复提交。',
+      );
+      handlers.set(`get ${tokenBase}`, () =>
+        kind === 'failure'
+          ? denied(503, 'AUTH_UNAVAILABLE')
+          : ok({
+              items: [
+                { ...tokenMetadata, user_id: kind === 'owner' ? memberId : id },
+              ],
+              total: 1,
+              page: kind === 'page' ? 2 : 1,
+              page_size: kind === 'size' ? 10 : 20,
+            }),
+      );
+      await user.click(screen.getByRole('button', { name: '刷新 Token 核对' }));
+      const list = screen
+        .getByRole('heading', { name: 'Token 列表' })
+        .closest('section')!;
+      await within(list).findByRole('alert');
+      expect(
+        screen.getByText(
+          '撤销结果尚未确认，请先刷新 Token 核对，不要重复提交。',
+        ),
+      ).not.toBeNull();
+      expect(
+        (
+          screen.getByRole('button', {
+            name: '签发 Token',
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true);
+      expect(
+        screen.queryByRole('button', { name: '确认撤销 Token' }),
+      ).toBeNull();
+      handlers.set(`get ${tokenBase}`, () =>
+        ok({ items: [tokenMetadata], total: 1, page: 1, page_size: 20 }),
+      );
+      await user.click(screen.getByRole('button', { name: '刷新 Token 核对' }));
+      await waitFor(() =>
+        expect(
+          (
+            screen.getByRole('button', {
+              name: '撤销此 Token',
+            }) as HTMLButtonElement
+          ).disabled,
+        ).toBe(false),
+      );
+      expect(calls.filter((call) => call.method === 'delete')).toHaveLength(1);
+    },
+  );
+  it('keeps token revocation unknown during a slow metadata reconciliation', async () => {
+    const { user, handlers, calls } = tokenFixture();
+    await user.click(
+      await screen.findByRole('button', { name: '撤销此 Token' }),
+    );
+    handlers.set(`delete ${tokenBase}/${tokenId}`, () =>
+      denied(503, 'AUTH_UNAVAILABLE'),
+    );
+    await user.click(screen.getByRole('button', { name: '确认撤销 Token' }));
+    await screen.findByRole('button', { name: '刷新 Token 核对' });
+    let release!: (reply: Reply) => void;
+    handlers.set(
+      `get ${tokenBase}`,
+      () =>
+        new Promise<Reply>((done) => {
+          release = done;
+        }),
+    );
+    await user.click(screen.getByRole('button', { name: '刷新 Token 核对' }));
+    await waitFor(() => expect(release).toBeTypeOf('function'));
+    expect(
+      screen.getByText('撤销结果尚未确认，请先刷新 Token 核对，不要重复提交。'),
+    ).not.toBeNull();
+    expect(
+      (
+        screen.getByRole('button', {
+          name: '刷新 Token 核对',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: '签发 Token' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(screen.queryByRole('button', { name: '撤销此 Token' })).toBeNull();
+    await act(async () =>
+      release(ok({ items: [tokenMetadata], total: 1, page: 1, page_size: 20 })),
+    );
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole('button', {
+            name: '撤销此 Token',
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false),
+    );
+    expect(calls.filter((call) => call.method === 'delete')).toHaveLength(1);
+  });
+  it('hides old token controls during a regular metadata refresh', async () => {
+    const { user, handlers } = tokenFixture();
+    await screen.findByRole('button', { name: '撤销此 Token' });
+    let release!: (reply: Reply) => void;
+    handlers.set(
+      `get ${tokenBase}`,
+      () =>
+        new Promise<Reply>((done) => {
+          release = done;
+        }),
+    );
+    await user.click(screen.getByRole('button', { name: '刷新 Token' }));
+    await waitFor(() => expect(release).toBeTypeOf('function'));
+    expect(screen.queryByRole('button', { name: '撤销此 Token' })).toBeNull();
+    expect(
+      (screen.getByRole('button', { name: '签发 Token' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    await act(async () =>
+      release(ok({ items: [tokenMetadata], total: 1, page: 1, page_size: 20 })),
+    );
+    await screen.findByRole('button', { name: '撤销此 Token' });
+  });
+  it('requires a fresh token selection after an external metadata refresh', async () => {
+    const { user, handlers, application, calls } = tokenFixture();
+    await user.click(
+      await screen.findByRole('button', { name: '撤销此 Token' }),
+    );
+    let release!: (reply: Reply) => void;
+    handlers.set(
+      `get ${tokenBase}`,
+      () =>
+        new Promise<Reply>((done) => {
+          release = done;
+        }),
+    );
+    let refresh!: Promise<void>;
+    act(() => {
+      refresh = application.queries.invalidateQueries({
+        queryKey: ['identity', 'tokens', id],
+      });
+    });
+    await waitFor(() => expect(release).toBeTypeOf('function'));
+    expect(screen.queryByRole('button', { name: '确认撤销 Token' })).toBeNull();
+    await act(async () => {
+      release(ok({ items: [tokenMetadata], total: 1, page: 1, page_size: 20 }));
+      await refresh;
+    });
+    await screen.findByRole('button', { name: '撤销此 Token' });
+    expect(screen.queryByRole('button', { name: '确认撤销 Token' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '撤销此 Token' }));
+    expect(
+      (
+        screen.getByRole('button', {
+          name: '确认撤销 Token',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+    expect(calls.filter((call) => call.method === 'delete')).toHaveLength(0);
+  });
+  it.each(['delivered', 'unknown'])(
+    'clears %s issuance before reading metadata and blocks new issuance after read failure',
+    async (kind) => {
+      const { user, handlers, calls, application } = tokenFixture();
+      if (kind === 'unknown')
+        handlers.set(`post ${tokenBase}`, () =>
+          denied(503, 'AUTH_UNAVAILABLE'),
+        );
+      await fillToken(user);
+      await user.click(screen.getByRole('button', { name: '确认签发' }));
+      if (kind === 'delivered') await screen.findByLabelText('API Token 原文');
+      else await screen.findByRole('heading', { name: '签发结果尚未确认' });
+      let release!: (reply: Reply) => void;
+      handlers.set(
+        `get ${tokenBase}`,
+        () =>
+          new Promise<Reply>((done) => {
+            release = done;
+          }),
+      );
+      await user.click(
+        screen.getByRole('button', {
+          name:
+            kind === 'delivered' ? '完成并清除 Token 原文' : '核对 Token 列表',
+        }),
+      );
+      await waitFor(() => expect(release).toBeTypeOf('function'));
+      expect(screen.queryByLabelText('API Token 原文')).toBeNull();
+      expect(
+        (
+          screen.getByRole('button', {
+            name: '签发 Token',
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true);
+      await act(async () => release(denied(503, 'AUTH_UNAVAILABLE')));
+      await within(
+        screen.getByRole('heading', { name: 'Token 列表' }).closest('section')!,
+      ).findByRole('alert');
+      expect(
+        (
+          screen.getByRole('button', {
+            name: '签发 Token',
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true);
+      handlers.set(`get ${tokenBase}`, () =>
+        ok({ items: [tokenMetadata], total: 1, page: 1, page_size: 20 }),
+      );
+      await user.click(screen.getByRole('button', { name: '刷新 Token' }));
+      await waitFor(() =>
+        expect(
+          (
+            screen.getByRole('button', {
+              name: '签发 Token',
+            }) as HTMLButtonElement
+          ).disabled,
+        ).toBe(false),
+      );
+      expect(screen.queryByLabelText('API Token 原文')).toBeNull();
+      expect(
+        calls.filter(
+          (call) => call.method === 'post' && call.url === tokenBase,
+        ),
+      ).toHaveLength(1);
+      expect(
+        JSON.stringify(
+          application.queries
+            .getQueryCache()
+            .getAll()
+            .map((q) => q.state.data),
+        ),
+      ).not.toContain(apiToken);
+      expect(application.queries.getMutationCache().getAll()).toHaveLength(0);
+    },
+  );
   it('blocks other human tokens despite user visibility', async () => {
     const profile: Profile = {
       ...adminProfile,
