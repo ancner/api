@@ -203,6 +203,45 @@ it('lists only one device with explicit stable pagination and state filters', as
     ),
   ).toHaveLength(0);
 });
+it('keeps an empty task page distinct from no matching tasks without resetting the query', async () => {
+  const { calls, handlers, user } = fixture(`/devices/${device}/tasks`);
+  handlers.set('get /device-tasks', (c) =>
+    ok({
+      items: c.params.page === 1 ? [task] : [],
+      total: 21,
+      page: c.params.page,
+      page_size: 20,
+    }),
+  );
+  await screen.findByText('第1页 · 共21项');
+  const initialReads = calls.filter((c) => c.url === '/device-tasks').length;
+  await user.click(screen.getByRole('button', { name: '下一页' }));
+  await screen.findByText('当前页没有任务，请翻页或刷新列表核对。');
+  expect(screen.queryByText('当前条件下没有任务。')).toBeNull();
+  expect(screen.getByText('第2页 · 共21项')).toBeTruthy();
+  const reads = () => calls.filter((c) => c.url === '/device-tasks');
+  expect(reads()).toHaveLength(initialReads + 1);
+  await user.click(screen.getByRole('button', { name: '读取当前任务列表' }));
+  await screen.findByText('当前页没有任务，请翻页或刷新列表核对。');
+  expect(reads()).toHaveLength(initialReads + 2);
+  expect(reads().at(-1)?.params).toEqual({
+    device_id: device,
+    page: 2,
+    page_size: 20,
+  });
+  handlers.set('get /device-tasks', (c) =>
+    ok({ items: [], total: 0, page: c.params.page, page_size: 20 }),
+  );
+  await user.click(screen.getByRole('button', { name: '上一页' }));
+  await screen.findByText('当前条件下没有任务。');
+  expect(
+    screen.queryByText('当前页没有任务，请翻页或刷新列表核对。'),
+  ).toBeNull();
+  expect(screen.getByText('第1页 · 共0项')).toBeTruthy();
+  expect(
+    calls.some((c) => c.method !== 'get' && !c.url?.startsWith('/auth/')),
+  ).toBe(false);
+});
 async function createDraft() {
   const ctx = fixture(`/devices/${device}/tasks`);
   await ctx.user.click(await screen.findByRole('button', { name: '创建任务' }));

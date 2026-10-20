@@ -162,7 +162,13 @@ export function ClaimsPage() {
             <p role="alert">{claimError(rows.error)}</p>
           ) : (
             <>
-              {rows.data.items.length === 0 && <p>当前条件下没有领取记录。</p>}
+              {rows.data.items.length === 0 && (
+                <p>
+                  {rows.data.total === 0
+                    ? '当前条件下没有领取记录。'
+                    : '当前页没有领取记录，请翻页或刷新列表核对。'}
+                </p>
+              )}
               <ul className="space-y-3">
                 {rows.data.items.map((row) => (
                   <li className="rounded-md border p-3" key={row.id}>

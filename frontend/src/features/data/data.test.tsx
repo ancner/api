@@ -157,6 +157,41 @@ function fixture(path = '/data', authority = profile) {
   return { calls, handlers, application, user: userEvent.setup() };
 }
 describe('data workspace', () => {
+  it('distinguishes an empty record page from zero matches and preserves explicit paging', async () => {
+    const { calls, handlers, user } = fixture();
+    handlers.set('get /data-records', (c) =>
+      ok({
+        items: c.params.page === 1 ? [row] : [],
+        total: 21,
+        page: c.params.page,
+        page_size: 20,
+      }),
+    );
+    await screen.findByText('第1页 · 共21项');
+    const initialReads = calls.filter((c) => c.url === '/data-records').length;
+    await user.click(screen.getByRole('button', { name: '下一页' }));
+    await screen.findByText('当前页没有数据记录，请翻页或刷新列表核对。');
+    expect(screen.queryByText('当前条件下没有数据记录。')).toBeNull();
+    expect(screen.getByText('第2页 · 共21项')).toBeTruthy();
+    const reads = () => calls.filter((c) => c.url === '/data-records');
+    expect(reads()).toHaveLength(initialReads + 1);
+    await user.click(screen.getByRole('button', { name: '刷新数据记录' }));
+    await screen.findByText('当前页没有数据记录，请翻页或刷新列表核对。');
+    expect(reads()).toHaveLength(initialReads + 2);
+    expect(reads().at(-1)?.params).toEqual({ page: 2, page_size: 20 });
+    handlers.set('get /data-records', (c) =>
+      ok({ items: [], total: 0, page: c.params.page, page_size: 20 }),
+    );
+    await user.click(screen.getByRole('button', { name: '上一页' }));
+    await screen.findByText('当前条件下没有数据记录。');
+    expect(
+      screen.queryByText('当前页没有数据记录，请翻页或刷新列表核对。'),
+    ).toBeNull();
+    expect(screen.getByText('第1页 · 共0项')).toBeTruthy();
+    expect(
+      calls.some((c) => c.method !== 'get' && !c.url?.startsWith('/auth/')),
+    ).toBe(false);
+  });
   it('rejects lossy multiline paste and drop in assistant inputs while preserving the original JSON fallback', async () => {
     const { user, calls } = fixture('/data-types', typeManager);
     await user.click(

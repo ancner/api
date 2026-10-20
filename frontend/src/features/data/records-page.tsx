@@ -182,7 +182,11 @@ export function RecordsPage() {
           ) : (
             <>
               {records.data.items.length === 0 && (
-                <p>当前条件下没有数据记录。</p>
+                <p>
+                  {records.data.total === 0
+                    ? '当前条件下没有数据记录。'
+                    : '当前页没有数据记录，请翻页或刷新列表核对。'}
+                </p>
               )}
               <ul className="space-y-3">
                 {records.data.items.map((v) => (

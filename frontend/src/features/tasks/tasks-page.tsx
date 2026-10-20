@@ -108,7 +108,13 @@ function TaskList({
         <p role="alert">{taskError(rows.error)}</p>
       ) : (
         <section className="panel space-y-4">
-          {!rows.data.items.length && <p>当前条件下没有任务。</p>}
+          {!rows.data.items.length && (
+            <p>
+              {rows.data.total === 0
+                ? '当前条件下没有任务。'
+                : '当前页没有任务，请翻页或刷新列表核对。'}
+            </p>
+          )}
           {rows.data.items.map((t) => (
             <article key={t.id} className="border-b pb-3">
               <Link className="nav-item break-all" to={`/device-tasks/${t.id}`}>

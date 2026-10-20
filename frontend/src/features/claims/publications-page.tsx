@@ -159,7 +159,13 @@ export function PublicationsPage() {
           <p role="alert">{claimError(rows.error)}</p>
         ) : (
           <>
-            {!rows.data.items.length && <p>当前条件下没有发布记录。</p>}
+            {!rows.data.items.length && (
+              <p>
+                {rows.data.total === 0
+                  ? '当前条件下没有发布记录。'
+                  : '当前页没有发布记录，请翻页或刷新列表核对。'}
+              </p>
+            )}
             <ul className="space-y-3">
               {rows.data.items.map((row) => (
                 <li className="rounded-md border p-3" key={row.record_id}>

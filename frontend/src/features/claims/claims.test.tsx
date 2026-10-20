@@ -169,6 +169,61 @@ function noSecrets(application: ApplicationSession) {
   );
 }
 describe('permanent claim workspace', () => {
+  it.each([
+    {
+      path: '/claims',
+      api: '/data-claims',
+      authority: profile,
+      item: claim,
+      label: '领取记录',
+      refresh: '刷新领取记录',
+    },
+    {
+      path: '/publications',
+      api: '/data-publications',
+      authority: admin,
+      item: publication,
+      label: '发布记录',
+      refresh: '刷新发布记录',
+    },
+  ])(
+    'distinguishes an empty $path page from zero matches without changing requests',
+    async ({ path, api, authority, item, label, refresh }) => {
+      const { calls, handlers, user } = fixture(path, authority);
+      handlers.set(`get ${api}`, (c) =>
+        ok({
+          items: c.params.page === 1 ? [item] : [],
+          total: 21,
+          page: c.params.page,
+          page_size: 20,
+        }),
+      );
+      await screen.findByText('第1页 · 共21项');
+      const initialReads = calls.filter((c) => c.url === api).length;
+      await user.click(screen.getByRole('button', { name: '下一页' }));
+      await screen.findByText(`当前页没有${label}，请翻页或刷新列表核对。`);
+      expect(screen.queryByText(`当前条件下没有${label}。`)).toBeNull();
+      expect(screen.getByText('第2页 · 共21项')).toBeTruthy();
+      const reads = () => calls.filter((c) => c.url === api);
+      expect(reads()).toHaveLength(initialReads + 1);
+      await user.click(screen.getByRole('button', { name: refresh }));
+      await screen.findByText(`当前页没有${label}，请翻页或刷新列表核对。`);
+      expect(reads()).toHaveLength(initialReads + 2);
+      expect(reads().at(-1)?.params).toEqual({ page: 2, page_size: 20 });
+      handlers.set(`get ${api}`, (c) =>
+        ok({ items: [], total: 0, page: c.params.page, page_size: 20 }),
+      );
+      await user.click(screen.getByRole('button', { name: '上一页' }));
+      await screen.findByText(`当前条件下没有${label}。`);
+      expect(
+        screen.queryByText(`当前页没有${label}，请翻页或刷新列表核对。`),
+      ).toBeNull();
+      expect(screen.getByText('第1页 · 共0项')).toBeTruthy();
+      expect(
+        calls.some((c) => c.method !== 'get' && !c.url?.startsWith('/auth/')),
+      ).toBe(false);
+    },
+  );
   it('selects a catalogue type without claiming and freezes selection after an unknown result', async () => {
     const { handlers, user, calls } = fixture('/claims', {
       ...profile,
