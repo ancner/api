@@ -12,6 +12,8 @@ UX-01列表体验已由#207签收，ADR-024统计增量已由#220完整验收。
 
 后台操作、统计口径、原文清理及未知响应核对见[团队使用指南](docs/team-data-workspace-guide.md)。
 
+组织团队内部人工试用时，使用[人工试用方案](docs/internal-team-trial-plan.md)：先核对隔离环境、人员和合成材料，再按角色走查现有数据闭环。方案准备完成不表示已经部署或开展试用；实际执行结果仍统一见状态中心。
+
 程序接入从[程序数据闭环接入指南](docs/program-data-integration.md)开始：涵盖Token范围、提交/领取编号、未知结果核对和独立原文读取。该指南只说明现有契约，不提供SDK或自动重试实现。
 
 机器接入统一入口见[接入索引与离线契约](docs/machine-api-integration.md)，详细边界见[已批准ADR-028完整方案](docs/open-api-review.md)。沿用现有API Token和精确scope；本次离线契约与行为绑定已按A→B完整签收，在线文档保持关闭，实际证据及未覆盖的真实调用方/生产范围见状态中心。
@@ -114,7 +116,7 @@ nginx_check 使用固定 Nginx 基础镜像和一次性 Python HTTP 服务，在
 
 后端 GitLab CI 使用一次性 PostgreSQL 17.11 与 Redis 7.4.7 服务，任务内配置 TEST_ 变量，运行全部测试且要求连接配置齐全。合成数据库密码仅用于该隔离任务，不复用于开发或生产。uv 二进制从固定官方 wheel 提取前校验 SHA-256，仅落在项目 `.cache/ci-tools`，不使用全局 pip 或自动下载 Python；bootstrap 限定 Linux x86_64 CI。测试只在隔离schema/服务内迁移身份、数据与领取结构，结束后清理，不连接或修改生产数据库。
 
-Alembic已包含`0001_identity`、`0002_data_foundation`、`0003_claim_foundation`、`0004_device_foundation`及`0005_device_presence`迁移链，覆盖身份、数据/密钥、发布/永久领取、设备基础台账及最近心跳事实结构；`migrations/env.py`已接入metadata。可以离线查看仓库历史：
+Alembic已包含`0001_identity`、`0002_data_foundation`、`0003_claim_foundation`、`0004_device_foundation`、`0005_device_presence`及`0006_device_tasks`迁移链，覆盖身份、数据/密钥、发布/永久领取、设备基础台账、最近心跳及任务事实结构；`migrations/env.py`已接入metadata。可以离线查看仓库历史：
 
 ```powershell
 cd backend
