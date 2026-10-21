@@ -1,6 +1,6 @@
 # 流水线离线镜像交付方案
 
-2026-10-22；当前依据ADR-032及用户在明确离线文件选项后提出的“不需要服务器拉取，保存在gitlab上就行了啊”实施。该指令将ADR-031的Registry保存方式替换为GitLab流水线附件；原[Registry方案固定快照](https://git.anid.cn/ancner/api/-/blob/5c8eeee/docs/image-delivery-plan.md)及失败证据保留，不再要求配置Registry。实际进度唯一见[状态中心](../PROJECT_STATUS.md)。
+2026-10-22；依据用户直接指定的ADR-032实施，已完成完整十项CI及真实离线包导入/ID/SHA/清理/附件上传与小型文件下载核对，正式签收。该指令将ADR-031的Registry保存方式替换为GitLab流水线附件；原[Registry方案固定快照](https://git.anid.cn/ancner/api/-/blob/5c8eeee/docs/image-delivery-plan.md)及失败证据保留，不再要求配置Registry。准确版本、下载入口和证明边界唯一见[状态中心](../PROJECT_STATUS.md)。
 
 ## 1. 目标与边界
 

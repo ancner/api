@@ -1,6 +1,6 @@
 # 部署镜像包下载与核对
 
-依据[ADR-032方案](image-delivery-plan.md)交付；实际签收和下载入口唯一见[状态中心](../PROJECT_STATUS.md)。用户已明确选择保存在GitLab中供直接下载，当前交付不使用Container Registry，也不需要配置其地址。实际试用搭建仍暂缓，本说明不是部署授权。
+依据[ADR-032方案](image-delivery-plan.md)交付，当前已有完整验收且可下载的版本；准确签收和下载入口唯一见[状态中心](../PROJECT_STATUS.md)。用户已明确选择保存在GitLab中供直接下载，当前交付不使用Container Registry，也不需要配置其地址。实际试用搭建仍暂缓，本说明不是部署授权。
 
 ## 从GitLab下载
 
