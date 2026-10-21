@@ -75,17 +75,11 @@ for image_id in "$backend_id" "$frontend_id"; do
 done
 test "$backend_id" != "$frontend_id"
 test -s "$directory/images.tmp"
-test "$(docker image inspect --format '{{.Id}}' "$backend")" = "$backend_id"
-test "$(docker image inspect --format '{{.Id}}' "$frontend")" = "$frontend_id"
-IMAGE_DELIVERY_SHELL_SOURCE=$(cat ci/image-delivery.sh)
-IMAGE_DELIVERY_CI_SOURCE=$(cat .gitlab-ci.yml)
-export IMAGE_DELIVERY_SHELL_SOURCE IMAGE_DELIVERY_CI_SOURCE
-docker run --rm -i --log-driver none --network none --read-only --tmpfs /tmp \
-  --memory 512m --cpus 1 -e IMAGE_DELIVERY_SHELL_SOURCE -e IMAGE_DELIVERY_CI_SOURCE \
-  --entrypoint python "$backend" - < ci/test_image_delivery.py
-unset IMAGE_DELIVERY_SHELL_SOURCE IMAGE_DELIVERY_CI_SOURCE
-# Remove both local tags before reloading the exact exported archive.
-docker image rm "$backend" "$frontend" >/dev/null
+# Compose cleanup may remove any tagged reference of a labeled build image.
+# Restore from the exported bytes, never depend on a retained acceptance tag.
+for ref in "$backend" "$frontend" "$project-backend" "$project-frontend"; do
+  docker image rm "$ref" >/dev/null 2>&1 || true
+done
 for ref in "$backend" "$frontend"; do
   if docker image inspect "$ref" >/dev/null 2>&1; then exit 1; fi
 done
@@ -96,6 +90,13 @@ for service in backend frontend; do
   test "$(docker image inspect --format '{{.Id}}' "$target")" = "$expected_id"
   test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$target")" = linux/amd64
 done
+IMAGE_DELIVERY_SHELL_SOURCE=$(cat ci/image-delivery.sh)
+IMAGE_DELIVERY_CI_SOURCE=$(cat .gitlab-ci.yml)
+export IMAGE_DELIVERY_SHELL_SOURCE IMAGE_DELIVERY_CI_SOURCE
+docker run --rm -i --log-driver none --network none --read-only --tmpfs /tmp \
+  --memory 512m --cpus 1 -e IMAGE_DELIVERY_SHELL_SOURCE -e IMAGE_DELIVERY_CI_SOURCE \
+  --entrypoint python "$backend" - < ci/test_image_delivery.py
+unset IMAGE_DELIVERY_SHELL_SOURCE IMAGE_DELIVERY_CI_SOURCE
 export IMAGE_DELIVERY_BACKEND_ID="$backend_id" IMAGE_DELIVERY_FRONTEND_ID="$frontend_id"
 manifest_program=$(cat ci/test_image_delivery.py)
 docker run --rm -i --log-driver none --network none --read-only --tmpfs /tmp \

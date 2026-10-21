@@ -343,6 +343,13 @@ class ShellProtocolTests(unittest.TestCase):
                 encoding="utf-8",
                 newline="\n",
             )
+            if failure == "acceptance-cleaned-tags":
+                stub = root / "ci/container-acceptance.sh"
+                stub.write_text(
+                    stub.read_text(encoding="utf-8") + "rm -f images-present\n",
+                    encoding="utf-8",
+                    newline="\n",
+                )
             fake = root / "docker"
             shell = os.environ.get("IMAGE_DELIVERY_TEST_SHELL", "sh")
             if os.name == "nt":
@@ -456,6 +463,12 @@ class ShellProtocolTests(unittest.TestCase):
         result, output, _ = self.exercise("cleanup")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(output)
+
+    def test_acceptance_cleanup_may_remove_both_tags_before_handoff_is_consumed(self):
+        result, output, commands = self.exercise("acceptance-cleaned-tags")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(output)
+        self.assertLess(commands.index("image load"), commands.index("run "))
 
 
 FAKE_DOCKER = r"""
