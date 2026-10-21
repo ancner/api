@@ -1,13 +1,13 @@
 # Vite 7.3.7 精确安全修补方案
 
-日期：2026-10-21。状态：**待用户确认，未安装、未改依赖声明或锁文件**。
+日期：2026-10-21。状态：**用户已明确批准d7b76e2完整§1–7，按精确范围实施验证中，尚未完整签收**。
 当前验收状态唯一见 [PROJECT_STATUS.md](../PROJECT_STATUS.md)，授权规则见 [AGENTS.md](../AGENTS.md)，决定索引为 ADR-029。
 
 ## 1. 背景与实际证据
 
 UX-15 的 5640fa6 / GitLab #509 在 frontend_check/#1809 的 `npm audit --audit-level=high` 失败，尚未执行该任务的类型、规范、测试或构建。报告 Vite 7.0.0–7.3.6 的一项 high，关联三份 launch-editor 公告；不能说成新业务测试失败，也不能用本地429项通过覆盖审计失败。原高危门槛保持。
 
-本地 package.json、package-lock.json 与已安装包均为 Vite 7.3.6，锁中仅一个 Vite 副本。未声明独立 launch-editor；现有 Vite 的 dist/node/chunks/config.js 内打包了 launch-editor 2.14.1。因此新增或 overrides 一个外部 launch-editor 不能据此认定修复了 Vite 内置代码。
+提案核验时，本地 package.json、package-lock.json 与已安装包均为 Vite 7.3.6，锁中仅一个 Vite 副本。未声明独立 launch-editor；旧版 Vite 7.3.6 的 dist/node/chunks/config.js 内打包了 launch-editor 2.14.1。因此新增或 overrides 一个外部 launch-editor 不能据此认定修复了 Vite 内置代码。
 
 ## 2. 公告与影响边界
 
@@ -32,13 +32,13 @@ CI 的 high 是对 Vite 包的审计结论，不能把三份公告都称为 high
 
 - 推荐唯一直接版本变更：frontend 的开发依赖 `vite: 7.3.6 → 7.3.7`，保持精确固定，不用范围、latest 或 `audit fix --force`。
 - [官方版本源码](https://raw.githubusercontent.com/vitejs/vite/v7.3.7/packages/vite/package.json)和[官方包源元数据](https://registry.npmjs.org/vite/7.3.7)均声明 Node `^20.19.0 || >=22.12.0`，允许本项目20.20.2。与本地7.3.6逐键对照，dependencies、optionalDependencies、peerDependencies、engines均无差异；这只是元数据核验，不等于安装/构建兼容已通过。
-- 官方元数据发布的包为 `https://registry.npmjs.org/vite/-/vite-7.3.7.tgz`，integrity 为 `sha512-AHEzTORMbi7/7aXp7w7KZ5+DCUdSeLsJz0grY8xHpc9DHdYb0vQu6DqJfm2tOw3gDExNgPgnJTXxM6syYFHaCA==`。本轮未下载/执行该包；安装时由npm按锁文件校验，保持默认TLS。
+- 官方元数据发布的包为 `https://registry.npmjs.org/vite/-/vite-7.3.7.tgz`，integrity 为 `sha512-AHEzTORMbi7/7aXp7w7KZ5+DCUdSeLsJz0grY8xHpc9DHdYb0vQu6DqJfm2tOw3gDExNgPgnJTXxM6syYFHaCA==`。提案核验时未下载/执行该包；实施时由npm按锁文件校验，保持默认TLS，实际安装与验证见状态中心。
 - 只允许前端项目内更新 package.json、package-lock.json 中的 Vite 根声明/包节点及其必要元数据；其他包的版本、resolved、integrity 不应改变。若解算引入其他包变化，停止安装，先报告精确差异，不能扩大解释为批量升级授权。
 - Python3.11.16、Node20.20.2、npm10.8.2、uv、后端、其他直接/传递包、浏览器资源、镜像基础版本、Runner权限与生产环境全部保持。
 
 ## 5. 确认后的实施顺序
 
-1. 保存当前 Git 基线并核对工作区，使用已核验 mise Node20.20.2 配套 npm10.8.2，仅在 frontend 执行精确锁定更新，禁用生命周期脚本。推荐精确操作为 `npm install --save-dev --save-exact --package-lock-only --ignore-scripts vite@7.3.7`；本方案未执行。先更新锁文件再比较全部包节点；不混用包管理器，不改全局配置或使用其他运行时。
+1. 保存当前 Git 基线并核对工作区，使用已核验 mise Node20.20.2 配套 npm10.8.2，仅在 frontend 执行精确锁定更新，禁用生命周期脚本。推荐精确操作为 `npm install --save-dev --save-exact --package-lock-only --ignore-scripts vite@7.3.7`；此命令仅在用户确认后执行，实际结果见状态中心。先更新锁文件再比较全部包节点；不混用包管理器，不改全局配置或使用其他运行时。
 2. 节点差异符合§4后，在 frontend 用 npm ci --ignore-scripts 复现项目依赖；默认包源/TLS和既有项目缓存不变。没有安装新服务或本机浏览器/Docker。
 3. 运行原高危审计门槛、完整前端质量/429项及构建，核对实际测试数和原文清理/未知状态/迟到身份断言。不得减少断言或延长安全时间窗。
 4. 提交精确包/锁变更与状态，运行原完整八项CI，包含真实PG/Redis、原30浏览器、最后管理员/复核期限/未知写入/跨标签、最终SQL及资源清理。
