@@ -14,6 +14,8 @@ UX-01列表体验已由#207签收，ADR-024统计增量已由#220完整验收。
 
 组织团队内部人工试用时，使用[人工试用方案](docs/internal-team-trial-plan.md)：先核对隔离环境、人员和合成材料，再按角色走查现有数据闭环。方案准备完成不表示已经部署或开展试用；实际执行结果仍统一见状态中心。
 
+尚无隔离环境时，先审查[隔离试用环境搭建方案](docs/internal-trial-environment-plan.md)与ADR-030。当前只有提案；推荐先验收专用配置、再独立授权实际搭建，不直接把本地HTTP Compose或CI短时栈当团队试用入口。
+
 程序接入从[程序数据闭环接入指南](docs/program-data-integration.md)开始：涵盖Token范围、提交/领取编号、未知结果核对和独立原文读取。该指南只说明现有契约，不提供SDK或自动重试实现。
 
 机器接入统一入口见[接入索引与离线契约](docs/machine-api-integration.md)，详细边界见[已批准ADR-028完整方案](docs/open-api-review.md)。沿用现有API Token和精确scope；本次离线契约与行为绑定已按A→B完整签收，在线文档保持关闭，实际证据及未覆盖的真实调用方/生产范围见状态中心。
