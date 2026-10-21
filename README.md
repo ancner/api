@@ -16,7 +16,7 @@ UX-01列表体验已由#207签收，ADR-024统计增量已由#220完整验收。
 
 尚无隔离环境时，参阅[隔离试用环境搭建方案](docs/internal-trial-environment-plan.md)与ADR-030。TRIAL-02A配置与隔离CI已完整签收，实现在[试用配置目录](deploy/trial/README.md)，实际证据见状态中心；TRIAL-02B实际搭建仍须具体环境及独立授权，不直接把本地HTTP Compose或CI短时栈当团队试用入口。
 
-镜像交付按已批准[ADR-031方案](docs/image-delivery-plan.md)实施：受保护main的原九项通过后，最终任务验证并向项目私有Registry推送前后端镜像，按摘要回拉核对后提供版本清单。当前原九项通过，交付阻塞于实例Registry地址预检，尚无已交付版本；获取方法及只读排查见[镜像交付说明](docs/image-delivery-usage.md)，实际验收唯一见状态中心。构建或文档存在不表示已发布，更不自动部署服务器。
+镜像交付按用户指定的[ADR-032离线方案](docs/image-delivery-plan.md)推进：受保护main的原九项通过后，最终任务导出前后端Docker镜像tar.gz，重新导入/核对ID并附SHA-256与版本清单，作为GitLab流水线附件供直接下载，无需Container Registry。当前实现待完整上传验收；获取方法见[镜像包说明](docs/image-delivery-usage.md)，实际证据唯一见状态中心，交付不自动部署服务器。
 
 程序接入从[程序数据闭环接入指南](docs/program-data-integration.md)开始：涵盖Token范围、提交/领取编号、未知结果核对和独立原文读取。该指南只说明现有契约，不提供SDK或自动重试实现。
 

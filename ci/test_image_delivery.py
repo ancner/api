@@ -1,6 +1,8 @@
-"""ADR-031 guards, streaming secret checks and failure protocol tests (stdlib only)."""
+"""ADR-032 offline image guards, streaming pack and failure tests (stdlib only)."""
 
 import base64
+import gzip
+import hashlib
 import io
 import json
 import os
@@ -34,17 +36,9 @@ def context(env):
     require(re.fullmatch(r"[0-9a-f]{40}", env.get("CI_COMMIT_SHA", "")) is not None)
     for key in ("CI_PIPELINE_ID", "CI_JOB_ID"):
         require(re.fullmatch(r"[1-9][0-9]*", env.get(key, "")) is not None)
-    registry = env.get("CI_REGISTRY", "")
-    require(
-        re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?(?::[0-9]{1,5})?", registry)
-        is not None
-    )
-    if ":" in registry:
-        require(1 <= int(registry.rsplit(":", 1)[1]) <= 65535)
-    require(env.get("CI_REGISTRY_IMAGE") == registry + "/ancner/api")
     version = f"sha-{env['CI_COMMIT_SHA']}-p{env['CI_PIPELINE_ID']}-j{env['CI_JOB_ID']}"
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "status": "complete",
         "source_commit": env["CI_COMMIT_SHA"],
         "pipeline_id": int(env["CI_PIPELINE_ID"]),
@@ -54,19 +48,28 @@ def context(env):
     }
 
 
-def manifest(env):
+def manifest(env, source):
     result = context(env)
+    digest = hashlib.sha256()
+    size = 0
+    while chunk := source.read(65536):
+        if size == 0:
+            require(chunk.startswith(b"\x1f\x8b"))
+        size += len(chunk)
+        digest.update(chunk)
+    require(size > 0)
+    result["archive"] = {
+        "filename": f"api-images-{result['version']}-linux-amd64.tar.gz",
+        "format": "docker-save+gzip",
+        "size_bytes": size,
+        "sha256": digest.hexdigest(),
+    }
     result["images"] = {}
     for service in ("backend", "frontend"):
         image_id = env.get(f"IMAGE_DELIVERY_{service.upper()}_ID", "")
-        reference = env.get(f"IMAGE_DELIVERY_{service.upper()}_DIGEST", "")
-        repository = env["CI_REGISTRY_IMAGE"] + "/" + service
         require(re.fullmatch(r"sha256:[0-9a-f]{64}", image_id) is not None)
-        require(reference.startswith(repository + "@"))
-        require(re.fullmatch(r"sha256:[0-9a-f]{64}", reference[len(repository) + 1 :]) is not None)
         result["images"][service] = {
-            "tag": repository + ":" + result["version"],
-            "reference": reference,
+            "tag": "api-platform/" + service + ":" + result["version"],
             "image_id": image_id,
         }
     require(result["images"]["backend"]["image_id"] != result["images"]["frontend"]["image_id"])
@@ -86,14 +89,18 @@ def scan_archive(source, env):
     values = [
         env.get("API_AUTH_JWT_PRIVATE_KEY", ""),
         env.get("API_AUTH_CSRF_KEY", ""),
-        env.get("CI_REGISTRY_PASSWORD", ""),
+        env.get("CI_JOB_TOKEN", ""),
     ]
     require(all(len(value) >= 20 for value in values))
     needles = [
         raw for value in values for raw in (value.encode(), json.dumps(value)[1:-1].encode())
     ]
-    if env.get("CI_REGISTRY_USER"):
-        needles.append(base64.b64encode(f"{env['CI_REGISTRY_USER']}:{values[2]}".encode()))
+    # Optional Registry variables are scanned if present, never required or used.
+    password = env.get("CI_REGISTRY_PASSWORD", "")
+    if password:
+        needles.extend((password.encode(), json.dumps(password)[1:-1].encode()))
+        if env.get("CI_REGISTRY_USER"):
+            needles.append(base64.b64encode(f"{env['CI_REGISTRY_USER']}:{password}".encode()))
     files = set()
     saved_manifest = None
     with tarfile.open(fileobj=source, mode="r|*") as archive:
@@ -124,6 +131,22 @@ def scan_archive(source, env):
     require(len(files) >= 4)
 
 
+def pack_archive(source, destination, env):
+    # Every byte written is consumed by the same secret/structure validator.
+    # On failure the orchestrator removes the incomplete file; no extraction.
+    with gzip.GzipFile(
+        filename="", fileobj=destination, mode="wb", mtime=0, compresslevel=6
+    ) as compressed:
+
+        class PackingReader:
+            def read(self, size=-1):
+                chunk = source.read(size)
+                compressed.write(chunk)
+                return chunk
+
+        scan_archive(PackingReader(), env)
+
+
 def fixture_env():
     return {
         "CI": "true",
@@ -137,16 +160,13 @@ def fixture_env():
         "CI_COMMIT_SHA": "c" * 40,
         "CI_PIPELINE_ID": "500",
         "CI_JOB_ID": "900",
+        "CI_JOB_TOKEN": "synthetic-job-token-never-report",
         "CI_REGISTRY": "registry.example.test:5050",
         "CI_REGISTRY_IMAGE": "registry.example.test:5050/ancner/api",
         "CI_REGISTRY_USER": "fixture-user",
         "CI_REGISTRY_PASSWORD": "synthetic-registry-password-never-report",
         "IMAGE_DELIVERY_BACKEND_ID": "sha256:" + "a" * 64,
         "IMAGE_DELIVERY_FRONTEND_ID": "sha256:" + "b" * 64,
-        "IMAGE_DELIVERY_BACKEND_DIGEST": "registry.example.test:5050/ancner/api/backend@sha256:"
-        + "d" * 64,
-        "IMAGE_DELIVERY_FRONTEND_DIGEST": "registry.example.test:5050/ancner/api/frontend@sha256:"
-        + "e" * 64,
     }
 
 
@@ -171,6 +191,25 @@ def archive_fixture(secret=b"safe"):
 
 
 class DeliveryTests(unittest.TestCase):
+    def test_pack_roundtrip_and_gzip_crc_detects_truncation(self):
+        env = dict(
+            fixture_env(),
+            API_AUTH_JWT_PRIVATE_KEY="key" * 20,
+            API_AUTH_CSRF_KEY="synthetic-csrf-key-material-only",
+        )
+        original = archive_fixture().read()
+        output = io.BytesIO()
+        pack_archive(io.BytesIO(original), output, env)
+        packed = output.getvalue()
+        self.assertEqual(gzip.decompress(packed), original)
+        self.assertEqual(packed[4:8], b"\x00" * 4)
+        with self.assertRaises((EOFError, OSError)):
+            gzip.decompress(packed[:-5])
+        with self.assertRaises(ValueError):
+            pack_archive(archive_fixture(env["CI_JOB_TOKEN"].encode()), io.BytesIO(), env)
+        with self.assertRaises(ValueError):
+            pack_archive(archive_fixture(), io.BytesIO(), dict(env, CI_JOB_TOKEN=""))
+
     def test_context_binds_protected_main_project_and_valid_unique_version(self):
         env = fixture_env()
         self.assertTrue(context(env)["version"].endswith("-p500-j900"))
@@ -191,35 +230,37 @@ class DeliveryTests(unittest.TestCase):
             "CI_COMMIT_SHA": "latest",
             "CI_PIPELINE_ID": "../",
             "CI_JOB_ID": "0",
-            "CI_REGISTRY": "https://registry.invalid",
-            "CI_REGISTRY_IMAGE": "other.invalid/ancner/api",
         }.items():
             with self.subTest(key=key):
                 with self.assertRaises(ValueError) as caught:
                     context(dict(fixture_env(), **{key: value}))
                 self.assertNotIn(value, str(caught.exception))
 
-    def test_manifest_is_whitelisted_and_uses_digest_not_mutable_tag(self):
+    def test_manifest_binds_archive_hash_size_and_both_loaded_image_ids(self):
         env = fixture_env()
         env["UNRELATED_SECRET"] = "secret-not-to-serialize"
-        result = manifest(env)
+        archive = gzip.compress(archive_fixture().read(), mtime=0)
+        result = manifest(env, io.BytesIO(archive))
         text = json.dumps(result)
         self.assertEqual(set(result["images"]), {"backend", "frontend"})
         self.assertNotIn(env["UNRELATED_SECRET"], text)
         self.assertNotIn(env["CI_REGISTRY_PASSWORD"], text)
-        self.assertTrue(result["images"]["backend"]["reference"].endswith("d" * 64))
+        self.assertEqual(result["archive"]["sha256"], hashlib.sha256(archive).hexdigest())
+        self.assertEqual(result["archive"]["size_bytes"], len(archive))
+        self.assertEqual(result["archive"]["format"], "docker-save+gzip")
+        self.assertEqual(set(result["images"]["backend"]), {"tag", "image_id"})
 
     def test_manifest_rejects_missing_swapped_or_invalid_image_evidence(self):
-        for key, value in {
-            "IMAGE_DELIVERY_BACKEND_ID": "",
-            "IMAGE_DELIVERY_FRONTEND_ID": "sha256:" + "a" * 64,
-            "IMAGE_DELIVERY_BACKEND_DIGEST": fixture_env()["IMAGE_DELIVERY_FRONTEND_DIGEST"],
-            "IMAGE_DELIVERY_FRONTEND_DIGEST": (
-                "registry.example.test:5050/ancner/api/frontend:latest"
-            ),
-        }.items():
+        for key, value in (
+            ("IMAGE_DELIVERY_BACKEND_ID", ""),
+            ("IMAGE_DELIVERY_FRONTEND_ID", "sha256:" + "a" * 64),
+            ("IMAGE_DELIVERY_FRONTEND_ID", "sha256:invalid"),
+        ):
             with self.subTest(key=key), self.assertRaises(ValueError):
-                manifest(dict(fixture_env(), **{key: value}))
+                manifest(dict(fixture_env(), **{key: value}), io.BytesIO(b"\x1f\x8btest"))
+        for invalid in (b"", b"plain tar is not a compressed archive"):
+            with self.subTest(size=len(invalid)), self.assertRaises(ValueError):
+                manifest(fixture_env(), io.BytesIO(invalid))
 
     def test_streaming_secret_scan_detects_cross_chunk_and_escaped_pem(self):
         env = dict(
@@ -232,6 +273,7 @@ class DeliveryTests(unittest.TestCase):
             env["API_AUTH_JWT_PRIVATE_KEY"],
             json.dumps(env["API_AUTH_JWT_PRIVATE_KEY"])[1:-1],
             env["API_AUTH_CSRF_KEY"],
+            env["CI_JOB_TOKEN"],
             env["CI_REGISTRY_PASSWORD"],
             base64.b64encode(
                 f"{env['CI_REGISTRY_USER']}:{env['CI_REGISTRY_PASSWORD']}".encode()
@@ -264,6 +306,8 @@ class DeliveryTests(unittest.TestCase):
         self.assertIn("allow_failure: false", block)
         self.assertIn("access: maintainer", block)
         self.assertIn("expire_in: 7 days", block)
+        self.assertIn("output/*.tar.gz", block)
+        self.assertIn("output/SHA256SUMS", block)
         self.assertIn('CI_COMMIT_REF_PROTECTED == "true"', block)
 
 
@@ -291,7 +335,11 @@ class ShellProtocolTests(unittest.TestCase):
                 + "a" * 64
                 + " "
                 + "b" * 64
-                + ' > "$CI_PROJECT_DIR/.cache/image-delivery-$CI_JOB_ID/handoff.tsv"\n',
+                + ' > "$CI_PROJECT_DIR/.cache/image-delivery-$CI_JOB_ID/handoff.tsv"\n'
+                'test "$MOCK_FAILURE" != pack || exit 8\n'
+                'printf "fixture compressed archive" > '
+                '"$CI_PROJECT_DIR/.cache/image-delivery-$CI_JOB_ID/images.tmp"\n'
+                "touch images-present\n",
                 encoding="utf-8",
                 newline="\n",
             )
@@ -338,61 +386,52 @@ class ShellProtocolTests(unittest.TestCase):
                 else ""
             )
             self.assertFalse(auth.exists())
+            output_dir = output.parent
+            if result.returncode:
+                self.assertFalse(output_dir.exists())
+            else:
+                self.assertEqual(len(list(output_dir.iterdir())), 4)
+                self.assertEqual(len(list(output_dir.glob("*.tar.gz"))), 1)
             if env.get("CI_REGISTRY_PASSWORD"):
                 self.assertNotIn(
                     env["CI_REGISTRY_PASSWORD"], result.stdout + result.stderr + commands
                 )
             return result, output.exists(), commands
 
-    def test_success_publishes_both_and_checks_digest_before_manifest(self):
-        result, output, commands = self.exercise()
+    def test_success_exports_and_reloads_before_completion_without_registry(self):
+        removed = {key: "" for key in fixture_env() if key.startswith("CI_REGISTRY")}
+        result, output, commands = self.exercise(mutations=removed)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(output)
-        self.assertEqual(commands.count("push "), 2)
-        self.assertEqual(commands.count("pull "), 2)
-        self.assertLess(commands.index("pull "), commands.index("manifest"))
+        self.assertEqual(commands.count("image load"), 1)
+        self.assertLess(commands.index("image load"), commands.index("manifest"))
+        for forbidden in ("login", "push", "pull"):
+            self.assertNotIn(forbidden, commands)
 
-    def test_acceptance_failure_never_logs_in_or_pushes(self):
+    def test_acceptance_failure_has_no_archive_completion(self):
         result, output, commands = self.exercise("acceptance")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(output)
         self.assertNotIn("login", commands)
         self.assertNotIn("push", commands)
 
-    def test_login_failure_never_pushes_or_completes(self):
-        result, output, commands = self.exercise("login")
+    def test_pack_failure_never_loads_or_completes(self):
+        result, output, commands = self.exercise("pack")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(output)
-        self.assertIn("login ", commands)
-        self.assertNotIn("push", commands)
+        self.assertNotIn("image load", commands)
 
-    def test_partial_remote_push_does_not_produce_completion_or_delete_remote(self):
-        result, output, commands = self.exercise("frontend")
+    def test_load_failure_removes_archive_and_completion(self):
+        result, output, commands = self.exercise("load")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(output)
-        self.assertEqual(commands.count("push "), 2)
-        self.assertNotIn("delete", commands)
+        self.assertIn("image load", commands)
 
-    def test_pulled_id_mismatch_does_not_produce_completion(self):
+    def test_loaded_id_mismatch_does_not_produce_completion(self):
         result, output, commands = self.exercise("mismatch")
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(output)
-        self.assertEqual(commands.count("push "), 1)
-        self.assertEqual(commands.count("pull "), 1)
-
-    def test_missing_registry_address_is_identified_without_pushing(self):
-        result, output, commands = self.exercise(mutations={"CI_REGISTRY": ""})
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(output)
-        self.assertIn("preflight failed: registry_address; values suppressed", result.stderr)
-        self.assertNotIn("push", commands)
-
-    def test_missing_registry_password_is_identified_without_values(self):
-        result, output, commands = self.exercise(mutations={"CI_REGISTRY_PASSWORD": ""})
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(output)
-        self.assertIn("preflight failed: registry_password; values suppressed", result.stderr)
-        self.assertNotIn("login", commands)
+        self.assertNotIn("manifest", commands)
 
     def test_unprotected_context_is_identified_before_docker(self):
         result, output, commands = self.exercise(mutations={"CI_COMMIT_REF_PROTECTED": "false"})
@@ -413,11 +452,18 @@ class ShellProtocolTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(output)
 
+    def test_cleanup_failure_invalidates_completed_archive(self):
+        result, output, _ = self.exercise("cleanup")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(output)
+
 
 FAKE_DOCKER = r"""
 import json, os, sys
 from pathlib import Path
 args = sys.argv[1:]
+state = Path("images-present")
+loaded = Path("loaded")
 with Path("commands").open("a") as stream:
     stream.write(" ".join(args[:2]) + "\n")
 if args[0] == "info":
@@ -426,25 +472,28 @@ if args[0] == "info":
     elif os.environ["MOCK_FAILURE"] == "amd64": print("linux/amd64")
     else: print("linux/x86_64")
 elif args[0] == "run":
-    sys.stdin.read()
+    sys.stdin.buffer.read()
     if "IMAGE_DELIVERY_ACTION=manifest" in args:
         with Path("commands").open("a") as stream: stream.write("manifest\n")
         print(json.dumps({"status": "complete"}))
-elif args[0] == "login":
-    if sys.stdin.read() != os.environ["CI_REGISTRY_PASSWORD"]: sys.exit(2)
-    Path(os.environ["DOCKER_CONFIG"], "config.json").write_text("synthetic auth")
-    if os.environ["MOCK_FAILURE"] == "login": sys.exit(4)
-elif args[0] == "push":
-    if "/frontend:" in args[-1] and os.environ["MOCK_FAILURE"] == "frontend": sys.exit(5)
+elif args[:2] == ["image", "load"]:
+    sys.stdin.buffer.read()
+    if os.environ["MOCK_FAILURE"] == "load": sys.exit(5)
+    state.touch()
+    loaded.touch()
+elif args[:2] == ["image", "rm"]:
+    if any(ref.startswith("api-platform/") for ref in args[2:]):
+        state.unlink(missing_ok=True)
 elif args[:2] == ["image", "inspect"]:
-    if "--format" not in args: sys.exit(1)
-    ref = args[-1]
-    if "RepoDigests" in args[-2]:
-        print(ref.rsplit(":", 1)[0] + "@sha256:" + ("d" if "/backend:" in ref else "e") * 64)
+    if not state.exists(): sys.exit(1)
+    if "--format" not in args: sys.exit(0)
+    if ".Os" in args[-2]: print("linux/amd64")
     else:
-        letter = "a" if "/backend" in ref else "b"
-        if "@" in ref and os.environ["MOCK_FAILURE"] == "mismatch": letter = "f"
+        letter = "a" if "/backend" in args[-1] else "b"
+        if loaded.exists() and os.environ["MOCK_FAILURE"] == "mismatch": letter = "f"
         print("sha256:" + letter * 64)
+elif args[0] == "ps" and os.environ["MOCK_FAILURE"] == "cleanup":
+    print("synthetic-leftover-container")
 """
 
 
@@ -456,10 +505,12 @@ if __name__ == "__main__":
         try:
             if action == "validate":
                 context(os.environ)
+            elif action == "pack":
+                pack_archive(sys.stdin.buffer, sys.stdout.buffer, os.environ)
             elif action == "scan":
                 scan_archive(sys.stdin.buffer, os.environ)
             elif action == "manifest":
-                print(json.dumps(manifest(os.environ), indent=2))
+                print(json.dumps(manifest(os.environ, sys.stdin.buffer), indent=2))
             else:
                 require(False)
         except Exception:

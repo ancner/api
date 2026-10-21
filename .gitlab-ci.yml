@@ -57,6 +57,8 @@ image_delivery:
     paths:
       - .cache/image-delivery-$CI_JOB_ID/output/manifest.json
       - .cache/image-delivery-$CI_JOB_ID/output/README.md
+      - .cache/image-delivery-$CI_JOB_ID/output/SHA256SUMS
+      - .cache/image-delivery-$CI_JOB_ID/output/*.tar.gz
 
 container_capability:
   extends: .rootless_docker

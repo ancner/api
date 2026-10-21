@@ -26,50 +26,39 @@ printf '%s\n' "${CI_COMMIT_SHA:-}" | grep -Eq '^[0-9a-f]{40}$'
 for number in "${CI_PIPELINE_ID:-}" "${CI_JOB_ID:-}"; do
   case "$number" in ''|*[!0-9]*) exit 1 ;; esac
 done
-preflight_step=registry_address
-case "${CI_REGISTRY:-}" in ''|*[!a-zA-Z0-9.:-]*) exit 1 ;; esac
-preflight_step=registry_project_path
-test "${CI_REGISTRY_IMAGE:-}" = "$CI_REGISTRY/ancner/api"
-preflight_step=registry_username
-test -n "${CI_REGISTRY_USER:-}"
-preflight_step=registry_password
-test -n "${CI_REGISTRY_PASSWORD:-}"
 preflight_step=workspace
 test -n "${CI_PROJECT_DIR:-}"
 directory="$CI_PROJECT_DIR/.cache/image-delivery-$CI_JOB_ID"
 test ! -e "$directory"
-mkdir -p "$directory/docker-config"
-export DOCKER_CONFIG="$directory/docker-config"
+mkdir -p "$directory/output"
 version="sha-$CI_COMMIT_SHA-p$CI_PIPELINE_ID-j$CI_JOB_ID"
 project="api-ci-$CI_PROJECT_ID-$CI_PIPELINE_ID-$CI_JOB_ID"
-backend="$CI_REGISTRY_IMAGE/backend:$version"
-frontend="$CI_REGISTRY_IMAGE/frontend:$version"
-backend_digest='' frontend_digest=''
+backend="api-platform/backend:$version"
+frontend="api-platform/frontend:$version"
+filename="api-images-$version-linux-amd64.tar.gz"
 complete=0
 cleanup() {
   result=$?
   trap - EXIT
-  for ref in "$backend" "$frontend" "$backend_digest" "$frontend_digest" \
-    "$project-backend" "$project-frontend"; do
-    if test -n "$ref"; then docker image rm "$ref" >/dev/null 2>&1 || true; fi
+  for ref in "$backend" "$frontend" "$project-backend" "$project-frontend"; do
+    docker image rm "$ref" >/dev/null 2>&1 || true
   done
-  rm -f "$directory/handoff.tsv" "$DOCKER_CONFIG/config.json" "$directory/manifest.tmp"
-  rmdir "$DOCKER_CONFIG" 2>/dev/null || true
-  if test -e "$DOCKER_CONFIG" || \
-    test -n "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" || \
+  rm -f "$directory/handoff.tsv" "$directory/images.tmp" "$directory/manifest.tmp"
+  if test -n "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" || \
     test -n "$(docker network ls -q --filter "label=com.docker.compose.project=$project")"; then
     result=1
   fi
-  for ref in "$backend" "$frontend" "$backend_digest" "$frontend_digest"; do
-    if test -n "$ref" && docker image inspect "$ref" >/dev/null 2>&1; then result=1; fi
+  for ref in "$backend" "$frontend"; do
+    if docker image inspect "$ref" >/dev/null 2>&1; then result=1; fi
   done
   if test "$result" != 0 || test "$complete" != 1; then
-    rm -f "$directory/output/manifest.json" "$directory/output/README.md"
+    rm -f "$directory/output/$filename" "$directory/output/manifest.json" \
+      "$directory/output/README.md" "$directory/output/SHA256SUMS"
     rmdir "$directory/output" 2>/dev/null || true
-    echo 'Image delivery failed; no completed delivery manifest. Remote partial tags are retained.' >&2
+    echo 'Image delivery failed; no completed offline image artifact.' >&2
     test "$result" != 0 || result=1
   else
-    echo 'Image delivery local images, containers, network and temporary authentication cleanup passed.'
+    echo 'Image delivery local images, containers, network and temporary files cleanup passed.'
   fi
   rmdir "$directory" 2>/dev/null || true
   exit "$result"
@@ -84,9 +73,10 @@ frontend_id=$(awk -F '\t' '$1 == "frontend" {print $2}' "$directory/handoff.tsv"
 for image_id in "$backend_id" "$frontend_id"; do
   printf '%s\n' "$image_id" | grep -Eq '^sha256:[0-9a-f]{64}$'
 done
+test "$backend_id" != "$frontend_id"
+test -s "$directory/images.tmp"
 test "$(docker image inspect --format '{{.Id}}' "$backend")" = "$backend_id"
 test "$(docker image inspect --format '{{.Id}}' "$frontend")" = "$frontend_id"
-# Tests execute in the existing backend runtime, not in the Windows environment.
 IMAGE_DELIVERY_SHELL_SOURCE=$(cat ci/image-delivery.sh)
 IMAGE_DELIVERY_CI_SOURCE=$(cat .gitlab-ci.yml)
 export IMAGE_DELIVERY_SHELL_SOURCE IMAGE_DELIVERY_CI_SOURCE
@@ -94,44 +84,32 @@ docker run --rm -i --log-driver none --network none --read-only --tmpfs /tmp \
   --memory 512m --cpus 1 -e IMAGE_DELIVERY_SHELL_SOURCE -e IMAGE_DELIVERY_CI_SOURCE \
   --entrypoint python "$backend" - < ci/test_image_delivery.py
 unset IMAGE_DELIVERY_SHELL_SOURCE IMAGE_DELIVERY_CI_SOURCE
-printf '%s' "$CI_REGISTRY_PASSWORD" | \
-  docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
+# Remove both local tags before reloading the exact exported archive.
+docker image rm "$backend" "$frontend" >/dev/null
+for ref in "$backend" "$frontend"; do
+  if docker image inspect "$ref" >/dev/null 2>&1; then exit 1; fi
+done
+docker image load < "$directory/images.tmp" >/dev/null
 for service in backend frontend; do
-  repository="$CI_REGISTRY_IMAGE/$service"
-  target="$repository:$version"
-  docker push "$target"
-  digest_ref=''
-  for candidate in $(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$target"); do
-    case "$candidate" in
-      "$repository@sha256:"*)
-        printf '%s\n' "${candidate#"$repository@sha256:"}" | grep -Eq '^[0-9a-f]{64}$'
-        test -z "$digest_ref"
-        digest_ref="$candidate"
-        ;;
-    esac
-  done
-  test -n "$digest_ref"
-  case "$service" in
-    backend) backend_digest="$digest_ref"; expected_id="$backend_id" ;;
-    frontend) frontend_digest="$digest_ref"; expected_id="$frontend_id" ;;
-  esac
-  docker image rm "$target" >/dev/null
-  docker pull --platform linux/amd64 "$digest_ref"
-  test "$(docker image inspect --format '{{.Id}}' "$digest_ref")" = "$expected_id"
+  target="api-platform/$service:$version"
+  case "$service" in backend) expected_id="$backend_id" ;; frontend) expected_id="$frontend_id" ;; esac
+  test "$(docker image inspect --format '{{.Id}}' "$target")" = "$expected_id"
+  test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$target")" = linux/amd64
 done
 export IMAGE_DELIVERY_BACKEND_ID="$backend_id" IMAGE_DELIVERY_FRONTEND_ID="$frontend_id"
-export IMAGE_DELIVERY_BACKEND_DIGEST="$backend_digest" IMAGE_DELIVERY_FRONTEND_DIGEST="$frontend_digest"
+manifest_program=$(cat ci/test_image_delivery.py)
 docker run --rm -i --log-driver none --network none --read-only --tmpfs /tmp \
   --memory 256m --cpus 1 --entrypoint python \
   -e IMAGE_DELIVERY_ACTION=manifest -e CI -e CI_PROJECT_ID -e CI_PROJECT_PATH \
   -e CI_SERVER_HOST -e CI_JOB_NAME -e CI_COMMIT_BRANCH -e CI_COMMIT_REF_PROTECTED \
   -e CI_PIPELINE_SOURCE -e CI_COMMIT_SHA -e CI_PIPELINE_ID -e CI_JOB_ID \
-  -e CI_REGISTRY -e CI_REGISTRY_IMAGE -e IMAGE_DELIVERY_BACKEND_ID \
-  -e IMAGE_DELIVERY_FRONTEND_ID -e IMAGE_DELIVERY_BACKEND_DIGEST -e IMAGE_DELIVERY_FRONTEND_DIGEST \
-  "$backend_digest" - < ci/test_image_delivery.py > "$directory/manifest.tmp"
+  -e IMAGE_DELIVERY_BACKEND_ID -e IMAGE_DELIVERY_FRONTEND_ID \
+  "$backend" -c "$manifest_program" < "$directory/images.tmp" > "$directory/manifest.tmp"
+unset manifest_program
 test -s "$directory/manifest.tmp"
-mkdir "$directory/output"
+mv "$directory/images.tmp" "$directory/output/$filename"
 mv "$directory/manifest.tmp" "$directory/output/manifest.json"
 cp docs/image-delivery-usage.md "$directory/output/README.md"
+(cd "$directory/output" && sha256sum "$filename" > SHA256SUMS && sha256sum -c SHA256SUMS)
 complete=1
-echo 'Both private application images pushed and pulled by digest; Image IDs match acceptance.'
+echo 'Both application images exported, reloaded and Image IDs matched; offline archive ready for GitLab artifact upload.'
