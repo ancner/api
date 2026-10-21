@@ -1,5 +1,6 @@
 """Trial configuration guard and mutation tests; never print rendered secrets."""
 
+import asyncio
 import contextlib
 import copy
 import io
@@ -11,7 +12,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from urllib.parse import urlsplit
 
 
@@ -226,10 +227,13 @@ class GuardTests(unittest.TestCase):
         result = json.loads(output.getvalue())
         for name in original["services"]:
             for key in ("environment", "networks", "command", "ports", "user", "read_only"):
-                if name == "ops" and key == "environment":
-                    self.assertEqual(
-                        result["services"][name][key],
-                        {**original["services"][name][key], "TRIAL_CI": "1"},
+                if key == "environment":
+                    expected = original["services"][name].get(key)
+                    if name == "ops":
+                        expected = {**expected, "TRIAL_CI": "1"}
+                    self.assertTrue(
+                        result["services"][name].get(key) == expected,
+                        "Environment contract changed",
                     )
                 else:
                     self.assertEqual(
@@ -270,6 +274,30 @@ class GuardTests(unittest.TestCase):
                 headers(path, "csrf-fixture", "bearer-fixture")["Authorization"],
                 "Bearer bearer-fixture",
             )
+
+    def test_preserved_readiness_does_not_reset_durable_evidence(self):
+        fixture = runpy.run_path(
+            str(Path(__file__).with_name("trial-fixture.py")), run_name="library"
+        )
+        operation = AsyncMock()
+        with patch.dict(fixture["ready"].__globals__, {"dependencies": operation}):
+            asyncio.run(fixture["ready"](True))
+        operation.assert_awaited_once_with(True)
+
+    def test_environment_comparison_failure_does_not_expand_secret_dictionary(self):
+        changed = copy.deepcopy(self.baseline)
+        secret = "synthetic-secret-do-not-expand"
+        changed["services"]["backend"]["environment"]["API_AUTH_JWT_PRIVATE_KEY"] = secret
+
+        def fake_runtime():
+            print(json.dumps(changed))
+
+        result = unittest.TestResult()
+        with patch("runpy.run_path", return_value={"runtime": fake_runtime}):
+            GuardTests("test_remote_dind_substitution_preserves_service_contract").run(result)
+        self.assertEqual(len(result.failures), 1)
+        diagnostics = "\n".join(text for _, text in result.failures)
+        self.assertTrue(secret not in diagnostics, "Secret appeared in failure diagnostics")
 
     def test_preflight_never_prints_rejected_secret_values(self):
         config = copy.deepcopy(self.baseline)

@@ -92,7 +92,12 @@ for service in postgres redis backend; do
 done
 runtime run --rm --no-deps ops python /trial-fixture.py probe
 runtime stop --timeout 30
-runtime up --detach --wait --wait-timeout 180 postgres redis backend frontend
+# Recreate stopped containers with their original named volumes, then verify
+# durable facts BEFORE starting apps; never seed or rewrite persistence evidence.
+runtime up --detach --force-recreate --wait --wait-timeout 120 postgres redis
+runtime run --rm --no-deps ops python /trial-fixture.py ready-preserved
+runtime up --detach --no-deps --force-recreate --wait --wait-timeout 180 backend
+runtime up --detach --no-deps --force-recreate --wait --wait-timeout 60 frontend
 runtime run --rm --no-deps ops python /trial-fixture.py verify
 echo 'Trial preservation restart, original receipt and encrypted payload checks passed.'
 # Exercise the same cleanup trap on an intentional failure, after all assertions.

@@ -68,6 +68,8 @@ docker compose --env-file "$TRIAL_ENV_FILE" -f deploy/trial/compose.yaml stop --
 
 恢复前核对相同项目、卷、版本、历史密钥及绑定，再启动并实际检查原编号/终态与解密；不重新初始化。Redis AOF everysec与CI重启检查都不是不丢状态或备份/灾备承诺，故障后按现有认证/限流规则核对，不能跳过验证继续调用。
 
+恢复顺序应先启动并认证核实PG/Redis，再分别启动backend/frontend；需要重建容器时使用保留既有命名卷的force-recreate，不附加删除卷选项。CI通过停止后重建容器验证原卷，且在应用启动前先只读核对原SQL/Redis证据；不把重新写入测试状态伪装成恢复成功。
+
 ## CI与已知覆盖边界
 
 新增trial_acceptance复用原rootless DinD/TLS与固定镜像边界，原八项任务保持。只在该任务内合成秘密、head迁移、受控初始化、HTTPS数据/拒重/发布/领取、保留式重启/解密及清理，最后故意失败验证相同清理trap；不对实际主机部署或生成团队凭据。

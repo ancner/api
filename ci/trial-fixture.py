@@ -207,10 +207,10 @@ def seed():
     asyncio.run(initialize(account["username"], "Trial CI", account["password"]))
 
 
-async def ready():
+async def ready(persist=False):
     for attempt in range(20):
         try:
-            await dependencies()
+            await dependencies(persist)
             return
         except Exception:
             if attempt == 19:
@@ -409,9 +409,13 @@ if __name__ == "__main__":
             runtime()
         else:
             assert os.environ["API_DATABASE_URL"].split("@", 1)[1] == "postgres/trial"
-            if action == "ready":
-                asyncio.run(ready())
-                print("Trial authenticated dependencies ready.")
+            if action in ("ready", "ready-preserved"):
+                asyncio.run(ready(action == "ready-preserved"))
+                print(
+                    "Trial preserved dependencies ready."
+                    if action == "ready-preserved"
+                    else "Trial authenticated dependencies ready."
+                )
             elif action == "seed":
                 seed()
             elif action in ("probe", "verify"):
@@ -432,7 +436,8 @@ if __name__ == "__main__":
             "Trial fixture failed in fixed phase: "
             + (
                 action
-                if action in ("prepare", "runtime", "ready", "seed", "probe", "verify")
+                if action
+                in ("prepare", "runtime", "ready", "ready-preserved", "seed", "probe", "verify")
                 else "invalid"
             )
             + f"; line={line}",

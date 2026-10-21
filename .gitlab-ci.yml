@@ -54,7 +54,8 @@ container_acceptance:
 
 trial_acceptance:
   extends: .rootless_docker
-  stage: containers
+  stage: quality
+  needs: [container_capability, nginx_check, frontend_check, backend_check]
   timeout: 30m
   script:
     - sh ci/container-probe.sh
