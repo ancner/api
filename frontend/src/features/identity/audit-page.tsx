@@ -37,7 +37,7 @@ export function AuditPage() {
       </p>
     );
   return (
-    <main className="mt-8 space-y-6">
+    <main className="mt-8 space-y-6" aria-busy={events.isFetching}>
       <div>
         <p className="eyebrow">安全记录</p>
         <h1 className="text-3xl font-semibold">安全审计</h1>
@@ -59,7 +59,7 @@ export function AuditPage() {
             刷新审计
           </Button>
         </div>
-        {events.isPending ? (
+        {events.isPending || events.isFetching ? (
           <p role="status">正在读取审计…</p>
         ) : events.isError ? (
           <p role="alert">{publicError(events.error)}</p>

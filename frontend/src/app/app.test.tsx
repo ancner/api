@@ -2176,6 +2176,96 @@ describe('user lifecycle and login sessions', () => {
 });
 
 describe('user management interactions', () => {
+  it.each([
+    { page: 2, page_size: 20 },
+    { page: 1, page_size: 10 },
+  ])(
+    'rejects user directory pagination outside the requested contract: %j',
+    async (pagination) => {
+      const { handlers, calls } = usersFixture();
+      handlers.set('get /users', () =>
+        ok({ items: [member], total: 21, ...pagination }),
+      );
+      await screen.findByText('未能确认服务返回的结果，请重新登录核对。');
+      expect(screen.queryByRole('navigation', { name: '用户分页' })).toBeNull();
+      expect(
+        screen.queryByRole('link', { name: member.display_name }),
+      ).toBeNull();
+      expect(
+        calls
+          .filter((call) => call.url === '/users')
+          .every((call) => call.method === 'get'),
+      ).toBe(true);
+    },
+  );
+
+  it.each(['users', 'audit'] as const)(
+    'isolates %s page-two refresh and explicitly recovers after failure',
+    async (kind) => {
+      const value =
+        kind === 'users'
+          ? usersFixture()
+          : fixture({ restored: true, path: '/audit', profile: auditProfile });
+      const { handlers, calls, user } = value;
+      const path = kind === 'users' ? '/users' : '/security/audit-events';
+      const refresh = kind === 'users' ? '刷新列表' : '刷新审计';
+      const pagination = kind === 'users' ? '用户分页' : '审计分页';
+      const row =
+        kind === 'users' ? member.display_name : 'token.issue · success';
+      const reply = () =>
+        ok({
+          items: [kind === 'users' ? member : auditEvent],
+          total: 21,
+          page: Number(calls.at(-1)?.params?.page ?? 1),
+          page_size: 20,
+        });
+      handlers.set(`get ${path}`, reply);
+      await screen.findByText(row);
+      await user.click(
+        within(screen.getByRole('navigation', { name: pagination })).getByRole(
+          'button',
+          { name: '下一页' },
+        ),
+      );
+      await screen.findByText(
+        kind === 'users' ? '第2页 · 共21位用户' : '第2页 · 共21项',
+      );
+      let release!: (value: Reply) => void;
+      handlers.set(
+        `get ${path}`,
+        () =>
+          new Promise<Reply>((done) => {
+            release = done;
+          }),
+      );
+      await user.click(screen.getByRole('button', { name: refresh }));
+      await waitFor(() => expect(release).toBeTypeOf('function'));
+      expect(screen.queryByText(row)).toBeNull();
+      expect(screen.queryByRole('navigation', { name: pagination })).toBeNull();
+      expect(screen.getByRole('main').getAttribute('aria-busy')).toBe('true');
+      expect(
+        (screen.getByRole('button', { name: refresh }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      await act(async () => release(denied(503, 'SERVICE_UNAVAILABLE')));
+      await screen.findByRole('alert');
+      expect(screen.queryByText(row)).toBeNull();
+      handlers.set(`get ${path}`, reply);
+      const attempts = calls.filter((call) => call.url === path).length;
+      await user.click(screen.getByRole('button', { name: refresh }));
+      await screen.findByText(row);
+      expect(calls.filter((call) => call.url === path)).toHaveLength(
+        attempts + 1,
+      );
+      expect(calls.at(-1)?.params).toEqual({ page: 2, page_size: 20 });
+      expect(
+        calls
+          .filter((call) => call.url === path)
+          .every((call) => call.method === 'get'),
+      ).toBe(true);
+    },
+  );
+
   it('validates creation fields before submitting', async () => {
     const { user, calls } = usersFixture();
     await user.click(await screen.findByRole('button', { name: '创建用户' }));

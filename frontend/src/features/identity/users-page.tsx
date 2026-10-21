@@ -28,7 +28,9 @@ export function UsersPage() {
       session.request({
         method: 'GET',
         path: '/users',
-        schema: userPageSchema,
+        schema: userPageSchema.refine(
+          (value) => value.page === page && value.page_size === 20,
+        ),
         params: { page, page_size: 20 },
         signal,
       }),
@@ -60,7 +62,7 @@ export function UsersPage() {
     await queries.invalidateQueries({ queryKey: ['identity', 'users'] });
   }
   return (
-    <main className="mt-8 space-y-6">
+    <main className="mt-8 space-y-6" aria-busy={users.isFetching}>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="eyebrow">团队访问</p>
@@ -139,7 +141,7 @@ export function UsersPage() {
                 刷新列表
               </Button>
             </div>
-            {users.isPending ? (
+            {users.isPending || users.isFetching ? (
               <p role="status">正在读取用户…</p>
             ) : users.isError ? (
               <p role="alert">{publicError(users.error)}</p>
