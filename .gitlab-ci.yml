@@ -10,6 +10,7 @@ stages:
   - quality
   - data_acceptance
   - containers
+  - images
 
 runner_probe:
   stage: discover
@@ -35,6 +36,27 @@ runner_probe:
     DOCKER_TLS_VERIFY: "1"
     DOCKER_CERT_PATH: /certs/client
     CI_REQUIRE_DOCKER: "1"
+
+image_delivery:
+  extends: .rootless_docker
+  stage: images
+  timeout: 30m
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_COMMIT_REF_PROTECTED == "true" && ($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "web")'
+    - when: never
+  when: on_success
+  allow_failure: false
+  script:
+    - sh ci/container-probe.sh
+    - sh ci/image-delivery.sh
+  artifacts:
+    name: "images-$CI_COMMIT_SHA-p$CI_PIPELINE_ID-j$CI_JOB_ID"
+    access: maintainer
+    when: on_success
+    expire_in: 7 days
+    paths:
+      - .cache/image-delivery-$CI_JOB_ID/output/manifest.json
+      - .cache/image-delivery-$CI_JOB_ID/output/README.md
 
 container_capability:
   extends: .rootless_docker

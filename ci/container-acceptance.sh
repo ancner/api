@@ -148,3 +148,38 @@ done
 echo 'Checking application shutdown lifecycle event.'
 docker logs "$backend_container" 2>&1 | grep -q application_stopped
 echo 'Application images, non-root users, read-only runtime, health, proxy 404 and graceful shutdown validated.'
+
+# Optional ADR-031 handoff: the ordinary acceptance/cleanup path stays unchanged.
+if test "${API_CI_IMAGE_DELIVERY:-0}" = 1; then
+  docker run --rm -i --log-driver none --network none --read-only --tmpfs /tmp \
+    --memory 256m --cpus 1 --entrypoint python \
+    -e IMAGE_DELIVERY_ACTION=validate \
+    -e CI -e CI_PROJECT_ID -e CI_PROJECT_PATH -e CI_SERVER_HOST \
+    -e CI_JOB_NAME -e CI_COMMIT_BRANCH -e CI_COMMIT_REF_PROTECTED \
+    -e CI_PIPELINE_SOURCE -e CI_COMMIT_SHA -e CI_PIPELINE_ID -e CI_JOB_ID \
+    -e CI_REGISTRY -e CI_REGISTRY_IMAGE \
+    "$project-backend" - < ci/test_image_delivery.py
+  handoff="$CI_PROJECT_DIR/.cache/image-delivery-$CI_JOB_ID/handoff.tsv"
+  test -d "${handoff%/*}"
+  test ! -e "$handoff"
+  # Scan every saved layer/config byte for these job-only secrets; never extract.
+  scan_program=$(cat ci/test_image_delivery.py)
+  (
+    set -o pipefail
+    docker image save "$project-backend" "$project-frontend" | \
+      docker run --rm -i --log-driver none --network none --read-only --tmpfs /tmp \
+        --memory 256m --cpus 1 --entrypoint python \
+        -e IMAGE_DELIVERY_ACTION=scan -e API_AUTH_JWT_PRIVATE_KEY \
+        -e API_AUTH_CSRF_KEY -e CI_REGISTRY_PASSWORD -e CI_REGISTRY_USER \
+        "$project-backend" -c "$scan_program"
+  )
+  unset scan_program
+  version="sha-$CI_COMMIT_SHA-p$CI_PIPELINE_ID-j$CI_JOB_ID"
+  for service in backend frontend; do
+    test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$project-$service")" = linux/amd64
+    image_id=$(docker image inspect --format '{{.Id}}' "$project-$service")
+    docker tag "$project-$service" "$CI_REGISTRY_IMAGE/$service:$version"
+    printf '%s\t%s\n' "$service" "$image_id" >> "$handoff"
+  done
+  echo 'Validated application images handed off; synthetic secrets absent from saved layers.'
+fi
