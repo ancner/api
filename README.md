@@ -14,7 +14,7 @@ UX-01列表体验已由#207签收，ADR-024统计增量已由#220完整验收。
 
 组织团队内部人工试用时，使用[人工试用方案](docs/internal-team-trial-plan.md)：先核对隔离环境、人员和合成材料，再按角色走查现有数据闭环。方案准备完成不表示已经部署或开展试用；实际执行结果仍统一见状态中心。
 
-尚无隔离环境时，先审查[隔离试用环境搭建方案](docs/internal-trial-environment-plan.md)与ADR-030。TRIAL-02A配置与隔离CI已获明确批准，实现在[试用配置目录](deploy/trial/README.md)，实际验收见状态中心；实际搭建仍须具体环境及独立授权，不直接把本地HTTP Compose或CI短时栈当团队试用入口。
+尚无隔离环境时，参阅[隔离试用环境搭建方案](docs/internal-trial-environment-plan.md)与ADR-030。TRIAL-02A配置与隔离CI已完整签收，实现在[试用配置目录](deploy/trial/README.md)，实际证据见状态中心；TRIAL-02B实际搭建仍须具体环境及独立授权，不直接把本地HTTP Compose或CI短时栈当团队试用入口。
 
 程序接入从[程序数据闭环接入指南](docs/program-data-integration.md)开始：涵盖Token范围、提交/领取编号、未知结果核对和独立原文读取。该指南只说明现有契约，不提供SDK或自动重试实现。
 

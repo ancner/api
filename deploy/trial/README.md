@@ -1,6 +1,6 @@
 # 隔离人工试用配置
 
-依据已批准的[ADR-030方案](../../docs/internal-trial-environment-plan.md)实现TRIAL-02A。此目录提供配置与运维步骤，不是生产部署包；实际签收状态唯一见[项目状态](../../PROJECT_STATUS.md)。TRIAL-02B具体主机操作仍需独立授权，以下步骤当前不会自动执行。
+依据已批准的[ADR-030方案](../../docs/internal-trial-environment-plan.md)实现TRIAL-02A，配置与隔离CI已完整签收。此目录提供配置与运维步骤，不是生产部署包；实际证据唯一见[项目状态](../../PROJECT_STATUS.md)。TRIAL-02B具体主机操作仍需独立授权，以下步骤当前不会自动执行。
 
 ## 范围与前置
 
