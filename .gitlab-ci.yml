@@ -37,7 +37,7 @@ runner_probe:
     DOCKER_CERT_PATH: /certs/client
     CI_REQUIRE_DOCKER: "1"
 
-image_delivery:
+image_build:
   extends: .rootless_docker
   stage: images
   timeout: 30m

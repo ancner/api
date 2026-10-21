@@ -9,7 +9,7 @@ test "${CI:-}" = true
 test "${CI_PROJECT_ID:-}" = 4
 test "${CI_PROJECT_PATH:-}" = ancner/api
 test "${CI_SERVER_HOST:-}" = git.anid.cn
-test "${CI_JOB_NAME:-}" = image_delivery
+test "${CI_JOB_NAME:-}" = image_build
 test "${CI_COMMIT_BRANCH:-}" = main
 test "${CI_COMMIT_REF_PROTECTED:-}" = true
 case "${CI_PIPELINE_SOURCE:-}" in push|web) ;; *) exit 1 ;; esac

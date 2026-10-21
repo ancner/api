@@ -4,7 +4,7 @@
 
 ## 从GitLab下载
 
-打开项目CI/CD → Pipelines，选择准确提交和流水线，确认原九项及最终image_delivery任务全部成功。在image_delivery任务页面选择Browse或Download artifacts；四个文件位于.cache/image-delivery-任务ID/output/：
+打开项目CI/CD → Pipelines，选择准确提交和流水线，确认原九项及最终image_build任务全部成功。在image_build任务页面选择Browse或Download artifacts；四个文件位于.cache/image-delivery-任务ID/output/：
 
 - api-images-sha-完整提交-p流水线ID-j任务ID-linux-amd64.tar.gz：包含backend和frontend两个应用Docker镜像。
 - SHA256SUMS：上述镜像包的文件校验值。

@@ -8,7 +8,7 @@ Runner构建现有前后端Docker镜像，通过原验收后导出可供docker l
 
 ## 2. 版本与文件
 
-保留受保护main、push/web和原九项成功后的最终images/image_delivery任务。唯一版本为sha-完整提交-p流水线ID-j任务ID，平台linux/amd64；本地镜像tag为api-platform/backend:版本、api-platform/frontend:版本，不执行login/push/pull。
+保留受保护main、push/web和原九项成功后的最终images/image_build任务。唯一版本为sha-完整提交-p流水线ID-j任务ID，平台linux/amd64；本地镜像tag为api-platform/backend:版本、api-platform/frontend:版本，不执行login/push/pull。
 
 输出严格为四个文件：含两镜像的api-images-版本-linux-amd64.tar.gz、SHA256SUMS、manifest.json、README.md。清单schema_version=2，含完成状态、提交/流水线/任务/平台/版本、归档文件名/格式/docker-save+gzip/字节数/SHA-256及两镜像tag/Image ID。归档SHA与镜像ID含义不同，不伪装为Registry digest；不含秘密或连接配置。
 

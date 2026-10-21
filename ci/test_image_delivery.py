@@ -28,7 +28,7 @@ def context(env):
         "CI_PROJECT_ID": "4",
         "CI_PROJECT_PATH": "ancner/api",
         "CI_SERVER_HOST": "git.anid.cn",
-        "CI_JOB_NAME": "image_delivery",
+        "CI_JOB_NAME": "image_build",
         "CI_COMMIT_BRANCH": "main",
         "CI_COMMIT_REF_PROTECTED": "true",
     }.items():
@@ -154,7 +154,7 @@ def fixture_env():
         "CI_PROJECT_ID": "4",
         "CI_PROJECT_PATH": "ancner/api",
         "CI_SERVER_HOST": "git.anid.cn",
-        "CI_JOB_NAME": "image_delivery",
+        "CI_JOB_NAME": "image_build",
         "CI_COMMIT_BRANCH": "main",
         "CI_COMMIT_REF_PROTECTED": "true",
         "CI_PIPELINE_SOURCE": "push",
@@ -300,7 +300,7 @@ class DeliveryTests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
         if text is None:
             self.fail("CI source unavailable for delivery gate verification")
-        block = text.split("\nimage_delivery:\n", 1)[1].split("\ncontainer_capability:", 1)[0]
+        block = text.split("\nimage_build:\n", 1)[1].split("\ncontainer_capability:", 1)[0]
         self.assertIn("stage: images", block)
         self.assertNotIn("needs:", block)
         self.assertIn("when: on_success", block)
