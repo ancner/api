@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tarfile
@@ -326,7 +327,23 @@ class ShellProtocolTests(unittest.TestCase):
             (root / "ci").mkdir()
             (root / "docs").mkdir()
             (root / ".gitlab-ci.yml").write_text("# isolated fixture CI source\n", encoding="utf-8")
-            (root / "ci/image-delivery.sh").write_text(source, encoding="utf-8", newline="\n")
+            mock_script = root / "mock_docker.py"
+            mock_script.write_text(FAKE_DOCKER, encoding="utf-8")
+            mock_script.chmod(0o600)
+            self.assertEqual(mock_script.stat().st_mode & 0o111, 0)
+            # Keep /tmp noexec: the existing interpreter reads this data file.
+            # Only the fixture gains this function; production source is unchanged.
+            adapter = (
+                "docker() { "
+                + shlex.quote(Path(sys.executable).as_posix())
+                + " "
+                + shlex.quote(mock_script.as_posix())
+                + ' "$@"; }\n'
+            )
+            fixture_source = adapter + source
+            (root / "ci/image-delivery.sh").write_text(
+                fixture_source, encoding="utf-8", newline="\n"
+            )
             (root / "ci/test_image_delivery.py").write_text("# fixture", encoding="utf-8")
             (root / "docs/image-delivery-usage.md").write_text("fixture guide", encoding="utf-8")
             (root / "ci/container-acceptance.sh").write_text(
@@ -350,21 +367,8 @@ class ShellProtocolTests(unittest.TestCase):
                     encoding="utf-8",
                     newline="\n",
                 )
-            fake = root / "docker"
             shell = os.environ.get("IMAGE_DELIVERY_TEST_SHELL", "sh")
-            if os.name == "nt":
-                (root / "mock_docker.py").write_text(FAKE_DOCKER, encoding="utf-8")
-                fake.write_text(
-                    f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" '
-                    f'"{(root / "mock_docker.py").as_posix()}" "$@"\n',
-                    encoding="utf-8",
-                    newline="\n",
-                )
-                mock_path = "/" + root.drive[0].lower() + root.as_posix()[2:] + ":/usr/bin:/bin"
-            else:
-                fake.write_text("#!" + sys.executable + "\n" + FAKE_DOCKER, encoding="utf-8")
-                mock_path = str(root) + os.pathsep + os.defpath
-            fake.chmod(0o700)
+            mock_path = "/usr/bin:/bin" if os.name == "nt" else os.defpath
             env = dict(
                 fixture_env(),
                 PATH=mock_path,
