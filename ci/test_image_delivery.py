@@ -272,7 +272,7 @@ class DeliveryTests(unittest.TestCase):
     "POSIX failure protocol requires the existing Git Bash or isolated Linux job",
 )
 class ShellProtocolTests(unittest.TestCase):
-    def exercise(self, failure=""):
+    def exercise(self, failure="", mutations=None):
         source = os.environ.get("IMAGE_DELIVERY_SHELL_SOURCE")
         if source is None:
             source = Path(__file__).with_name("image-delivery.sh").read_text(encoding="utf-8")
@@ -319,6 +319,8 @@ class ShellProtocolTests(unittest.TestCase):
                 DOCKER_TLS_VERIFY="1",
                 MOCK_FAILURE=failure,
             )
+            if mutations:
+                env.update(mutations)
             result = subprocess.run(
                 [shell, "ci/image-delivery.sh"],
                 cwd=root,
@@ -330,9 +332,16 @@ class ShellProtocolTests(unittest.TestCase):
             )
             output = root / ".cache/image-delivery-900/output/manifest.json"
             auth = root / ".cache/image-delivery-900/docker-config"
-            commands = (root / "commands").read_text(encoding="utf-8")
+            commands = (
+                (root / "commands").read_text(encoding="utf-8")
+                if (root / "commands").exists()
+                else ""
+            )
             self.assertFalse(auth.exists())
-            self.assertNotIn(env["CI_REGISTRY_PASSWORD"], result.stdout + result.stderr + commands)
+            if env.get("CI_REGISTRY_PASSWORD"):
+                self.assertNotIn(
+                    env["CI_REGISTRY_PASSWORD"], result.stdout + result.stderr + commands
+                )
             return result, output.exists(), commands
 
     def test_success_publishes_both_and_checks_digest_before_manifest(self):
@@ -371,6 +380,39 @@ class ShellProtocolTests(unittest.TestCase):
         self.assertEqual(commands.count("push "), 1)
         self.assertEqual(commands.count("pull "), 1)
 
+    def test_missing_registry_address_is_identified_without_pushing(self):
+        result, output, commands = self.exercise(mutations={"CI_REGISTRY": ""})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(output)
+        self.assertIn("preflight failed: registry_address; values suppressed", result.stderr)
+        self.assertNotIn("push", commands)
+
+    def test_missing_registry_password_is_identified_without_values(self):
+        result, output, commands = self.exercise(mutations={"CI_REGISTRY_PASSWORD": ""})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(output)
+        self.assertIn("preflight failed: registry_password; values suppressed", result.stderr)
+        self.assertNotIn("login", commands)
+
+    def test_unprotected_context_is_identified_before_docker(self):
+        result, output, commands = self.exercise(mutations={"CI_COMMIT_REF_PROTECTED": "false"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(output)
+        self.assertIn("preflight failed: ci_context; values suppressed", result.stderr)
+        self.assertEqual(commands, "")
+
+    def test_unsupported_platform_is_identified_without_publishing(self):
+        result, output, commands = self.exercise("arm64")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(output)
+        self.assertIn("preflight failed: runtime_platform; values suppressed", result.stderr)
+        self.assertNotIn("push", commands)
+
+    def test_equivalent_amd64_engine_name_remains_same_supported_platform(self):
+        result, output, _ = self.exercise("amd64")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(output)
+
 
 FAKE_DOCKER = r"""
 import json, os, sys
@@ -379,7 +421,10 @@ args = sys.argv[1:]
 with Path("commands").open("a") as stream:
     stream.write(" ".join(args[:2]) + "\n")
 if args[0] == "info":
-    print('["rootless"]' if "SecurityOptions" in args[-1] else "linux/x86_64")
+    if "SecurityOptions" in args[-1]: print('["rootless"]')
+    elif os.environ["MOCK_FAILURE"] == "arm64": print("linux/aarch64")
+    elif os.environ["MOCK_FAILURE"] == "amd64": print("linux/amd64")
+    else: print("linux/x86_64")
 elif args[0] == "run":
     sys.stdin.read()
     if "IMAGE_DELIVERY_ACTION=manifest" in args:

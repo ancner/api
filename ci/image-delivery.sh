@@ -3,6 +3,8 @@ set -eu
 test "${CI_DEBUG_TRACE:-false}" != true
 set +x
 umask 077
+preflight_step=ci_context
+trap 'preflight_result=$?; if test "$preflight_result" != 0; then echo "Image delivery preflight failed: $preflight_step; values suppressed." >&2; fi' EXIT
 test "${CI:-}" = true
 test "${CI_PROJECT_ID:-}" = 4
 test "${CI_PROJECT_PATH:-}" = ancner/api
@@ -11,18 +13,28 @@ test "${CI_JOB_NAME:-}" = image_delivery
 test "${CI_COMMIT_BRANCH:-}" = main
 test "${CI_COMMIT_REF_PROTECTED:-}" = true
 case "${CI_PIPELINE_SOURCE:-}" in push|web) ;; *) exit 1 ;; esac
+preflight_step=docker_endpoint
 test "${DOCKER_HOST:-}" = tcp://docker:2376
 test "${DOCKER_TLS_VERIFY:-}" = 1
 docker info --format '{{json .SecurityOptions}}' | grep -q rootless
-test "$(docker info --format '{{.OSType}}/{{.Architecture}}')" = linux/x86_64
+preflight_step=runtime_platform
+case "$(docker info --format '{{.OSType}}/{{.Architecture}}')" in
+  linux/x86_64|linux/amd64) ;; *) exit 1 ;;
+esac
+preflight_step=commit_identity
 printf '%s\n' "${CI_COMMIT_SHA:-}" | grep -Eq '^[0-9a-f]{40}$'
 for number in "${CI_PIPELINE_ID:-}" "${CI_JOB_ID:-}"; do
   case "$number" in ''|*[!0-9]*) exit 1 ;; esac
 done
+preflight_step=registry_address
 case "${CI_REGISTRY:-}" in ''|*[!a-zA-Z0-9.:-]*) exit 1 ;; esac
+preflight_step=registry_project_path
 test "${CI_REGISTRY_IMAGE:-}" = "$CI_REGISTRY/ancner/api"
+preflight_step=registry_username
 test -n "${CI_REGISTRY_USER:-}"
+preflight_step=registry_password
 test -n "${CI_REGISTRY_PASSWORD:-}"
+preflight_step=workspace
 test -n "${CI_PROJECT_DIR:-}"
 directory="$CI_PROJECT_DIR/.cache/image-delivery-$CI_JOB_ID"
 test ! -e "$directory"
