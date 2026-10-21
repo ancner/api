@@ -218,6 +218,20 @@ async def ready():
             await asyncio.sleep(1)
 
 
+def request_headers(path, csrf, token, origin_header=True, auth=True):
+    headers = {"Content-Type": "application/json"}
+    if origin_header:
+        headers["Origin"] = "https://trial.test:8443"
+    if path == "/auth/context":
+        headers["X-CSRF-Bootstrap"] = "1"
+    if csrf:
+        headers["X-CSRF-Token"] = csrf
+    cookie_actions = ("/auth/context", "/auth/login", "/auth/refresh", "/auth/logout")
+    if token and auth and path not in cookie_actions:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
 def probe(persist=False):
     import http.cookiejar
     import socket
@@ -236,17 +250,12 @@ def probe(persist=False):
     )
     origin = "https://trial.test:8443"
     token = csrf = None
+    step = 0
 
     def request(path, method="GET", body=None, expected=200, auth=True, origin_header=True):
-        headers = {"Content-Type": "application/json"}
-        if origin_header:
-            headers["Origin"] = origin
-        if path == "/auth/context":
-            headers["X-CSRF-Bootstrap"] = "1"
-        if csrf:
-            headers["X-CSRF-Token"] = csrf
-        if token and auth:
-            headers["Authorization"] = f"Bearer {token}"
+        nonlocal step
+        step += 1
+        headers = request_headers(path, csrf, token, origin_header, auth)
         payload = None if body is None else json.dumps(body).encode()
         req = urllib.request.Request(origin + "/api/v1" + path, payload, headers, method=method)
         try:
@@ -254,6 +263,12 @@ def probe(persist=False):
         except urllib.error.HTTPError as error:
             response = error
         with response:
+            if response.status != expected:
+                print(
+                    f"Trial HTTP assertion failed: step={step}; "
+                    f"expected={expected}; actual={response.status}",
+                    file=sys.stderr,
+                )
             assert response.status == expected
             assert response.headers["Cache-Control"] == "no-store"
             return json.load(response)["data"]
@@ -381,7 +396,7 @@ def probe(persist=False):
             response.read()
     finally:
         direct.close()
-    request("/auth/logout", "POST", {})
+    request("/auth/logout", "POST", {}, auth=False)
 
 
 if __name__ == "__main__":

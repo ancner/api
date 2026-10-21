@@ -256,6 +256,21 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertIn("fixed phase: prepare", result.stderr)
 
+    def test_cookie_actions_do_not_mix_bearer_and_cookie_credentials(self):
+        fixture = runpy.run_path(
+            str(Path(__file__).with_name("trial-fixture.py")), run_name="library"
+        )
+        headers = fixture["request_headers"]
+        for path in ("/auth/context", "/auth/login", "/auth/refresh", "/auth/logout"):
+            value = headers(path, "csrf-fixture", "bearer-fixture")
+            self.assertNotIn("Authorization", value)
+            self.assertEqual(value["X-CSRF-Token"], "csrf-fixture")
+        for path in ("/auth/reauthenticate", "/data-records"):
+            self.assertEqual(
+                headers(path, "csrf-fixture", "bearer-fixture")["Authorization"],
+                "Bearer bearer-fixture",
+            )
+
     def test_preflight_never_prints_rejected_secret_values(self):
         config = copy.deepcopy(self.baseline)
         secret = "synthetic-private-value-never-report"
