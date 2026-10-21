@@ -22,7 +22,7 @@ export function UserPage() {
       session.request({
         method: 'GET',
         path: `/users/${id}`,
-        schema: userSchema,
+        schema: userSchema.refine((value) => value.id === id),
         signal,
       }),
   });
@@ -39,11 +39,11 @@ export function UserPage() {
       </p>
     );
   return (
-    <main className="mt-8 space-y-6">
+    <main className="mt-8 space-y-6" aria-busy={target.isFetching}>
       <Link to="/users" className="text-sm underline">
         返回用户列表
       </Link>
-      {target.isPending ? (
+      {target.isPending || target.isFetching ? (
         <p role="status">正在读取用户…</p>
       ) : target.isError ? (
         <section className="panel">
@@ -125,19 +125,25 @@ export function UserPage() {
               查看用户 Token
             </Link>
           )}
-          {(visibleTarget(profile, target.data, 'user.status.update') ||
-            visibleTarget(profile, target.data, 'user.role.update') ||
-            (target.data.id !== profile.id &&
-              target.data.principal_type === 'human' &&
-              visibleTarget(profile, target.data, 'user.password.reset'))) && (
-            <UserActions
-              key={target.data.id}
-              profile={profile}
-              target={target.data}
-            />
-          )}
         </>
       )}
+      {/* Keep in-flight writes and their recovery state alive across metadata reads. */}
+      {target.data &&
+        visibleTarget(profile, target.data) &&
+        (visibleTarget(profile, target.data, 'user.status.update') ||
+          visibleTarget(profile, target.data, 'user.role.update') ||
+          (target.data.id !== profile.id &&
+            target.data.principal_type === 'human' &&
+            visibleTarget(profile, target.data, 'user.password.reset'))) && (
+          <UserActions
+            key={target.data.id}
+            profile={profile}
+            target={target.data}
+            reading={target.isFetching}
+            readFailed={target.isError}
+            readAt={target.dataUpdatedAt}
+          />
+        )}
     </main>
   );
 }

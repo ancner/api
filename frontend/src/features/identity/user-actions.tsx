@@ -5,7 +5,7 @@ import { useApplication } from '@/app/context';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/field';
 import { roleLabels, type Profile } from '@/features/auth/profile';
-import { uncertainWrite } from '@/features/auth/feedback';
+import { publicError, uncertainWrite } from '@/features/auth/feedback';
 import { useSecretOperation } from '@/features/auth/use-secret-operation';
 import { ApiError } from '@/lib/http';
 import {
@@ -20,13 +20,25 @@ type Action = 'status' | 'role' | 'reset';
 export function UserActions({
   profile,
   target,
+  reading,
+  readFailed,
+  readAt,
 }: {
   profile: Profile;
   target: UserMetadata;
+  reading: boolean;
+  readFailed: boolean;
+  readAt: number;
 }) {
   const { session, queries, setNotice, busy } = useApplication();
   const operation = useSecretOperation();
-  const [action, setAction] = useState<Action>();
+  const [selection, setSelection] = useState<{
+    action: Action;
+    snapshot: UserMetadata;
+    readAt: number;
+  }>();
+  const [checking, setChecking] = useState(false);
+  const [readMessage, setReadMessage] = useState<string>();
   const [role, setRole] = useState(target.role_code);
   const [uncertain, setUncertain] = useState(false);
   const [delivery, setDelivery] = useState<{
@@ -59,18 +71,44 @@ export function UserActions({
     'user.role.update',
   ).filter((value) => value.code !== target.role_code);
   const statusValue = target.status === 'active' ? 'disabled' : 'active';
+  const action =
+    !reading &&
+    !readFailed &&
+    selection?.snapshot === target &&
+    selection?.readAt === readAt
+      ? selection?.action
+      : undefined;
+  function setAction(action?: Action) {
+    setSelection(action ? { action, snapshot: target, readAt } : undefined);
+  }
   async function readAgain() {
+    if (checking) return;
     setDelivery(undefined);
     setShown(false);
     setAction(undefined);
-    setUncertain(false);
-    await queries.invalidateQueries({ queryKey: ['identity'] });
+    setChecking(true);
+    setReadMessage(undefined);
+    try {
+      await queries.invalidateQueries(
+        { queryKey: ['identity'] },
+        { throwOnError: true },
+      );
+      if (alive.current) setUncertain(false);
+    } catch (error: unknown) {
+      if (alive.current) setReadMessage(publicError(error));
+    } finally {
+      if (alive.current) setChecking(false);
+    }
   }
   async function confirm() {
     if (
       !action ||
       uncertain ||
       delivery ||
+      reading ||
+      readFailed ||
+      checking ||
+      readMessage ||
       (action === 'role' && !options.some((item) => item.code === role))
     )
       return;
@@ -120,24 +158,21 @@ export function UserActions({
           await readAgain();
         }
       } catch (error: unknown) {
-        if (uncertainWrite(error)) {
+        if (!alive.current) throw error;
+        if (
+          uncertainWrite(error) ||
+          (error instanceof ApiError && error.code === 'REQUEST_CANCELLED')
+        ) {
           if (target.id === profile.id) {
             setNotice('账号修改结果尚未确认，请重新登录核对，不要重复提交。');
             session.clear();
           } else if (alive.current) setUncertain(true);
-        } else if (
-          alive.current &&
-          target.id !== profile.id &&
-          error instanceof ApiError &&
-          error.code === 'REQUEST_CANCELLED'
-        ) {
-          setUncertain(true);
         }
         throw error;
       }
     });
   }
-  if (delivery)
+  if (delivery && !reading && !readFailed && !checking && !readMessage)
     return (
       <section className="panel max-w-xl space-y-5" aria-label="密码交付">
         <h2 className="text-xl font-semibold">临时密码已生成</h2>
@@ -171,15 +206,23 @@ export function UserActions({
         </Button>
       </section>
     );
-  if (uncertain)
+  if (uncertain || reading || readFailed || checking || readMessage)
     return (
-      <section className="panel space-y-4">
-        <h2 className="text-xl font-semibold">修改结果尚未确认</h2>
-        <p role="alert" className="notice">
-          不要重复提交。先刷新用户资料与会话核对；如果密码已重置但交付丢失，只能经过受控复核再次重置，无法获取原密码。
-        </p>
+      <section className="panel space-y-4" aria-busy={reading || checking}>
+        <h2 className="text-xl font-semibold">
+          {uncertain ? '修改结果尚未确认' : '用户资料核对'}
+        </h2>
+        {uncertain && (
+          <p role="alert" className="notice">
+            不要重复提交。先刷新用户资料与会话核对；如果密码已重置但交付丢失，只能经过受控复核再次重置，无法获取原密码。
+          </p>
+        )}
+        {(reading || checking) && (
+          <p role="status">正在读取用户资料与可用操作…</p>
+        )}
+        {readMessage && <p role="alert">{readMessage}</p>}
         <Button
-          disabled={busy}
+          disabled={busy || reading || checking}
           onClick={() => {
             void readAgain();
           }}

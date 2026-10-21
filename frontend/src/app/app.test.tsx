@@ -1213,6 +1213,236 @@ describe('identity workspace cross-page regression', () => {
 });
 
 describe('user lifecycle and login sessions', () => {
+  async function unknownUserChange(
+    kind: 'status' | 'enable' | 'role' | 'reset' = 'reset',
+  ) {
+    const value = lifecycleFixture(
+      lifecycleProfile,
+      kind === 'enable' ? { ...member, status: 'disabled' } : member,
+    );
+    const path = `/users/${memberId}/${kind === 'reset' ? 'password-reset' : kind === 'enable' ? 'status' : kind}`;
+    value.handlers.set(`${kind === 'reset' ? 'post' : 'put'} ${path}`, () =>
+      denied(503, 'AUTH_UNAVAILABLE'),
+    );
+    await value.user.click(
+      await screen.findByRole('button', {
+        name:
+          kind === 'reset'
+            ? '重置密码'
+            : kind === 'role'
+              ? '调整角色'
+              : kind === 'enable'
+                ? '启用用户'
+                : '禁用用户',
+      }),
+    );
+    await value.user.click(screen.getByRole('button', { name: '确认执行' }));
+    await screen.findByRole('heading', { name: '修改结果尚未确认' });
+    return { ...value, path };
+  }
+  it('rejects user metadata belonging to a different route target', async () => {
+    const { handlers, calls } = lifecycleFixture();
+    handlers.set(`get /users/${memberId}`, () =>
+      ok({ ...member, id: tokenId }),
+    );
+    await screen.findByText('未能确认服务返回的结果，请重新登录核对。');
+    expect(screen.queryByRole('button', { name: '禁用用户' })).toBeNull();
+    expect(screen.queryByRole('link', { name: '查看用户会话' })).toBeNull();
+    expect(calls.some((call) => call.method === 'put')).toBe(false);
+  });
+  it.each(['status', 'enable', 'role', 'reset'] as const)(
+    'keeps unknown user %s changes locked throughout slow reconciliation',
+    async (kind) => {
+      const { user, handlers, calls, path } = await unknownUserChange(kind);
+      let release!: (reply: Reply) => void;
+      handlers.set(
+        `get /users/${memberId}`,
+        () =>
+          new Promise<Reply>((done) => {
+            release = done;
+          }),
+      );
+      await user.click(screen.getByRole('button', { name: '刷新资料核对' }));
+      await waitFor(() => expect(release).toBeTypeOf('function'));
+      expect(
+        screen.getByRole('heading', { name: '修改结果尚未确认' }),
+      ).not.toBeNull();
+      expect(
+        (
+          screen.getByRole('button', {
+            name: '刷新资料核对',
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true);
+      expect(screen.queryByRole('button', { name: '重置密码' })).toBeNull();
+      expect(screen.queryByRole('button', { name: '确认执行' })).toBeNull();
+      await act(async () =>
+        release(
+          ok(kind === 'enable' ? { ...member, status: 'disabled' } : member),
+        ),
+      );
+      await screen.findByRole('button', { name: '重置密码' });
+      expect(
+        calls.filter((call) => call.url === path && call.method !== 'get'),
+      ).toHaveLength(1);
+    },
+  );
+  it.each(['failure', 'foreign'])(
+    'retains unknown user changes after a %s metadata reread',
+    async (kind) => {
+      const { user, handlers, calls, path } = await unknownUserChange();
+      handlers.set(`get /users/${memberId}`, () =>
+        kind === 'failure'
+          ? denied(503, 'AUTH_UNAVAILABLE')
+          : ok({ ...member, id: tokenId }),
+      );
+      await user.click(screen.getByRole('button', { name: '刷新资料核对' }));
+      await screen.findByRole('button', { name: '重新读取用户' });
+      expect(
+        screen.getByRole('heading', { name: '修改结果尚未确认' }),
+      ).not.toBeNull();
+      expect(screen.queryByRole('button', { name: '重置密码' })).toBeNull();
+      handlers.set(`get /users/${memberId}`, () => ok(member));
+      await user.click(screen.getByRole('button', { name: '刷新资料核对' }));
+      await screen.findByRole('button', { name: '重置密码' });
+      expect(
+        calls.filter((call) => call.url === path && call.method === 'post'),
+      ).toHaveLength(1);
+    },
+  );
+  it('discards old user confirmations after metadata refresh without issuing a write', async () => {
+    const { user, handlers, calls, application } = lifecycleFixture();
+    await user.click(await screen.findByRole('button', { name: '禁用用户' }));
+    let release!: (reply: Reply) => void;
+    handlers.set(
+      `get /users/${memberId}`,
+      () =>
+        new Promise<Reply>((done) => {
+          release = done;
+        }),
+    );
+    let refresh!: Promise<void>;
+    act(() => {
+      refresh = application.queries.invalidateQueries({
+        queryKey: ['identity', 'user', memberId],
+      });
+    });
+    await waitFor(() => expect(release).toBeTypeOf('function'));
+    expect(screen.queryByRole('button', { name: '确认执行' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '禁用用户' })).toBeNull();
+    await act(async () => {
+      release(ok(member));
+      await refresh;
+    });
+    await screen.findByRole('button', { name: '禁用用户' });
+    expect(screen.queryByRole('button', { name: '确认执行' })).toBeNull();
+    expect(calls.filter((call) => call.method === 'put')).toHaveLength(0);
+  });
+  it('preserves an in-flight user mutation when an unrelated metadata refresh finishes first', async () => {
+    const { user, handlers, calls, application } = lifecycleFixture();
+    let finishWrite!: (reply: Reply) => void;
+    handlers.set(
+      `put /users/${memberId}/status`,
+      () =>
+        new Promise<Reply>((done) => {
+          finishWrite = done;
+        }),
+    );
+    await user.click(await screen.findByRole('button', { name: '禁用用户' }));
+    await user.click(screen.getByRole('button', { name: '确认执行' }));
+    await waitFor(() => expect(finishWrite).toBeTypeOf('function'));
+    await act(async () => {
+      await application.queries.invalidateQueries({
+        queryKey: ['identity', 'user', memberId],
+      });
+    });
+    await act(async () => finishWrite(denied(503, 'AUTH_UNAVAILABLE')));
+    await screen.findByRole('heading', { name: '修改结果尚未确认' });
+    expect(screen.queryByRole('button', { name: '禁用用户' })).toBeNull();
+    expect(calls.filter((call) => call.method === 'put')).toHaveLength(1);
+  });
+  it('clears delivered passwords immediately and requires successful metadata recovery before new user changes', async () => {
+    const { user, handlers, calls, application } = lifecycleFixture();
+    handlers.set(`post /users/${memberId}/password-reset`, () =>
+      ok({
+        ...member,
+        temporary_password: 'recovery-password-fixture',
+        password_expires_at: member.created_at,
+      }),
+    );
+    await user.click(await screen.findByRole('button', { name: '重置密码' }));
+    await user.click(screen.getByRole('button', { name: '确认执行' }));
+    await screen.findByLabelText('新临时密码');
+    let release!: (reply: Reply) => void;
+    handlers.set(
+      `get /users/${memberId}`,
+      () =>
+        new Promise<Reply>((done) => {
+          release = done;
+        }),
+    );
+    await user.click(screen.getByRole('button', { name: '完成并清除新密码' }));
+    await waitFor(() => expect(release).toBeTypeOf('function'));
+    expect(screen.queryByLabelText('新临时密码')).toBeNull();
+    expect(screen.queryByRole('button', { name: '重置密码' })).toBeNull();
+    await act(async () => release(denied(503, 'AUTH_UNAVAILABLE')));
+    await screen.findByRole('button', { name: '重新读取用户' });
+    expect(screen.queryByRole('button', { name: '重置密码' })).toBeNull();
+    handlers.set(`get /users/${memberId}`, () => ok(member));
+    await user.click(screen.getByRole('button', { name: '刷新资料核对' }));
+    await screen.findByRole('button', { name: '重置密码' });
+    expect(screen.queryByLabelText('新临时密码')).toBeNull();
+    expect(
+      JSON.stringify(
+        application.queries
+          .getQueryCache()
+          .getAll()
+          .map((q) => q.state.data),
+      ),
+    ).not.toContain('recovery-password-fixture');
+    expect(application.queries.getMutationCache().getAll()).toHaveLength(0);
+    expect(
+      calls.filter((call) => call.url?.endsWith('/password-reset')),
+    ).toHaveLength(1);
+  });
+  it('keeps unknown user changes locked when the roles reread fails despite valid user metadata', async () => {
+    const { user, handlers, calls, path } = await unknownUserChange();
+    handlers.set('get /roles', () => denied(503, 'AUTH_UNAVAILABLE'));
+    await user.click(screen.getByRole('button', { name: '刷新资料核对' }));
+    await screen.findByText('服务暂时不可用，请稍后再试。');
+    await screen.findByRole('heading', { name: '修改结果尚未确认' });
+    expect(screen.queryByRole('button', { name: '重置密码' })).toBeNull();
+    handlers.set('get /roles', () => ok({ items: roleSummaries }));
+    await user.click(screen.getByRole('button', { name: '刷新资料核对' }));
+    await screen.findByRole('button', { name: '重置密码' });
+    expect(
+      calls.filter((call) => call.url === path && call.method === 'post'),
+    ).toHaveLength(1);
+  });
+  it('clears the original login after a canceled self role mutation without replaying it', async () => {
+    const profile: Profile = {
+      ...lifecycleProfile,
+      role: 'super_admin',
+      ranges: {
+        ...lifecycleProfile.ranges,
+        'user.read': ['all'],
+        'user.role.update': ['all'],
+      },
+    };
+    const { user, handlers, calls, application } = lifecycleFixture(profile, {
+      ...member,
+      id,
+      role_code: 'super_admin',
+    });
+    handlers.set(`put /users/${id}/role`, () => {
+      throw new CanceledError();
+    });
+    await user.click(await screen.findByRole('button', { name: '调整角色' }));
+    await user.click(screen.getByRole('button', { name: '确认执行' }));
+    await screen.findByRole('heading', { name: '登录工作空间' });
+    expect(application.session.store.getState().status).toBe('anonymous');
+    expect(calls.filter((call) => call.method === 'put')).toHaveLength(1);
+  });
   it('does not let a late self-write service failure log out a new identity', async () => {
     const profile: Profile = {
       ...lifecycleProfile,
