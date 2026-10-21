@@ -80,6 +80,7 @@ def prepare():
         json.dumps({"username": "trial_admin", "password": admin_password}),
         10001,
     )
+    write("/credentials/receipt.json", "{}", 10001)
     ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     server_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     now = datetime.now(UTC)
@@ -352,7 +353,10 @@ def probe(persist=False):
             "record_id": record["id"],
             "request_id": request_id,
         }
-        Path("/ci/credentials/receipt.json").write_text(json.dumps(receipt))
+        target = Path("/ci/credentials/receipt.json")
+        target.chmod(0o600)
+        target.write_text(json.dumps(receipt))
+        target.chmod(0o400)
     else:
         receipt = json.loads(Path("/ci/credentials/receipt.json").read_text())
         result = request("/data-claims?request_id=" + receipt["request_id"])
