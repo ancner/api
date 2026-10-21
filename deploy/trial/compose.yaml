@@ -1,0 +1,153 @@
+name: ${TRIAL_PROJECT_NAME:?Set an isolated trial project name}
+
+x-app: &app
+  image: ${TRIAL_BACKEND_IMAGE:?Set a verified backend image}
+  environment: &app_environment
+    API_ENVIRONMENT: test
+    API_DATABASE_URL: ${API_DATABASE_URL:?Set the isolated asyncpg URL}
+    API_REDIS_URL: ${API_REDIS_URL:?Set the isolated authenticated Redis URL}
+    API_AUTH_JWT_PRIVATE_KEY: ${API_AUTH_JWT_PRIVATE_KEY:?Set the trial signing key}
+    API_AUTH_JWT_PUBLIC_KEYS: ${API_AUTH_JWT_PUBLIC_KEYS:?Set the trial public key map}
+    API_AUTH_JWT_ACTIVE_KID: ${API_AUTH_JWT_ACTIVE_KID:?Set the trial kid}
+    API_AUTH_JWT_ISSUER: ${API_AUTH_JWT_ISSUER:?Set the trial issuer}
+    API_AUTH_JWT_AUDIENCE: ${API_AUTH_JWT_AUDIENCE:?Set the trial audience}
+    API_AUTH_CSRF_KEY: ${API_AUTH_CSRF_KEY:?Set the independent trial CSRF key}
+    API_AUTH_ALLOWED_ORIGINS: ${API_AUTH_ALLOWED_ORIGINS:?Set the exact HTTPS Origin}
+    API_AUTH_DEVELOPMENT_COOKIE_INSECURE: "false"
+    API_DATA_ENABLED: ${API_DATA_ENABLED:-false}
+    API_DATA_CLAIMS_ENABLED: ${API_DATA_CLAIMS_ENABLED:-false}
+    API_DATA_ENCRYPTION_KEYS: ${API_DATA_ENCRYPTION_KEYS:-}
+    API_DATA_ACTIVE_ENCRYPTION_KEY_ID: ${API_DATA_ACTIVE_ENCRYPTION_KEY_ID:-}
+    API_DATA_DEDUP_KEYS: ${API_DATA_DEDUP_KEYS:-}
+    API_DATA_ACTIVE_DEDUP_KEY_ID: ${API_DATA_ACTIVE_DEDUP_KEY_ID:-}
+    API_DEVICES_ENABLED: "false"
+    API_DEVICE_PRESENCE_ENABLED: "false"
+    API_DEVICE_TASKS_ENABLED: "false"
+    API_DB_POOL_SIZE: "5"
+    API_DB_MAX_OVERFLOW: "0"
+    API_DB_POOL_TIMEOUT_SECONDS: "5"
+    API_DB_CONNECT_TIMEOUT_SECONDS: "5"
+    API_DB_STATEMENT_TIMEOUT_MS: "10000"
+    API_DB_LOCK_TIMEOUT_MS: "3000"
+    API_REDIS_TIMEOUT_SECONDS: "3"
+    API_REDIS_MAX_CONNECTIONS: "20"
+  user: "10001:10001"
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  networks: [edge, data]
+  mem_limit: 512m
+  cpus: 1.0
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+  stop_grace_period: 30s
+
+services:
+  postgres:
+    image: postgres:17.11-bookworm
+    environment:
+      POSTGRES_DB: trial
+      POSTGRES_USER: trial
+      POSTGRES_PASSWORD_FILE: /run/trial/password
+    volumes:
+      - type: bind
+        source: ${TRIAL_CONFIG_DIR:?Set a restricted absolute configuration directory}/postgres
+        target: /run/trial
+        read_only: true
+        bind: { create_host_path: false }
+      - database:/var/lib/postgresql/data
+    networks: [data]
+    mem_limit: 512m
+    cpus: 1.0
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      test: [CMD, pg_isready, -U, trial, -d, trial]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    logging: { driver: none }
+  redis:
+    image: redis:7.4.7-alpine
+    user: "999:999"
+    command: [redis-server, /run/trial/redis.conf]
+    volumes:
+      - type: bind
+        source: ${TRIAL_CONFIG_DIR:?Set the restricted directory}/redis
+        target: /run/trial
+        read_only: true
+        bind: { create_host_path: false }
+      - cache:/data
+    networks: [data]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    cpus: 0.5
+    restart: unless-stopped
+    stop_grace_period: 30s
+    logging: { driver: none }
+  backend:
+    <<: *app
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+  frontend:
+    image: ${TRIAL_FRONTEND_IMAGE:?Set a verified frontend image}
+    user: "101:101"
+    entrypoint: [nginx]
+    command: [-e, /dev/null, -g, "daemon off;"]
+    ports:
+      - target: 8443
+        published: "${TRIAL_HTTPS_PORT:-8443}"
+        host_ip: ${TRIAL_BIND_ADDRESS:?Set an approved private bind address}
+        protocol: tcp
+    volumes:
+      - type: bind
+        source: ./nginx.conf
+        target: /etc/nginx/nginx.conf
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${TRIAL_CONFIG_DIR:?Set the restricted directory}/tls
+        target: /run/trial
+        read_only: true
+        bind: { create_host_path: false }
+    networks:
+      edge:
+        aliases: ["${TRIAL_HOSTNAME:?Set the certificate hostname}"]
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    cpus: 0.5
+    restart: unless-stopped
+    stop_grace_period: 30s
+    logging: { driver: none }
+    healthcheck:
+      test: [CMD, nginx, -t, -q]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    depends_on:
+      backend: { condition: service_healthy }
+  ops:
+    <<: *app
+    profiles: [ops]
+    restart: "no"
+    command:
+      [python, -c, "raise SystemExit('Choose one explicit operator command')"]
+
+networks:
+  edge: {}
+  data: { internal: true }
+volumes:
+  database: { name: "${TRIAL_PROJECT_NAME:?Set the trial project}-database" }
+  cache: { name: "${TRIAL_PROJECT_NAME:?Set the trial project}-cache" }

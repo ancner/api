@@ -52,6 +52,14 @@ container_acceptance:
     - sh ci/container-probe.sh
     - sh ci/container-acceptance.sh
 
+trial_acceptance:
+  extends: .rootless_docker
+  stage: containers
+  timeout: 30m
+  script:
+    - sh ci/container-probe.sh
+    - sh ci/trial-acceptance.sh
+
 identity_browser_acceptance:
   extends: .rootless_docker
   stage: containers
