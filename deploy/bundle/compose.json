@@ -1,0 +1,247 @@
+{
+  "name": "@project",
+  "services": {
+    "postgres": {
+      "image": "@postgres",
+      "environment": {
+        "POSTGRES_DB": "bundle",
+        "POSTGRES_USER": "bundle",
+        "POSTGRES_PASSWORD_FILE": "/run/bundle/password"
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "@postgres",
+          "target": "/run/bundle",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "volume",
+          "source": "database",
+          "target": "/var/lib/postgresql/data"
+        }
+      ],
+      "networks": ["data"],
+      "mem_limit": "512m",
+      "cpus": 1.0,
+      "restart": "unless-stopped",
+      "stop_grace_period": "30s",
+      "logging": {
+        "driver": "none"
+      },
+      "healthcheck": {
+        "test": ["CMD", "pg_isready", "-U", "bundle", "-d", "bundle"],
+        "interval": "5s",
+        "timeout": "3s",
+        "retries": 30
+      }
+    },
+    "redis": {
+      "image": "@redis",
+      "user": "999:999",
+      "command": ["redis-server", "/run/bundle/redis.conf"],
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "@redis",
+          "target": "/run/bundle",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "volume",
+          "source": "cache",
+          "target": "/data"
+        }
+      ],
+      "networks": ["data"],
+      "read_only": true,
+      "tmpfs": ["/tmp"],
+      "cap_drop": ["ALL"],
+      "security_opt": ["no-new-privileges:true"],
+      "mem_limit": "128m",
+      "cpus": 0.5,
+      "restart": "unless-stopped",
+      "stop_grace_period": "30s",
+      "logging": {
+        "driver": "none"
+      }
+    },
+    "backend": {
+      "image": "@backend",
+      "user": "10001:10001",
+      "entrypoint": ["python", "/opt/bundle/runtime.py"],
+      "command": ["serve"],
+      "init": true,
+      "read_only": true,
+      "tmpfs": ["/tmp"],
+      "cap_drop": ["ALL"],
+      "security_opt": ["no-new-privileges:true"],
+      "networks": ["edge", "data"],
+      "mem_limit": "512m",
+      "cpus": 1.0,
+      "stop_grace_period": "30s",
+      "logging": {
+        "driver": "json-file",
+        "options": {
+          "max-size": "10m",
+          "max-file": "3"
+        }
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "@app",
+          "target": "/run/bundle",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "@tools",
+          "target": "/opt/bundle",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ],
+      "restart": "unless-stopped",
+      "depends_on": {
+        "postgres": {
+          "condition": "service_healthy"
+        },
+        "redis": {
+          "condition": "service_started"
+        }
+      }
+    },
+    "frontend": {
+      "image": "@frontend",
+      "user": "101:101",
+      "entrypoint": ["nginx"],
+      "command": ["-e", "/dev/null", "-g", "daemon off;"],
+      "ports": [
+        {
+          "target": 8443,
+          "published": "8443",
+          "host_ip": "127.0.0.1",
+          "protocol": "tcp"
+        }
+      ],
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "@nginx",
+          "target": "/etc/nginx",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "@tls",
+          "target": "/run/trial",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ],
+      "networks": {
+        "edge": {
+          "aliases": ["placeholder.invalid"]
+        }
+      },
+      "init": true,
+      "read_only": true,
+      "tmpfs": ["/tmp"],
+      "cap_drop": ["ALL"],
+      "security_opt": ["no-new-privileges:true"],
+      "mem_limit": "128m",
+      "cpus": 0.5,
+      "restart": "unless-stopped",
+      "stop_grace_period": "30s",
+      "logging": {
+        "driver": "none"
+      },
+      "healthcheck": {
+        "test": ["CMD", "nginx", "-t", "-q"],
+        "interval": "10s",
+        "timeout": "5s",
+        "retries": 6
+      },
+      "depends_on": {
+        "backend": {
+          "condition": "service_healthy"
+        }
+      }
+    },
+    "ops": {
+      "image": "@backend",
+      "user": "10001:10001",
+      "entrypoint": ["python", "/opt/bundle/runtime.py"],
+      "command": ["ready"],
+      "init": true,
+      "read_only": true,
+      "tmpfs": ["/tmp"],
+      "cap_drop": ["ALL"],
+      "security_opt": ["no-new-privileges:true"],
+      "networks": ["edge", "data"],
+      "mem_limit": "512m",
+      "cpus": 1.0,
+      "stop_grace_period": "30s",
+      "logging": {
+        "driver": "json-file",
+        "options": {
+          "max-size": "10m",
+          "max-file": "3"
+        }
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "@app",
+          "target": "/run/bundle",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        },
+        {
+          "type": "bind",
+          "source": "@tools",
+          "target": "/opt/bundle",
+          "read_only": true,
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ],
+      "profiles": ["ops"],
+      "restart": "no"
+    }
+  },
+  "networks": {
+    "edge": {},
+    "data": {
+      "internal": true
+    }
+  },
+  "volumes": {
+    "database": {
+      "name": "@database"
+    },
+    "cache": {
+      "name": "@cache"
+    }
+  }
+}

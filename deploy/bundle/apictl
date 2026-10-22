@@ -1,0 +1,149 @@
+#!/bin/sh
+# Explicit operator entrypoint. Never source configuration or accept secret arguments.
+set -eu
+set +x
+umask 077
+fail() { echo 'Bundle command rejected or failed; preserve state and inspect the documented phase.' >&2; exit 1; }
+test "$#" -ge 1 && test "$#" -le 2 || fail
+action=$1
+case "$action" in init|start|stop|check) ;; *) fail ;; esac
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+state=${2:-"$PWD/api-state"}
+case "$state" in /*) ;; *) fail ;; esac
+case "$state" in *[!a-zA-Z0-9_./-]*|*/../*|*/..|*/./*|*/.|/) fail ;; esac
+test ! -L "$state" || fail
+parent=$(CDPATH= cd -- "$(dirname -- "$state")" && pwd -P)
+test "$parent/$(basename -- "$state")" = "$state" || fail
+test -f "$root/release.env" && test ! -L "$root/release.env" || fail
+backend= frontend= postgres= redis= backend_id= frontend_id= postgres_id= redis_id=
+while IFS='=' read -r key value; do
+  case "$key" in
+    BACKEND_IMAGE) test -z "$backend" || fail; backend=$value ;;
+    FRONTEND_IMAGE) test -z "$frontend" || fail; frontend=$value ;;
+    POSTGRES_IMAGE) test -z "$postgres" || fail; postgres=$value ;;
+    REDIS_IMAGE) test -z "$redis" || fail; redis=$value ;;
+    BACKEND_ID) test -z "$backend_id" || fail; backend_id=$value ;;
+    FRONTEND_ID) test -z "$frontend_id" || fail; frontend_id=$value ;;
+    POSTGRES_ID) test -z "$postgres_id" || fail; postgres_id=$value ;;
+    REDIS_ID) test -z "$redis_id" || fail; redis_id=$value ;;
+    *) fail ;;
+  esac
+done < "$root/release.env"
+printf '%s\n' "$backend" | grep -Eq '^api-platform/backend:sha-[0-9a-f]{40}-p[1-9][0-9]*-j[1-9][0-9]*$' || fail
+printf '%s\n' "$frontend" | grep -Eq '^api-platform/frontend:sha-[0-9a-f]{40}-p[1-9][0-9]*-j[1-9][0-9]*$' || fail
+test "$postgres" = postgres:17.11-bookworm && test "$redis" = redis:7.4.7-alpine || fail
+for image_id in "$backend_id" "$frontend_id" "$postgres_id" "$redis_id"; do
+  printf '%s\n' "$image_id" | grep -Eq '^sha256:[0-9a-f]{64}$' || fail
+done
+test "$(uname -s)" = Linux && test "$(uname -m)" = x86_64 || fail
+test "${CI_DEBUG_TRACE:-false}" != true || fail
+docker compose version >/dev/null || fail
+case "$(docker info --format '{{.OSType}}/{{.Architecture}}')" in linux/amd64|linux/x86_64) ;; *) fail ;; esac
+test -f "$root/SHA256SUMS" || fail
+(cd "$root" && sha256sum --quiet -c SHA256SUMS) || fail
+if test "$action" = init; then
+  test -t 0 && test -t 1 || fail
+  test ! -e "$state" || fail
+  echo 'Initialize a NEW isolated project; existing state and volumes will never be adopted.'
+  printf 'Confirm NEW: '; IFS= read -r confirm; test "$confirm" = NEW || fail
+  printf 'Project (api-...): '; IFS= read -r project
+  printf 'HTTPS hostname: '; IFS= read -r hostname
+  printf 'Private bind address: '; IFS= read -r address
+  printf 'HTTPS port (1024-65535): '; IFS= read -r port
+  printf 'Features (comma-separated data,claims,devices,presence,tasks; blank means none): '; IFS= read -r features
+  printf 'Full certificate chain absolute file: '; IFS= read -r certificate
+  printf 'TLS private key absolute file: '; IFS= read -r private_key
+  printf 'CA bundle absolute file (blank for system trust): '; IFS= read -r ca
+  for path in "$certificate" "$private_key"; do
+    case "$path" in /*) ;; *) fail ;; esac
+    test -f "$path" && test ! -L "$path" || fail
+  done
+  test -z "$ca" || { test -f "$ca" && test ! -L "$ca"; } || fail
+  # Loading imports only program images; state/configuration/data never live in images.tar.
+  test -f "$root/images.tar" || fail
+  docker image load -i "$root/images.tar" >/dev/null || fail
+fi
+verify_image() {
+  test "$(docker image inspect --format '{{.Id}}' "$1")" = "$2" || fail
+  test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$1")" = linux/amd64 || fail
+}
+verify_image "$backend" "$backend_id"
+verify_image "$frontend" "$frontend_id"
+verify_image "$postgres" "$postgres_id"
+verify_image "$redis" "$redis_id"
+if test "$action" = init; then mkdir -- "$state" || fail; fi
+test -d "$state" && test ! -L "$state" || fail
+mkdir "$state/.lock" || fail
+guard=
+cleanup() {
+  if test -n "$guard"; then docker rm "$guard" >/dev/null 2>&1 || true; fi
+  rmdir "$state/.lock" 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+tool() {
+  docker run --rm -i --pull never --log-driver none --network none --user 0:0 \
+    --read-only --tmpfs /tmp --memory 512m --cpus 1 --cap-drop ALL \
+    --cap-add CHOWN --cap-add DAC_OVERRIDE --security-opt no-new-privileges \
+    --mount "type=bind,source=$root,target=/bundle,readonly" \
+    --mount "type=bind,source=$state,target=/state" \
+    --entrypoint python "$backend" /bundle/control.py "$@"
+}
+compose() { docker compose --project-directory "$state" -f "$state/compose.json" "$@"; }
+if test "$action" = init; then
+  printf '%s\n' "$project" | grep -Eq '^api-[a-z0-9][a-z0-9-]{0,39}$' || fail
+  guard="$project-init-guard"
+  # Docker's atomic name reservation prevents two directories initializing the same project.
+  docker create --name "$guard" --pull never --network none --read-only \
+    --entrypoint python "$backend" -c 'raise SystemExit(0)' >/dev/null || { guard=; fail; }
+  for suffix in database cache; do
+    if docker volume inspect "$project-$suffix" >/dev/null 2>&1; then fail; fi
+  done
+  test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" || fail
+  # Parameters contain no passwords; JSON is produced by Python, never shell interpolation.
+  export BUNDLE_PROJECT="$project" BUNDLE_HOSTNAME="$hostname" BUNDLE_ADDRESS="$address"
+  export BUNDLE_PORT="$port" BUNDLE_FEATURES="$features" BUNDLE_STATE="$state"
+  parameters=$(docker run --rm --pull never --network none --read-only --log-driver none \
+    -e BUNDLE_PROJECT -e BUNDLE_HOSTNAME -e BUNDLE_ADDRESS -e BUNDLE_PORT -e BUNDLE_FEATURES -e BUNDLE_STATE \
+    --entrypoint python "$backend" -c 'import json,os; e=os.environ; print(json.dumps(dict(project=e["BUNDLE_PROJECT"],hostname=e["BUNDLE_HOSTNAME"],address=e["BUNDLE_ADDRESS"],port=int(e["BUNDLE_PORT"]),features=[x for x in e["BUNDLE_FEATURES"].split(",") if x],state=e["BUNDLE_STATE"])))')
+  set -- --mount "type=bind,source=$certificate,target=/input/server.crt,readonly" \
+    --mount "type=bind,source=$private_key,target=/input/server.key,readonly"
+  if test -n "$ca"; then set -- "$@" --mount "type=bind,source=$ca,target=/input/ca.crt,readonly"; fi
+  printf '%s\n' "$parameters" | docker run --rm -i --pull never --log-driver none --network none \
+    --user 0:0 --read-only --tmpfs /tmp --memory 512m --cpus 1 \
+    --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --security-opt no-new-privileges \
+    --mount "type=bind,source=$root,target=/bundle,readonly" \
+    --mount "type=bind,source=$state,target=/state" "$@" \
+    --entrypoint python "$backend" /bundle/control.py create > "$state/compose.json" || fail
+  # create ignores only the empty public output file and its own host lock.
+  docker volume create --label "com.docker.compose.project=$project" \
+    --label com.docker.compose.volume=cache "$project-cache" >/dev/null
+  docker run --rm --pull never --log-driver none --network none --read-only --user 0:0 \
+    --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges \
+    --mount "type=volume,source=$project-cache,target=/cache" --entrypoint python "$backend" \
+    -c 'import os,sys; os.listdir("/cache") and sys.exit(1); os.chown("/cache",999,999)'
+  compose up -d --wait --wait-timeout 120 postgres redis
+  compose run --rm --no-deps ops ready
+  compose run --rm --no-deps ops empty
+  compose run --rm --no-deps ops migrate
+  case ",$features," in *,data,*) compose run --rm --no-deps ops bind-data ;; esac
+  case ",$features," in *,tasks,*) compose run --rm --no-deps ops bind-task ;; esac
+  compose run --rm --no-deps ops admin
+  tool mark-ready
+else
+  if test "$action" = stop; then tool check; else tool ready; fi
+  # Regenerate public topology from checked immutable configuration; do not trust edited Compose.
+  tool render > "$state/compose.next"
+  mv "$state/compose.next" "$state/compose.json"
+fi
+case "$action" in
+  init|start)
+    compose up -d --wait --wait-timeout 120 postgres redis
+    compose run --rm --no-deps ops ready
+    compose up -d --wait --wait-timeout 180 backend frontend
+    compose run --rm --no-deps ops https
+    echo 'Bundle services, authenticated dependencies and trusted HTTPS entry verified.' ;;
+  stop) compose stop --timeout 30; echo 'Bundle stopped; volumes and secrets preserved.' ;;
+  check) compose run --rm --no-deps ops ready ;;
+esac

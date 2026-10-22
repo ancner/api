@@ -18,6 +18,8 @@ UX-01列表体验已由#207签收，ADR-024统计增量已由#220完整验收。
 
 镜像交付已按用户指定的[ADR-032离线方案](docs/image-delivery-plan.md)完整签收：受保护main的原九项通过后，最终任务导出前后端Docker镜像tar.gz，重新导入/核对ID并附SHA-256与版本清单，作为GitLab流水线附件供直接下载，无需Container Registry。准确下载入口/版本及实际证据见[状态中心](PROJECT_STATUS.md)，操作见[镜像包说明](docs/image-delivery-usage.md)；交付不自动部署服务器。
 
+用户已批准[ADR-033自包含部署方案](docs/self-contained-deployment-plan.md)，按A配置初始化→B四镜像完整包→C停写恢复演练推进；新增工具源码见[部署入口说明](deploy/bundle/README.md)。目标是一次初始化、单命令启动整套前后端/PG/Redis，真实秘密与数据保持独立持久化。源码存在不等于新包已交付，实际阶段只见状态中心；不自动搭建实际主机。
+
 程序接入从[程序数据闭环接入指南](docs/program-data-integration.md)开始：涵盖Token范围、提交/领取编号、未知结果核对和独立原文读取。该指南只说明现有契约，不提供SDK或自动重试实现。
 
 机器接入统一入口见[接入索引与离线契约](docs/machine-api-integration.md)，详细边界见[已批准ADR-028完整方案](docs/open-api-review.md)。沿用现有API Token和精确scope；本次离线契约与行为绑定已按A→B完整签收，在线文档保持关闭，实际证据及未覆盖的真实调用方/生产范围见状态中心。

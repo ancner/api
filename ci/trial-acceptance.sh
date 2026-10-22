@@ -100,6 +100,8 @@ runtime up --detach --no-deps --force-recreate --wait --wait-timeout 180 backend
 runtime up --detach --no-deps --force-recreate --wait --wait-timeout 60 frontend
 runtime run --rm --no-deps ops python /trial-fixture.py verify
 echo 'Trial preservation restart, original receipt and encrypted payload checks passed.'
+runtime stop --timeout 30
+sh ci/bundle-acceptance.sh
 # Exercise the same cleanup trap on an intentional failure, after all assertions.
 if (trap cleanup EXIT; exit 7); then
   echo 'Trial failure cleanup probe unexpectedly succeeded.' >&2; exit 1
