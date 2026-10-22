@@ -286,13 +286,97 @@ def check(state, root, ready=False):
     return metadata
 
 
+def copy_state(source, destination, root, target=None):
+    """Copy a checked stopped state; never generate keys or adopt an existing target."""
+    require(os.name == "posix" and os.geteuid() == 0)
+    require(source.is_dir() and not source.is_symlink() and not (source / ".lock").exists())
+    require(source.is_absolute() and source.resolve() == source)
+    require(source.stat().st_mode & 0o077 == 0)
+    metadata = check(source, root, ready=True)
+    owners = {"app": 10001, "postgres": 999, "redis": 999, "tls": 101, "tools": 10001, "nginx": 101}
+    expected = {
+        "app/environment.json",
+        "postgres/password",
+        "redis/redis.conf",
+        "redis/users.acl",
+        "tls/server.crt",
+        "tls/server.key",
+        "tls/site.conf",
+        "tools/runtime.py",
+        "nginx/nginx.conf",
+        "nginx/mime.types",
+    }
+    if "app/ca.crt" in metadata["files"]:
+        expected.add("app/ca.crt")
+    require(set(metadata["files"]) == expected)
+    require({p.name for p in source.iterdir()} <= set(owners) | {"control.json", "compose.json"})
+    values = dict(metadata["parameters"])
+    if target is not None:
+        require(set(target) == {"project", "state"})
+        require(target["project"] != values["project"] and target["state"] != values["state"])
+        values.update(target)
+        parameters(values)
+    # All validation, including exact inventory and TLS, precedes destination creation.
+    content = {}
+    for directory, uid in owners.items():
+        parent = source / directory
+        require(parent.is_dir() and not parent.is_symlink() and parent.stat().st_mode & 0o077 == 0)
+        require(
+            {directory + "/" + p.name for p in parent.iterdir()}
+            == {name for name in expected if name.startswith(directory + "/")}
+        )
+        for name in sorted(expected):
+            if name.startswith(directory + "/"):
+                require((source / name).stat().st_uid == uid)
+                content[name] = read_private(source / name, (uid,))
+    validate_tls(
+        values["hostname"],
+        content["tls/server.crt"],
+        content["tls/server.key"],
+        content.get("app/ca.crt"),
+    )
+    require(not destination.exists() and not destination.is_symlink())
+    require(destination.parent.is_dir() and not destination.parent.is_symlink())
+    require(destination.is_absolute() and destination.parent.resolve() == destination.parent)
+    require(destination.parent.stat().st_mode & 0o077 == 0)
+    destination.mkdir(mode=0o700)
+    for directory, uid in owners.items():
+        (destination / directory).mkdir(mode=0o700)
+        os.chown(destination / directory, uid, uid)
+    for name, value in content.items():
+        write_new(destination / name, value, owners[name.split("/")[0]])
+    metadata["parameters"] = values
+    write_new(destination / "control.json", json.dumps(metadata))
+    topology = render(root, values, metadata["release"])
+    write_new(destination / "compose.json", json.dumps(topology))
+    check(destination, root, ready=True)
+
+
 def main(args):
     require(
         len(args) == 1
-        and args[0] in ("preflight", "create", "check", "ready", "project", "mark-ready", "render")
+        and args[0]
+        in (
+            "preflight",
+            "create",
+            "check",
+            "ready",
+            "project",
+            "mark-ready",
+            "render",
+            "backup-state",
+            "restore-state",
+        )
     )
     action = args[0]
     state, root = Path("/state"), Path("/bundle")
+    if action in ("backup-state", "restore-state"):
+        if action == "backup-state":
+            copy_state(state, Path("/backup/state"), root)
+        else:
+            copy_state(Path("/backup/state"), Path("/target/state"), root, json.load(sys.stdin))
+        print("Bundle stopped configuration copy verified; original secrets preserved.")
+        return
     if action == "preflight":
         preflight(root, json.load(sys.stdin))
         print("Bundle public configuration and TLS preflight passed.")

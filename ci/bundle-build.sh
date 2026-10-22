@@ -31,18 +31,19 @@ complete=0
 cleanup() {
   result=$?
   trap - EXIT
-  for name in "$project-controller" "$project-copy" "$project-init-guard"; do docker rm -f "$name" >/dev/null 2>&1 || true; done
-  for owner in "$project" "$project-unexpected" "$acceptance_project"; do
+  for name in "$project-controller" "$project-copy" "$project-init-guard" "$project-restore-init-guard"; do docker rm -f "$name" >/dev/null 2>&1 || true; done
+  for owner in "$project" "$project-restore" "$project-unexpected" "$acceptance_project"; do
     containers=$(docker ps -aq --filter "label=com.docker.compose.project=$owner")
     if test -n "$containers"; then docker rm -f $containers >/dev/null 2>&1 || result=1; fi
   done
-  for name in edge data control; do docker network rm "$project-$name" >/dev/null 2>&1 || true; done
+  for name in edge data control restore-edge restore-data; do docker network rm "$project-$name" >/dev/null 2>&1 || true; done
   for name in database cache package parent cli certs materials; do docker volume rm "$project-$name" >/dev/null 2>&1 || true; done
+  for name in database cache; do docker volume rm "$project-restore-$name" >/dev/null 2>&1 || true; done
   for ref in "$fixture" "$backend" "$frontend" "api-platform/postgres:$version" "api-platform/redis:$version" "$acceptance_project-backend" "$acceptance_project-frontend" postgres:17.11-bookworm redis:7.4.7-alpine; do
     docker image rm "$ref" >/dev/null 2>&1 || true
     if docker image inspect "$ref" >/dev/null 2>&1; then result=1; fi
   done
-  for owner in "$project" "$project-unexpected" "$acceptance_project"; do
+  for owner in "$project" "$project-restore" "$project-unexpected" "$acceptance_project"; do
     test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$owner")" || result=1
     test -z "$(docker network ls -q --filter "label=com.docker.compose.project=$owner")" || result=1
     test -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$owner")" || result=1
@@ -108,6 +109,7 @@ ARG BASE
 FROM ${BASE}
 COPY deploy/bundle /bundle
 COPY ci/bundle-install-probe.py /bundle-install-probe.py
+COPY ci/bundle-recovery-probe.py /bundle-recovery-probe.py
 COPY ci/bundle-package.py /bundle-package.py
 COPY ci/trial-fixture.py /trial-fixture.py
 COPY ci/test_bundle_config.py ci/test_bundle_cli.py ci/test_bundle_package.py ci/test_image_delivery.py ci/bundle-package.py /ci/
@@ -149,7 +151,7 @@ for ref in "$backend" "$frontend" "api-platform/postgres:$version" "api-platform
   if docker image inspect "$ref" >/dev/null 2>&1; then exit 1; fi
 done
 docker run --name "$project-controller" --pull never --log-driver none --read-only --tmpfs /tmp \
-  --init --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges \
+  --init --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --cap-add CHOWN --security-opt no-new-privileges \
   --network "$project-control" --add-host docker:host-gateway --memory 768m --cpus 1 \
   --label "api.bundle.owner=$project" --label com.docker.compose.project= \
   --label com.docker.compose.service=__bundle_controller --label com.docker.compose.oneoff=True \

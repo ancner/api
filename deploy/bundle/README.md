@@ -44,7 +44,108 @@ check只读核对初始化和认证依赖；stop在已配置但尚未完成初�
 
 init中断后保留state和已创建的卷；不要删除部分目录/初始化标记后重试。先记录失败阶段，核对已有迁移、密钥绑定、用户/初始化事实，响应未知按原规则只读核对。若校验有效且需停止，可用stop；若配置本身损坏，获授权操作者须核对准确项目后用原公开Compose文件执行仅stop，禁止down --volumes、全局prune或盲目downgrade。锁残留也需先核对原进程结束，不能遇到锁就自动删除。
 
-数据库与Redis采用独立持久卷；状态目录包含所有历史认证/加密/判重材料，必须与数据一起受控备份。Redis AOF everysec不是备份或零丢失承诺。镜像save不包含数据卷；只拷镜像不能迁移已有平台，原密钥丢失也不能重新生成来解密旧数据。停写迁移/空目标恢复演练属于BUNDLE-01C，不承诺热迁移、零停机或生产RPO/RTO。
+数据库与Redis采用独立持久卷；状态目录包含所有历史认证/加密/判重材料，必须与数据一起受控备份。Redis AOF everysec不是备份或零丢失承诺。镜像save不包含数据卷；只拷镜像不能迁移已有平台，原密钥丢失也不能重新生成来解密旧数据。不承诺热迁移、零停机或生产RPO/RTO。
+
+## 同版本停写备份与空目标恢复
+
+仅由获准操作者在维护窗口执行，使用同一完整发布包和Linux/amd64。本节是受控运维步骤，不是自动升级，也不会在本轮运行于真实主机。以下路径、项目名和镜像变量由操作者填写准确公开值；backend_image/redis_image取当前包release.env的对应IMAGE值，不要source任何运行环境文件。以有权保留UID的受控管理员身份操作，保持私网入口、同一HTTPS名称/端口和证书信任；需要更换域名时先另行审查配置，不手改密钥文件。
+
+源端先记录该包SHA/四镜像ID、已有管理员、原永久领取的请求号/回执号及待核对任务/设备编号。真实秘密与业务内容不能写进操作记录、终端输出或GitLab。源state与备份父目录须为绝对路径、不含空格或符号链接，父目录仅管理员可读写；备份不得位于公开包目录。
+
+```sh
+umask 077
+package=/absolute/read-only/release
+state=/absolute/private/api-state
+backup=/absolute/private/backup-new
+project=api-existing-project
+backend_image='<current BACKEND_IMAGE>'
+redis_image='<current REDIS_IMAGE>'
+test ! -e "$backup" && mkdir -m 700 "$backup"
+cd "$package"
+sha256sum -c SHA256SUMS
+./apictl check "$state"
+./apictl stop "$state"
+dc() { docker compose -p "$project" --project-directory "$state" -f "$state/compose.json" "$@"; }
+dc up -d --wait --wait-timeout 120 postgres
+```
+
+保持frontend/backend/Redis停止，只允许本次维护连接PG；禁止另有设备/程序或维护者写入。备份前核对其他活动事务计数为0，否则停止排查，不继续：
+
+```sh
+dc exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/bundle/password)"; exec psql -h 127.0.0.1 -U bundle -d bundle -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND backend_type=\$q\$client backend\$q\$ AND xact_start IS NOT NULL"'
+dc run --rm --no-deps -T ops snapshot > "$backup/public-tables.json"
+dc exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/bundle/password)"; exec pg_dump -h 127.0.0.1 -U bundle -d bundle -Fc --no-owner --no-privileges' > "$backup/database.dump"
+dc exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/bundle/password)"; exec pg_dumpall -h 127.0.0.1 -U bundle --roles-only --no-role-passwords' > "$backup/roles.sql"
+dc stop --timeout 30 postgres
+docker run --rm --pull never --network none --read-only --log-driver none --user 0:0 \
+  --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --security-opt no-new-privileges \
+  --mount "type=bind,source=$package,target=/bundle,readonly" \
+  --mount "type=bind,source=$state,target=/state,readonly" \
+  --mount "type=bind,source=$backup,target=/backup" \
+  --entrypoint python "$backend_image" /bundle/control.py backup-state
+docker run --rm --pull never --network none --read-only --log-driver none \
+  -v "$project-cache:/cache:ro" --entrypoint tar "$redis_image" -cpf - -C /cache . > "$backup/cache.tar"
+(cd "$backup" && find . -type f ! -name SHA256SUMS -exec sha256sum '{}' + > SHA256SUMS)
+(cd "$backup" && sha256sum -c SHA256SUMS)
+```
+
+任一步失败则整份备份标记不可用于恢复，不继续上传、切换或删除源数据。backup-state只复制已校验完整state（包括全部历史键、JWT/CSRF/PG/Redis/证书材料），不替代PG/Redis备份；拒绝锁残留、额外文件、缺键/错指纹、版本不符、符号链接或已有目标。保留源端停止状态，避免双活。备份应通过已批准受控通道传输，保留文件UID/权限；不得使用GitLab artifact。角色文件用于核对：本模板仅有既有bundle角色，空PG由原密码创建同名角色，恢复不重新执行包含已有角色的SQL；自定义角色/所有者超出首版模板范围。
+
+目标端先校验可信来源的完整备份SHA（清单必须与备份一起受控保存，SHA不是签名）。仅导入同一包images.tar；逐项核对release.json中的四个ID/平台。禁止init，禁止执行迁移或管理员初始化。使用全新项目名和新state路径，保留原HTTPS/Origin与所有秘密，停止源端直到切换结束：
+
+```sh
+target_parent=/absolute/private/restore-new
+new_state=$target_parent/state
+new_project=api-restored-project
+test ! -e "$target_parent" && mkdir -m 700 "$target_parent"
+test ! -e "$new_state"
+(cd "$backup" && sha256sum -c SHA256SUMS)
+docker image load -i "$package/images.tar"
+docker create --name "$new_project-init-guard" --pull never --network none --read-only \
+  --label com.docker.compose.project= --label com.docker.compose.service=__bundle_restore_guard \
+  --entrypoint python "$backend_image" -c 'raise SystemExit(0)'
+if docker volume inspect "$new_project-database" >/dev/null 2>&1; then exit 1; fi
+if docker volume inspect "$new_project-cache" >/dev/null 2>&1; then exit 1; fi
+test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$new_project")"
+printf '{"project":"%s","state":"%s"}\n' "$new_project" "$new_state" | \
+docker run --rm -i --pull never --network none --read-only --log-driver none --user 0:0 \
+  --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --security-opt no-new-privileges \
+  --mount "type=bind,source=$package,target=/bundle,readonly" \
+  --mount "type=bind,source=$backup,target=/backup,readonly" \
+  --mount "type=bind,source=$target_parent,target=/target" \
+  --entrypoint python "$backend_image" /bundle/control.py restore-state
+```
+
+restore-state在target_parent/state中落盘，new_state必须精确对应；不要另行移动或更名。原子init-guard阻止其他目录并发初始化该项目，失败后保留预约并人工核对，不自动删除或重试。工具只允许改变项目名/宿主state路径，保持源issuer/audience、Origin、功能选择和全部秘密字节/UID；初始状态ready沿用原签收文件事实，但数据库仍须通过原head/初始化标记/历史密钥绑定核对，不能据此跳过数据恢复。
+
+Redis归档在提取前检查所有成员仅是相对路径的普通目录/文件、没有链接、上级跳转或绝对路径；不接受来路不明或校验不符的tar。目标卷必须全新、空；按原UID999保留完整AOF目录及manifest，不只复制某一个aof文件：
+
+```sh
+docker volume create "$new_project-cache"
+docker run --rm --pull never --network none --read-only --log-driver none --user 0:0 \
+  -v "$new_project-cache:/cache" --entrypoint python "$backend_image" \
+  -c 'import os; assert not os.listdir("/cache"); os.chown("/cache",999,999)'
+docker run --rm -i --pull never --network none --read-only --log-driver none --user 0:0 \
+  -v "$new_project-cache:/cache" --entrypoint tar "$redis_image" -xpf - -C /cache < "$backup/cache.tar"
+target() { docker compose -p "$new_project" --project-directory "$new_state" -f "$new_state/compose.json" "$@"; }
+target up -d --wait --wait-timeout 120 postgres
+target exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/bundle/password)"; exec psql -h 127.0.0.1 -U bundle -d bundle -Atc "SELECT count(*) FROM pg_tables WHERE schemaname=\$q\$public\$q\$"'
+```
+
+上一条必须为0，否则保留双方现场并停止，禁止覆盖或清表。确认空目标后恢复，单事务失败会回滚本次SQL恢复；不自动重试或继续启动：
+
+```sh
+target exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/bundle/password)"; exec pg_restore -h 127.0.0.1 -U bundle -d bundle --no-owner --no-privileges --exit-on-error --single-transaction' < "$backup/database.dump"
+target run --rm --no-deps -T ops snapshot > "$target_parent/public-tables-restored.json"
+cmp "$backup/public-tables.json" "$target_parent/public-tables-restored.json"
+./apictl start "$new_state"
+./apictl check "$new_state"
+docker rm "$new_project-init-guard"
+```
+
+启动前应核对迁移head、初始化标记和全表数量/原始行摘要与源维护快照一致；CI在HTTP启动前实际逐表核对，不用新写入补造原记录。启动会认证核查PG/Redis、原密钥绑定和可信HTTPS；验收原管理员会话可按原Cookie规则刷新、已撤销会话仍拒绝、原永久领取请求号取回同一回执/原文、设备任务的原delivery/归属/密文载荷可读。任务超时仍按原规则显示未知并人工核对，不重派、不执行设备端动作。通过后再按独立授权切换入口。
+
+恢复失败时停止新入口，保留源/目标/备份；源端未写入且需回退时，先确认新端停止，再使用源同版本包/原state启动，防止双活。目标已经产生新写入后不得直接切回旧库。不得down --volumes、全局prune、重新init、换键或盲目downgrade；配置缺键不能靠重新生成恢复。本演练只证明同版本有限合成样本，不证明真实团队环境或生产恢复指标。
 
 ## 隔离验证边界
 

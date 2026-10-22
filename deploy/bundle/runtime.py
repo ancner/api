@@ -1,8 +1,10 @@
 """Explicit bundle-only environment adapter; no application or global configuration change."""
 
 import asyncio
+import hashlib
 import json
 import os
+import re
 import stat
 import sys
 from pathlib import Path
@@ -148,6 +150,66 @@ async def database_state(session):
         await validate_task_bindings(session, TaskSettings().key_ring())
 
 
+async def snapshot():
+    """Read-only stopped-maintenance fingerprint; emits no row values or credentials."""
+    import sqlalchemy as sa
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from api_platform.bootstrap.settings import Settings
+
+    settings = Settings()
+    engine = create_async_engine(
+        settings.database_url.get_secret_value(),
+        hide_parameters=True,
+        isolation_level="REPEATABLE READ",
+    )
+    try:
+        async with engine.connect() as connection:
+            async with connection.begin():
+                await connection.execute(sa.text("SET TRANSACTION READ ONLY"))
+                await connection.execute(sa.text("SET LOCAL statement_timeout='10000ms'"))
+                require(
+                    await connection.scalar(
+                        sa.text(
+                            "SELECT count(*) FROM pg_stat_activity "
+                            "WHERE datname=current_database() "
+                            "AND pid<>pg_backend_pid() AND backend_type='client backend' "
+                            "AND xact_start IS NOT NULL"
+                        )
+                    )
+                    == 0
+                )
+                tables = list(
+                    (
+                        await connection.execute(
+                            sa.text(
+                                "SELECT tablename FROM pg_tables WHERE schemaname='public' "
+                                "ORDER BY tablename"
+                            )
+                        )
+                    ).scalars()
+                )
+                require(tables)
+                result = {}
+                for name in tables:
+                    require(re.fullmatch(r"[a-z][a-z0-9_]*", name))
+                    digest, count = hashlib.sha256(), 0
+                    stream = await connection.stream(
+                        sa.text(
+                            f'SELECT row_to_json(t)::text AS value FROM "{name}" t ORDER BY value'
+                        )
+                    )
+                    async for row in stream:
+                        data = row[0].encode()
+                        digest.update(len(data).to_bytes(8, "big"))
+                        digest.update(data)
+                        count += 1
+                    result[name] = dict(count=count, sha256=digest.hexdigest())
+                return result
+    finally:
+        await engine.dispose()
+
+
 async def dependencies(empty=False, verified=False):
     import sqlalchemy as sa
 
@@ -234,8 +296,11 @@ def main(args):
         "bind-task": ["python", "-m", "api_platform.bootstrap.register_task_keys"],
         "admin": ["python", "-m", "api_platform.bootstrap.initialize_admin"],
     }
-    require(action in set(commands) | {"ready", "empty", "verified", "https"})
+    require(action in set(commands) | {"ready", "empty", "verified", "https", "snapshot"})
     values = load()
+    if action == "snapshot":
+        print(json.dumps(asyncio.run(snapshot()), sort_keys=True))
+        return
     if action == "https":
         https_probe()
         print("Bundle trusted HTTPS and authentication context check passed.")

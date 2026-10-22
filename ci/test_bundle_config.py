@@ -285,5 +285,80 @@ class ConfigurationTests(unittest.TestCase):
             control.check(state, tools)
 
 
+@unittest.skipUnless(
+    os.name == "posix" and os.geteuid() == 0,
+    "Stopped recovery ownership checked in isolated Linux root tool container",
+)
+class RecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.base = Path(self.temporary.name)
+        self.state, self.tools, tls = (self.base / name for name in ("state", "tools", "tls"))
+        for path in (self.state, self.tools, tls):
+            path.mkdir(mode=0o700)
+        for name in ("compose.json", "nginx.conf", "runtime.py"):
+            (self.tools / name).write_bytes((TOOLS / name).read_bytes())
+        (self.tools / "mime.types").write_text("types { text/html html; }\n")
+        (self.tools / "release.json").write_text(json.dumps(release_fixture()))
+        (self.tools / "release.env").write_text(release_environment(release_fixture()))
+        cert, key = certificate()
+        (tls / "server.crt").write_bytes(cert)
+        (tls / "server.key").write_bytes(key)
+        (tls / "server.key").chmod(0o400)
+        control.create(self.state, self.tools, choices(["data", "claims", "devices", "tasks"]), tls)
+        # This unit fixture simulates only the checked file phase, never DB acceptance.
+        metadata = json.loads((self.state / "control.json").read_bytes())
+        metadata["phase"] = "ready"
+        (self.state / "control.json").chmod(0o600)
+        (self.state / "control.json").write_text(json.dumps(metadata))
+        (self.state / "control.json").chmod(0o400)
+        self.target = dict(project="api-recovered", state="/isolated/recovered")
+
+    def test_restore_preserves_every_secret_and_only_rebinds_project_and_path(self):
+        destination = self.base / "restored"
+        with patch.object(control, "generated_environment", side_effect=AssertionError("no rekey")):
+            control.copy_state(self.state, destination, self.tools, self.target)
+        metadata = control.check(destination, self.tools, True)
+        self.assertEqual(metadata["parameters"]["project"], self.target["project"])
+        for name in metadata["files"]:
+            self.assertEqual((self.state / name).read_bytes(), (destination / name).read_bytes())
+            self.assertEqual((self.state / name).stat().st_uid, (destination / name).stat().st_uid)
+        with self.assertRaises(ValueError):
+            control.copy_state(self.state, destination, self.tools, self.target)
+
+    def test_restore_refuses_lock_extra_file_and_missing_key_before_target_creation(self):
+        for fault in ("lock", "extra", "missing"):
+            with self.subTest(fault=fault):
+                destination = self.base / fault
+                if fault == "lock":
+                    (self.state / ".lock").mkdir()
+                elif fault == "extra":
+                    (self.state / "app/unknown.key").write_bytes(b"not in inventory")
+                else:
+                    (self.state / "app/environment.json").rename(self.state / "app/missing.json")
+                with self.assertRaises((ValueError, OSError)):
+                    control.copy_state(self.state, destination, self.tools, self.target)
+                self.assertFalse(destination.exists())
+                if fault == "lock":
+                    (self.state / ".lock").rmdir()
+                elif fault == "extra":
+                    (self.state / "app/unknown.key").unlink()
+                else:
+                    (self.state / "app/missing.json").rename(self.state / "app/environment.json")
+
+    def test_restore_refuses_version_drift_and_unchanged_target_identity(self):
+        for target in (
+            dict(project=choices()["project"], state="/new/state"),
+            dict(project="api-new", state=choices()["state"]),
+        ):
+            with self.assertRaises(ValueError):
+                control.copy_state(self.state, self.base / "restored", self.tools, target)
+        with patch.object(control, "read_release", return_value={}):
+            with self.assertRaises(ValueError):
+                control.copy_state(self.state, self.base / "restored", self.tools, self.target)
+        self.assertFalse((self.base / "restored").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

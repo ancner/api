@@ -274,6 +274,8 @@ def run():
     asyncio.run(original["dependencies"](True))
     original["probe"](True)
     print("Bundle exact delivered bytes, no-pull lifecycle and original encrypted receipt passed.")
+    recovery = runpy.run_path("/bundle-recovery-probe.py", run_name="library")
+    recovery["run"](project, root, parent, state, os.environ["BUNDLE_CONTROLLER_NAME"])
 
 
 if __name__ == "__main__":
