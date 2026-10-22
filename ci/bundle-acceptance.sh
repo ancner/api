@@ -100,7 +100,7 @@ compose config --quiet
 tool preserve
 # CI's original synthetic account/receipt is mounted only in its short-lived fixture,
 # never included in normal bundle Compose, configuration, image or release artifacts.
-compose up -d --wait --wait-timeout 120 postgres redis
+compose up -d --no-deps --wait --wait-timeout 120 postgres redis
 compose run --rm --no-deps -T ops ready
 compose run --rm --no-deps -T ops empty
 compose run --rm --no-deps -T ops migrate
@@ -163,7 +163,8 @@ maintenance() {
   rm -f "$directory/recovery-diagnostic"
 }
 maintenance source-stop stop --timeout 30
-maintenance source-postgres up -d --wait --wait-timeout 120 postgres
+maintenance source-postgres up -d --no-deps --wait --wait-timeout 120 postgres
+test "$(docker ps --filter "label=com.docker.compose.project=$project" --format '{{.Label "com.docker.compose.service"}}')" = postgres
 maintenance operation run --rm --no-deps -T ops snapshot
 maintenance database.dump exec -T postgres sh -ec \
   'export PGPASSWORD="$(cat /run/bundle/password)"; exec pg_dump -h 127.0.0.1 -U bundle -d bundle -Fc --no-owner --no-privileges'

@@ -66,7 +66,7 @@ sha256sum -c SHA256SUMS
 ./apictl check "$state"
 ./apictl stop "$state"
 dc() { docker compose -p "$project" --project-directory "$state" -f "$state/compose.json" "$@"; }
-dc up -d --wait --wait-timeout 120 postgres
+dc up -d --no-deps --wait --wait-timeout 120 postgres
 ```
 
 保持frontend/backend/Redis停止，只允许本次维护连接PG；禁止另有设备/程序或维护者写入。备份前核对其他活动事务计数为0，否则停止排查，不继续：
@@ -128,7 +128,7 @@ docker run --rm --pull never --network none --read-only --log-driver none --user
 docker run --rm -i --pull never --network none --read-only --log-driver none --user 0:0 \
   -v "$new_project-cache:/cache" --entrypoint tar "$redis_image" -xpf - -C /cache < "$backup/cache.tar"
 target() { docker compose -p "$new_project" --project-directory "$new_state" -f "$new_state/compose.json" "$@"; }
-target up -d --wait --wait-timeout 120 postgres
+target up -d --no-deps --wait --wait-timeout 120 postgres
 target exec -T postgres sh -ec 'export PGPASSWORD="$(cat /run/bundle/password)"; exec psql -h 127.0.0.1 -U bundle -d bundle -Atc "SELECT count(*) FROM pg_tables WHERE schemaname=\$q\$public\$q\$"'
 ```
 

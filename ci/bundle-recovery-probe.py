@@ -50,6 +50,15 @@ def fixed_diagnostic(phase, returncode, stderr):
                 "readonly": b"read-only file system",
                 "exists": b"already exists",
                 "dns": b"could not translate host name",
+                "dependency": b"dependency",
+                "disabled": b"disabled",
+                "exited": b"exited",
+                "unhealthy": b"unhealthy",
+                "network": b"network",
+                "mount": b"mount",
+                "label": b"label",
+                "runtime": b"oci runtime",
+                "tty": b"tty",
             }.items()
         },
     )
@@ -210,11 +219,25 @@ def run(project, root, parent, state, controller):
         state,
         "up",
         "-d",
+        "--no-deps",
         "--wait",
         "--wait-timeout",
         "120",
         "postgres",
         phase="source-postgres",
+    )
+    require(
+        command(
+            [
+                "docker",
+                "ps",
+                "--filter",
+                "label=com.docker.compose.project=" + project,
+                "--format",
+                '{{.Label "com.docker.compose.service"}}',
+            ]
+        ).strip()
+        == b"postgres"
     )
     before = asyncio.run(snapshot())
     pg = 'export PGPASSWORD="$(cat /run/bundle/password)"; exec '
@@ -420,7 +443,9 @@ def run(project, root, parent, state, controller):
             check=False,
         )
         require(result.returncode == 0)
-    compose(target, restored, "up", "-d", "--wait", "--wait-timeout", "120", "postgres")
+    compose(
+        target, restored, "up", "-d", "--no-deps", "--wait", "--wait-timeout", "120", "postgres"
+    )
     # SQL must be empty before restore; no migration/seed is allowed on this target.
     empty = compose(
         target,
