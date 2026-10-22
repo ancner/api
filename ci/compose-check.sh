@@ -29,3 +29,17 @@ export API_AUTH_CSRF_KEY='parser-only-invalid-key'
 export API_AUTH_ALLOWED_ORIGINS='["https://invalid.example"]'
 docker compose -f deploy/compose.yaml config --quiet
 echo 'Compose schema and required connection/identity settings validated; no containers started.'
+
+# Validate the real production file without loading secret files or starting services.
+unset BACKEND_IMAGE FRONTEND_IMAGE POSTGRES_IMAGE REDIS_IMAGE API_HOSTNAME
+if docker compose -f deploy/dockge/compose.yaml config --quiet >/dev/null 2>&1; then
+  echo 'Dockge unexpectedly accepted missing release/address settings.' >&2
+  exit 1
+fi
+export BACKEND_IMAGE='api-platform/backend:compose-validation-only'
+export FRONTEND_IMAGE='api-platform/frontend:compose-validation-only'
+export POSTGRES_IMAGE='api-platform/postgres:compose-validation-only'
+export REDIS_IMAGE='api-platform/redis:compose-validation-only'
+export API_HOSTNAME='compose-validation.invalid'
+docker compose -f deploy/dockge/compose.yaml config --quiet
+echo 'Dockge production Compose schema and required image/address settings validated; no deployment executed.'
