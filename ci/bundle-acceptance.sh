@@ -166,11 +166,18 @@ maintenance source-stop stop --timeout 30
 maintenance source-postgres up -d --no-deps postgres
 pg_container=$(compose ps -a -q postgres)
 test -n "$pg_container"
+if test "$(docker inspect --format '{{.Image}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}' "$pg_container")" != "$postgres_id $project postgres"; then
+  echo 'Bundle PG identity rejected before maintenance start.' >&2
+  docker inspect --format 'Bundle PG identity metadata: image={{.Image}} project={{index .Config.Labels "com.docker.compose.project"}} service={{index .Config.Labels "com.docker.compose.service"}}' "$pg_container" >&2
+  printf 'Bundle PG expected metadata: image=%s project=%s service=postgres\n' "$postgres_id" "$project" >&2
+  exit 1
+fi
+docker start "$pg_container" >/dev/null
 attempt=0
 while test "$(docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}} {{.Image}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}' "$pg_container")" != "running healthy $postgres_id $project postgres"; do
   attempt=$((attempt + 1))
   if test "$attempt" -ge 120; then
-    echo 'Bundle PG health deadline exceeded; exact container never met required health.' >&2
+    docker inspect --format 'Bundle PG health deadline: running={{.State.Running}} exit_code={{.State.ExitCode}} oom={{.State.OOMKilled}} health={{if .State.Health}}{{.State.Health.Status}}{{end}}' "$pg_container" >&2
     exit 1
   fi
   sleep 1

@@ -71,6 +71,8 @@ wait_pg() {
   pg_owner=$1
   pg_container=$2
   test -n "$pg_container"
+  test "$(docker inspect --format '{{.Image}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}' "$pg_container")" = "$postgres_id $pg_owner postgres" || return 1
+  docker start "$pg_container" >/dev/null || return 1
   attempt=0
   while test "$(docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}} {{.Image}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}' "$pg_container")" != "running healthy $postgres_id $pg_owner postgres"; do
     attempt=$((attempt + 1))

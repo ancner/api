@@ -231,6 +231,26 @@ def run(project, root, parent, state, controller):
         compose(owner, location, "up", "-d", "--no-deps", "postgres", phase="source-postgres")
         identifier = compose(owner, location, "ps", "-a", "-q", "postgres").decode().strip()
         require(identifier and all(c in "0123456789abcdef" for c in identifier))
+        details = json.loads(command(["docker", "inspect", identifier], timeout=10))
+        try:
+            postgres_ready(details, owner, release["images"]["postgres"]["image_id"])
+        except ValueError:
+            item = details[0] if len(details) == 1 else {}
+            labels = item.get("Config", {}).get("Labels", {})
+            print(
+                "Bundle PG identity rejected: "
+                + json.dumps(
+                    dict(
+                        count=len(details),
+                        project_matches=labels.get("com.docker.compose.project") == owner,
+                        service_matches=labels.get("com.docker.compose.service") == "postgres",
+                        image_matches=item.get("Image")
+                        == release["images"]["postgres"]["image_id"],
+                    )
+                )
+            )
+            raise
+        command(["docker", "start", identifier], phase="source-postgres")
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             details = json.loads(command(["docker", "inspect", identifier], timeout=10))
@@ -238,7 +258,19 @@ def run(project, root, parent, state, controller):
                 print("Bundle exact PG container image, project and health verified.")
                 return
             time.sleep(1)
-        print("Bundle PG health deadline exceeded; exact container never met required health.")
+        state = details[0]["State"]
+        print(
+            "Bundle PG health deadline exceeded: "
+            + json.dumps(
+                dict(
+                    running=bool(state["Running"]),
+                    oom=bool(state["OOMKilled"]),
+                    exit_code=state["ExitCode"],
+                    health=state.get("Health", {}).get("Status")
+                    in ("healthy", "starting", "unhealthy"),
+                )
+            )
+        )
         require(False)
 
     backup = parent / "backup"
