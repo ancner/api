@@ -162,6 +162,17 @@ async def snapshot():
         settings.database_url.get_secret_value(),
         hide_parameters=True,
         isolation_level="REPEATABLE READ",
+        pool_size=1,
+        max_overflow=0,
+        pool_timeout=settings.db_pool_timeout_seconds,
+        connect_args={
+            "timeout": settings.db_connect_timeout_seconds,
+            "server_settings": {
+                "statement_timeout": str(settings.db_statement_timeout_ms),
+                "lock_timeout": str(settings.db_lock_timeout_ms),
+                "timezone": "UTC",
+            },
+        },
     )
     try:
         async with engine.connect() as connection:
