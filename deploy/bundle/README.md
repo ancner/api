@@ -1,6 +1,6 @@
 # 自包含离线部署入口
 
-依据[ADR-033完整方案](../../docs/self-contained-deployment-plan.md)。本目录为BUNDLE-01A工具源码；完整可下载发布包须待B/C验收，不把仓库目录直接当作已签收安装包。实际证据见[状态中心](../../PROJECT_STATUS.md)。
+依据[ADR-033完整方案](../../docs/self-contained-deployment-plan.md)。本目录提供自包含部署工具源码；完整发布包须有绑定四镜像的元数据、归档并通过实际验收，不能把仓库目录直接当安装包。准确可用版本、分批签收及迁移覆盖见[状态中心](../../PROJECT_STATUS.md)。
 
 ## 包与运行位置
 
@@ -34,7 +34,7 @@ init导入四镜像并核对平台/ID，仅认领新项目和新state；原项�
 ./apictl stop /absolute/private/api-state
 ```
 
-start校验同一发布版本、四镜像ID/平台、原配置文件指纹/权限与初始化完成标记；从原参数重建公开Compose配置，先认证核实依赖再启动应用，最后验证可信HTTPS。Compose明确pull_policy=never，无build；不下载镜像、换键或跑迁移。普通up和静态页面200不是就绪证明。
+start校验同一发布版本、四镜像ID/平台、原配置文件指纹/权限与初始化完成标记；从原参数重建公开Compose配置，固定已核对的项目名，不接受COMPOSE_PROJECT_NAME覆盖。先认证核实依赖、镜像对应Alembic head、已有初始化事实及所选数据/任务的只读历史密钥绑定，再启动应用并验证可信HTTPS。Compose明确pull_policy=never，无build；不下载镜像、换键或跑迁移。普通up和静态页面200不是就绪证明。
 
 check只读核对初始化和认证依赖；stop在已配置但尚未完成初始化时也可使用，仍需原完整配置有效。两者不会清表、删除卷或重置密码。所有入口用同一state锁，失败时不清运行数据。配置不匹配、缺少历史密钥或版本不一致时拒绝，不能用重新init恢复。
 

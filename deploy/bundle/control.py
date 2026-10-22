@@ -20,8 +20,8 @@ from runtime import AUTH, FIXED, FLAGS, KEYS, read_private, require, validate
 IMAGES = {
     "backend": "api-platform/backend:",
     "frontend": "api-platform/frontend:",
-    "postgres": "postgres:17.11-bookworm",
-    "redis": "redis:7.4.7-alpine",
+    "postgres": "api-platform/postgres:",
+    "redis": "api-platform/redis:",
 }
 
 
@@ -38,7 +38,7 @@ def read_release(root):
     for name, prefix in IMAGES.items():
         image = release["images"][name]
         require(set(image) == {"tag", "image_id"})
-        expected = prefix + release["version"] if name in ("backend", "frontend") else prefix
+        expected = prefix + release["version"]
         require(image["tag"] == expected)
         require(re.fullmatch(r"sha256:[0-9a-f]{64}", image["image_id"]))
     require(len({v["image_id"] for v in release["images"].values()}) == 4)
@@ -202,20 +202,29 @@ def ci_volume(values):
     return name
 
 
-def create(state, root, values, input_root=None):
+def preflight(root, values, input_root=None):
     parameters(values)
     release = read_release(root)
-    require(not state.is_symlink() and state.is_dir())
-    require(not any(p.name not in (".lock", "compose.json") for p in state.iterdir()))
-    public = state / "compose.json"
-    require(not public.is_symlink() and (not public.exists() or public.stat().st_size == 0))
-    volume = ci_volume(values)
     input_root = input_root or Path("/input")
+    for name in ("server.crt", "server.key", "ca.crt"):
+        path = input_root / name
+        if path.exists():
+            require(not path.is_symlink() and path.is_file() and 0 < path.stat().st_size <= 1024**2)
     cert_bytes = (input_root / "server.crt").read_bytes()
     require((input_root / "server.key").stat().st_mode & 0o077 == 0)
     key_bytes = (input_root / "server.key").read_bytes()
     ca_bytes = (input_root / "ca.crt").read_bytes() if (input_root / "ca.crt").exists() else b""
     validate_tls(values["hostname"], cert_bytes, key_bytes, ca_bytes)
+    return release, cert_bytes, key_bytes, ca_bytes
+
+
+def create(state, root, values, input_root=None):
+    release, cert_bytes, key_bytes, ca_bytes = preflight(root, values, input_root)
+    require(not state.is_symlink() and state.is_dir())
+    require(not any(p.name not in (".lock", "compose.json") for p in state.iterdir()))
+    public = state / "compose.json"
+    require(not public.is_symlink() and (not public.exists() or public.stat().st_size == 0))
+    volume = ci_volume(values)
     environment, pg_password, cache_password = generated_environment(values)
     for directory, uid in (
         ("app", 10001),
@@ -278,14 +287,23 @@ def check(state, root, ready=False):
 
 
 def main(args):
-    require(len(args) == 1 and args[0] in ("create", "check", "ready", "mark-ready", "render"))
+    require(
+        len(args) == 1
+        and args[0] in ("preflight", "create", "check", "ready", "project", "mark-ready", "render")
+    )
     action = args[0]
     state, root = Path("/state"), Path("/bundle")
+    if action == "preflight":
+        preflight(root, json.load(sys.stdin))
+        print("Bundle public configuration and TLS preflight passed.")
+        return
     if action == "create":
         print(json.dumps(create(state, root, json.load(sys.stdin))))
         return
     metadata = check(state, root, action == "ready")
-    if action == "mark-ready":
+    if action == "project":
+        print(metadata["parameters"]["project"])
+    elif action == "mark-ready":
         require(metadata["phase"] == "configured")
         metadata["phase"] = "ready"
         write_new(state / "control.next", json.dumps(metadata))

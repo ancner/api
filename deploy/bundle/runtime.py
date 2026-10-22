@@ -119,7 +119,36 @@ def load(path="/run/bundle/environment.json"):
     return values
 
 
-async def dependencies(empty=False):
+def verify_snapshot(expected, actual, initialized):
+    require(expected is not None and actual == [expected] and initialized is not None)
+
+
+async def database_state(session):
+    import sqlalchemy as sa
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    from api_platform.bootstrap.data_settings import DataSettings
+    from api_platform.bootstrap.task_settings import TaskSettings
+    from api_platform.infrastructure.data_keys import validate_bindings
+    from api_platform.infrastructure.identity_schema import identity_guard
+    from api_platform.infrastructure.task_keys import validate_task_bindings
+
+    expected = ScriptDirectory.from_config(Config("alembic.ini")).get_current_head()
+    actual = list(
+        (await session.execute(sa.text("SELECT version_num FROM alembic_version"))).scalars()
+    )
+    initialized = await session.scalar(
+        sa.select(identity_guard.c.bootstrapped_at).where(identity_guard.c.id == 1)
+    )
+    verify_snapshot(expected, actual, initialized)
+    if os.environ["API_DATA_ENABLED"] == "true":
+        await validate_bindings(session, DataSettings().key_ring())
+    if os.environ["API_DEVICE_TASKS_ENABLED"] == "true":
+        await validate_task_bindings(session, TaskSettings().key_ring())
+
+
+async def dependencies(empty=False, verified=False):
     import sqlalchemy as sa
 
     from api_platform.bootstrap.resources import open_resources
@@ -130,6 +159,8 @@ async def dependencies(empty=False):
             async with open_resources(Settings()) as resources:
                 async with resources.sessions() as session:
                     require(await session.scalar(sa.text("SELECT 1")) == 1)
+                    if verified:
+                        await database_state(session)
                     if empty:
                         require(
                             await session.scalar(
@@ -145,7 +176,7 @@ async def dependencies(empty=False):
                     require(await resources.redis.dbsize() == 0)
             return
         except Exception:
-            if empty or attempt == 19:
+            if empty or verified or attempt == 19:
                 raise
             await asyncio.sleep(1)
 
@@ -203,14 +234,14 @@ def main(args):
         "bind-task": ["python", "-m", "api_platform.bootstrap.register_task_keys"],
         "admin": ["python", "-m", "api_platform.bootstrap.initialize_admin"],
     }
-    require(action in set(commands) | {"ready", "empty", "https"})
+    require(action in set(commands) | {"ready", "empty", "verified", "https"})
     values = load()
     if action == "https":
         https_probe()
         print("Bundle trusted HTTPS and authentication context check passed.")
         return
-    if action in ("ready", "empty"):
-        asyncio.run(dependencies(action == "empty"))
+    if action in ("ready", "empty", "verified"):
+        asyncio.run(dependencies(action == "empty", action == "verified"))
         print("Bundle authenticated dependency check passed.")
         return
     if action == "bind-data":

@@ -162,20 +162,36 @@ if test "${API_CI_IMAGE_DELIVERY:-0}" = 1; then
   test -d "${handoff%/*}"
   test ! -e "$handoff"
   version="sha-$CI_COMMIT_SHA-p$CI_PIPELINE_ID-j$CI_JOB_ID"
-  for service in backend frontend; do
-    test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$project-$service")" = linux/amd64
-    image_id=$(docker image inspect --format '{{.Id}}' "$project-$service")
-    docker tag "$project-$service" "api-platform/$service:$version"
+  services='backend frontend'
+  IMAGE_DELIVERY_EXPECTED_IMAGES=2
+  if test "${API_CI_BUNDLE_EXPORT:-0}" = 1; then
+    docker pull postgres:17.11-bookworm >/dev/null
+    docker pull redis:7.4.7-alpine >/dev/null
+    services='backend frontend postgres redis'
+    IMAGE_DELIVERY_EXPECTED_IMAGES=4
+  fi
+  export IMAGE_DELIVERY_EXPECTED_IMAGES
+  set --
+  for service in $services; do
+    case "$service" in
+      backend|frontend) ref="$project-$service"; target="api-platform/$service:$version" ;;
+      postgres) ref=postgres:17.11-bookworm; target="api-platform/postgres:$version" ;;
+      redis) ref=redis:7.4.7-alpine; target="api-platform/redis:$version" ;;
+    esac
+    test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$ref")" = linux/amd64
+    image_id=$(docker image inspect --format '{{.Id}}' "$ref")
+    if test "$ref" != "$target"; then docker tag "$ref" "$target"; fi
     printf '%s\t%s\n' "$service" "$image_id" >> "$handoff"
+    set -- "$@" "$target"
   done
   # Scan and compress the same saved layer/config bytes; never extract.
   scan_program=$(cat ci/test_image_delivery.py)
   (
     set -o pipefail
-    docker image save "api-platform/backend:$version" "api-platform/frontend:$version" | \
+    docker image save "$@" | \
       docker run --rm -i --log-driver none --network none --read-only --tmpfs /tmp \
         --memory 256m --cpus 1 --entrypoint python \
-        -e IMAGE_DELIVERY_ACTION=pack -e API_AUTH_JWT_PRIVATE_KEY \
+        -e IMAGE_DELIVERY_ACTION=pack -e IMAGE_DELIVERY_EXPECTED_IMAGES -e API_AUTH_JWT_PRIVATE_KEY \
         -e API_AUTH_CSRF_KEY -e CI_JOB_TOKEN -e CI_REGISTRY_PASSWORD -e CI_REGISTRY_USER \
         "$project-backend" -c "$scan_program"
   ) > "${handoff%/*}/images.tmp"

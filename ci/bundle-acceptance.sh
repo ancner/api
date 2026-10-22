@@ -29,8 +29,8 @@ cleanup() {
   for suffix in configuration tools credentials cache database; do
     docker volume rm "$project-$suffix" >/dev/null 2>&1 || true
   done
-  docker image rm "$fixture" "$backend" "$frontend" >/dev/null 2>&1 || true
-  for ref in "$fixture" "$backend" "$frontend"; do
+  docker image rm "$fixture" "$backend" "$frontend" "api-platform/postgres:$version" "api-platform/redis:$version" >/dev/null 2>&1 || true
+  for ref in "$fixture" "$backend" "$frontend" "api-platform/postgres:$version" "api-platform/redis:$version"; do
     if docker image inspect "$ref" >/dev/null 2>&1; then result=1; fi
   done
   rm -f "$file"
@@ -51,11 +51,13 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 docker tag "${TRIAL_BACKEND_IMAGE:?}" "$backend"
 docker tag "${TRIAL_FRONTEND_IMAGE:?}" "$frontend"
+docker tag postgres:17.11-bookworm "api-platform/postgres:$version"
+docker tag redis:7.4.7-alpine "api-platform/redis:$version"
 backend_id=$(docker image inspect --format '{{.Id}}' "$backend")
 frontend_id=$(docker image inspect --format '{{.Id}}' "$frontend")
 postgres_id=$(docker image inspect --format '{{.Id}}' postgres:17.11-bookworm)
 redis_id=$(docker image inspect --format '{{.Id}}' redis:7.4.7-alpine)
-BUNDLE_RELEASE=$(printf '{"source_commit":"%s","version":"%s","platform":"linux/amd64","images":{"backend":{"tag":"%s","image_id":"%s"},"frontend":{"tag":"%s","image_id":"%s"},"postgres":{"tag":"postgres:17.11-bookworm","image_id":"%s"},"redis":{"tag":"redis:7.4.7-alpine","image_id":"%s"}}}' "$CI_COMMIT_SHA" "$version" "$backend" "$backend_id" "$frontend" "$frontend_id" "$postgres_id" "$redis_id")
+BUNDLE_RELEASE=$(printf '{"source_commit":"%s","version":"%s","platform":"linux/amd64","images":{"backend":{"tag":"%s","image_id":"%s"},"frontend":{"tag":"%s","image_id":"%s"},"postgres":{"tag":"%s","image_id":"%s"},"redis":{"tag":"%s","image_id":"%s"}}}' "$CI_COMMIT_SHA" "$version" "$backend" "$backend_id" "$frontend" "$frontend_id" "api-platform/postgres:$version" "$postgres_id" "api-platform/redis:$version" "$redis_id")
 export BUNDLE_RELEASE
 docker build --build-arg "BASE=$backend" --build-arg "FRONTEND=$frontend" \
   -t "$fixture" -f - . <<'DOCKERFILE'

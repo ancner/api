@@ -49,8 +49,9 @@ elif a[:2]==['image','inspect']:
 elif '/bundle/control.py' in a:
     action=a[-1]
     if failure=='metadata' and action=='ready': sys.exit(41)
+    if action=='project': print('api-bundle-fixture')
     if action=='render': print('{}')
-elif a[:1]==['compose'] and a[-2:]==['ops','ready'] and failure=='dependency': sys.exit(42)
+elif a[:1]==['compose'] and a[-2:]==['ops','verified'] and failure=='dependency': sys.exit(42)
 """,
                 encoding="utf-8",
             )
@@ -66,7 +67,11 @@ elif a[:1]==['compose'] and a[-2:]==['ops','ready'] and failure=='dependency': s
             script.write_text(source.replace("set -eu\n", "set -eu\n" + prefix, 1))
             result = subprocess.run(
                 ["sh", str(script), action, str(state)],
-                env=dict(os.environ, BUNDLE_TEST_FAILURE=failure),
+                env=dict(
+                    os.environ,
+                    BUNDLE_TEST_FAILURE=failure,
+                    COMPOSE_PROJECT_NAME="unexpected-project",
+                ),
                 capture_output=True,
                 text=True,
                 check=False,
@@ -97,6 +102,13 @@ elif a[:1]==['compose'] and a[-2:]==['ops','ready'] and failure=='dependency': s
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(any(a[-2:] == ["postgres", "redis"] for a in calls))
         self.assertFalse(any(a[-2:] == ["backend", "frontend"] for a in calls))
+
+    def test_inherited_compose_project_cannot_override_checked_state(self):
+        result, calls = self.exercise()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        actual = [a for a in calls if a[:1] == ["compose"] and a[1:2] != ["version"]]
+        self.assertTrue(actual)
+        self.assertTrue(all(a[1:3] == ["-p", "api-bundle-fixture"] for a in actual))
 
 
 if __name__ == "__main__":

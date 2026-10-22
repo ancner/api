@@ -46,7 +46,7 @@ def release_fixture():
         platform="linux/amd64",
         images={
             name: dict(
-                tag=prefix + version if name in ("backend", "frontend") else prefix,
+                tag=prefix + version,
                 image_id="sha256:" + (str(index) * 64),
             )
             for index, (name, prefix) in enumerate(control.IMAGES.items(), 1)
@@ -223,6 +223,16 @@ class ConfigurationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runtime.main(["shell"])
             load.assert_not_called()
+
+    def test_ready_state_requires_current_migration_and_existing_bootstrap_fact(self):
+        runtime.verify_snapshot("head-fixture", ["head-fixture"], datetime.now(UTC))
+        for expected, actual, initialized in (
+            (None, ["head-fixture"], datetime.now(UTC)),
+            ("head-fixture", ["old-fixture"], datetime.now(UTC)),
+            ("head-fixture", ["head-fixture"], None),
+        ):
+            with self.assertRaises(ValueError):
+                runtime.verify_snapshot(expected, actual, initialized)
 
     @unittest.skipUnless(os.name == "posix", "POSIX ownership/O_NOFOLLOW checked in isolated Linux")
     def test_private_reader_rejects_world_readable_file_and_symlink(self):

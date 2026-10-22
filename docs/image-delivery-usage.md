@@ -1,8 +1,20 @@
 # 部署镜像包下载与核对
 
-依据[ADR-032方案](image-delivery-plan.md)交付，当前已有完整验收且可下载的版本；准确签收和下载入口唯一见[状态中心](../PROJECT_STATUS.md)。用户已明确选择保存在GitLab中供直接下载，当前交付不使用Container Registry，也不需要配置其地址。实际试用搭建仍暂缓，本说明不是部署授权。
+已签收的ADR-032两应用包继续保留；用户批准的[ADR-033完整部署包](self-contained-deployment-plan.md)正在B批次扩展验收，是否已可下载、准确版本及入口唯一见[状态中心](../PROJECT_STATUS.md)。两种归档格式不同，必须先核对manifest再操作。不使用Container Registry；实际主机搭建仍须独立授权，本说明不是部署授权。
 
-## 从GitLab下载
+## 自包含部署包（schema_version=3）
+
+后续image_build成功附件包含api-bundle-sha-完整提交-p流水线-j任务-linux-amd64.tar.gz、外层SHA256SUMS、manifest.json和本说明。manifest须为complete/schema3，提交/流水线/任务与准确下载任务一致，四个镜像为backend/frontend/postgres/redis，并记录平台linux/amd64、包名/大小/SHA及实际Image ID。仅任务success且附件上传、文件核对成功才算交付；当前候选的真实结果见状态中心。
+
+四镜像均使用本项目唯一版本标签api-platform/组件:sha-...，可以与宿主机的官方postgres/redis标签并存；底层软件仍固定PostgreSQL17.11/Redis7.4.7，上游引用记录在manifest的image_sources与包内来源说明。
+
+先解开GitLab外层ZIP，在四文件目录执行sha256sum -c SHA256SUMS。**api-bundle归档是整套部署文件，不可直接docker load。** 将其解到新的版本目录，包含images.tar、apictl、配置工具、公开Compose/Nginx模板、release.json/env、内层SHA256SUMS、来源说明和使用指南；内层校验覆盖所有实际安装文件及images.tar。
+
+由获准操作者在已有Docker/Compose的Linux/amd64主机，核对Docker目标上下文和精确版本后，按包内README执行./apictl init：提供新独立项目、受限状态位置和可信HTTPS材料，交互设置管理员，PG/Redis地址与独立密码、JWT/CSRF及所选功能密钥由受限工具准备。后续./apictl start启动四服务，./apictl stop保留数据与密钥；镜像已在包内，无需外部PG/Redis或镜像仓库拉取，应用不自动迁移或重新建号。日常启动不生成密钥。
+
+包内不含真实配置、证书私钥、账号或业务数据；实际初始化步骤和默认关闭规则见[部署入口](../deploy/bundle/README.md)。迁移已有平台还须单独带走数据库/Redis状态及完整历史密钥，不可只搬images.tar，不可用init接管已有库。C停写恢复演练与实际目标环境仍分别有独立验收边界。
+
+## 历史两应用包（schema_version=2）
 
 打开项目CI/CD → Pipelines，选择准确提交和流水线，确认原九项及最终image_build任务全部成功。在image_build任务页面选择Browse或Download artifacts；四个文件位于.cache/image-delivery-任务ID/output/：
 
@@ -31,7 +43,7 @@ docker image inspect --format '{{.Id}}' "$BACKEND_TAG"
 docker image inspect --format '{{.Id}}' "$FRONTEND_TAG"
 ```
 
-核对两个ID与manifest相同。校验不符、导入失败、平台不符或ID不匹配时停止；SHA-256用于传输完整性核对，不替代可信GitLab下载来源或数字签名。包不含运行配置、数据库/Redis、证书、密钥或业务数据，导入镜像不等于启动平台。
+核对两个ID与manifest相同。校验不符、导入失败、平台不符或ID不匹配时停止；SHA-256用于传输完整性核对，不替代可信GitLab下载来源或数字签名。此历史两应用包不含运行配置、数据库/Redis、证书、密钥或业务数据，导入镜像不等于启动平台。
 
 实际试用获准后，[试用Compose](../deploy/trial/README.md)的TRIAL_BACKEND_IMAGE和TRIAL_FRONTEND_IMAGE可分别使用已导入的准确tag；其余配置、独立卷、显式迁移/绑定/管理员初始化仍须按流程准备。不自动开启数据/设备/任务功能。
 

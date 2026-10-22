@@ -48,7 +48,7 @@ image_build:
   allow_failure: false
   script:
     - sh ci/container-probe.sh
-    - sh ci/image-delivery.sh
+    - sh ci/bundle-build.sh
   artifacts:
     name: "images-$CI_COMMIT_SHA-p$CI_PIPELINE_ID-j$CI_JOB_ID"
     access: maintainer

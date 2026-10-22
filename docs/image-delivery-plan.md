@@ -2,6 +2,8 @@
 
 2026-10-22；依据用户直接指定的ADR-032实施，已完成完整十项CI及真实离线包导入/ID/SHA/清理/附件上传与小型文件下载核对，正式签收。该指令将ADR-031的Registry保存方式替换为GitLab流水线附件；原[Registry方案固定快照](https://git.anid.cn/ancner/api/-/blob/5c8eeee/docs/image-delivery-plan.md)及失败证据保留，不再要求配置Registry。准确版本、下载入口和证明边界唯一见[状态中心](../PROJECT_STATUS.md)。
 
+2026-10-22后续：用户已批准[ADR-033完整§1–8](self-contained-deployment-plan.md)，A/#538已签收，B正在扩展同一image_build任务为四镜像+工具的自包含离线包。新格式为api-bundle/schema3，必须解压部署文件后使用apictl，不能直接docker load外层包；字段和操作见[当前下载说明](image-delivery-usage.md)。下文八节保留ADR-032两应用/schema2历史基线，不再作为禁止已批准四镜像打包的依据；新包实际上传仍待B验收，权限/保留/原九项与TLS边界不变。
+
 ## 1. 目标与边界
 
 Runner构建现有前后端Docker镜像，通过原验收后导出可供docker load的压缩包，保存到当前私有项目GitLab Job artifact，供有权人员直接下载。只交付应用镜像，不打包数据库、Redis、运行时配置、业务数据或秘密，不实际部署，不改GitLab实例、Runner或环境，不安装依赖。

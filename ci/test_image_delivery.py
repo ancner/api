@@ -86,7 +86,8 @@ def scan_bytes(stream, needles):
         tail = data[-overlap:] if overlap else b""
 
 
-def scan_archive(source, env):
+def scan_archive(source, env, expected_images=2):
+    require(expected_images in (2, 4))
     values = [
         env.get("API_AUTH_JWT_PRIVATE_KEY", ""),
         env.get("API_AUTH_CSRF_KEY", ""),
@@ -123,7 +124,7 @@ def scan_archive(source, env):
     # Consume tar padding as well so a successful reader cannot SIGPIPE docker save.
     while source.read(65536):
         pass
-    require(isinstance(saved_manifest, list) and len(saved_manifest) == 2)
+    require(isinstance(saved_manifest, list) and len(saved_manifest) == expected_images)
     for image in saved_manifest:
         require(isinstance(image, dict) and image.get("Config") in files)
         require(isinstance(image.get("Layers"), list) and len(image["Layers"]) > 0)
@@ -132,7 +133,7 @@ def scan_archive(source, env):
     require(len(files) >= 4)
 
 
-def pack_archive(source, destination, env):
+def pack_archive(source, destination, env, expected_images=2):
     # Every byte written is consumed by the same secret/structure validator.
     # On failure the orchestrator removes the incomplete file; no extraction.
     with gzip.GzipFile(
@@ -145,7 +146,7 @@ def pack_archive(source, destination, env):
                 compressed.write(chunk)
                 return chunk
 
-        scan_archive(PackingReader(), env)
+        scan_archive(PackingReader(), env, expected_images)
 
 
 def fixture_env():
@@ -523,7 +524,12 @@ if __name__ == "__main__":
             if action == "validate":
                 context(os.environ)
             elif action == "pack":
-                pack_archive(sys.stdin.buffer, sys.stdout.buffer, os.environ)
+                pack_archive(
+                    sys.stdin.buffer,
+                    sys.stdout.buffer,
+                    os.environ,
+                    int(os.environ.get("IMAGE_DELIVERY_EXPECTED_IMAGES", "2")),
+                )
             elif action == "scan":
                 scan_archive(sys.stdin.buffer, os.environ)
             elif action == "manifest":
