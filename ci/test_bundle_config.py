@@ -359,6 +359,14 @@ class RecoveryTests(unittest.TestCase):
                 control.copy_state(self.state, self.base / "restored", self.tools, self.target)
         self.assertFalse((self.base / "restored").exists())
 
+    def test_restore_refuses_shared_parent_without_creating_target(self):
+        parent = self.base / "shared"
+        parent.mkdir(mode=0o755)
+        parent.chmod(0o755)
+        with self.assertRaises(ValueError):
+            control.copy_state(self.state, parent / "state", self.tools, self.target)
+        self.assertFalse((parent / "state").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

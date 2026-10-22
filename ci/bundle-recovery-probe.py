@@ -20,10 +20,46 @@ def require(value):
         raise ValueError("Bundle recovery rejected; values suppressed")
 
 
+def fixed_diagnostic(phase, returncode, stderr):
+    require(
+        phase
+        in {
+            "source-stop",
+            "source-postgres",
+            "database.dump",
+            "roles.sql",
+            "source-postgres-stop",
+            "operation",
+            "restore-sql",
+        }
+    )
+    text = stderr.lower()
+    return dict(
+        phase=phase,
+        exit_code=returncode,
+        categories={
+            name: pattern in text
+            for name, pattern in {
+                "flag": b"unknown flag",
+                "option": b"unrecognized option",
+                "permission": b"permission denied",
+                "authentication": b"authentication failed",
+                "missing_file": b"no such file",
+                "stopped": b"not running",
+                "connection": b"connection refused",
+                "readonly": b"read-only file system",
+                "exists": b"already exists",
+                "dns": b"could not translate host name",
+            }.items()
+        },
+    )
+
+
 class Client:
     def __init__(self, account):
         self.account = account
         self.csrf = self.token = None
+        self.step = 0
         self.opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({}),
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
@@ -33,6 +69,7 @@ class Client:
         )
 
     def request(self, path, method="GET", data=None, expected=200, cookie=False, token=None):
+        self.step += 1
         headers = {"Content-Type": "application/json", "Origin": "https://trial.test:8443"}
         if path == "/auth/context":
             headers["X-CSRF-Bootstrap"] = "1"
@@ -51,6 +88,11 @@ class Client:
         except urllib.error.HTTPError as error:
             response = error
         with response:
+            if response.status != expected:
+                print(
+                    f"Bundle recovery HTTP rejected: step={self.step}; "
+                    f"expected={expected}; actual={response.status}"
+                )
             require(response.status == expected and response.headers["Cache-Control"] == "no-store")
             return json.load(response)["data"]
 
@@ -124,7 +166,7 @@ def run(project, root, parent, state, controller):
     require(before_task["delivery_id"] is not None and pulled)
     print("Bundle recovery existing HTTP task delivery and active/revoked sessions prepared.")
 
-    def command(args, source=None, output=None, failure=False):
+    def command(args, source=None, output=None, failure=False, phase="operation"):
         result = subprocess.run(
             args,
             input=source,
@@ -136,11 +178,9 @@ def run(project, root, parent, state, controller):
         require(account["password"].encode() not in result.stderr)
         valid = (result.returncode != 0) if failure else (result.returncode == 0)
         if not valid:
-            import inspect
-
             print(
-                "Bundle recovery command failed at caller line="
-                + str(inspect.currentframe().f_back.f_lineno)
+                "Bundle recovery fixed diagnostic: "
+                + json.dumps(fixed_diagnostic(phase, result.returncode, result.stderr))
             )
         require(valid)
         return result.stdout
@@ -164,8 +204,18 @@ def run(project, root, parent, state, controller):
     backup = parent / "backup"
     backup.mkdir(mode=0o700)
     # Exact native stop, then PG only for an authenticated consistent dump; no app writers.
-    command(["sh", str(root / "apictl"), "stop", str(state)])
-    compose(project, state, "up", "-d", "--wait", "--wait-timeout", "120", "postgres")
+    command(["sh", str(root / "apictl"), "stop", str(state)], phase="source-stop")
+    compose(
+        project,
+        state,
+        "up",
+        "-d",
+        "--wait",
+        "--wait-timeout",
+        "120",
+        "postgres",
+        phase="source-postgres",
+    )
     before = asyncio.run(snapshot())
     pg = 'export PGPASSWORD="$(cat /run/bundle/password)"; exec '
     for filename, program in (
@@ -177,9 +227,18 @@ def run(project, root, parent, state, controller):
     ):
         with (backup / filename).open("xb") as output:
             compose(
-                project, state, "exec", "-T", "postgres", "sh", "-ec", pg + program, output=output
+                project,
+                state,
+                "exec",
+                "-T",
+                "postgres",
+                "sh",
+                "-ec",
+                pg + program,
+                output=output,
+                phase=filename,
             )
-    compose(project, state, "stop", "--timeout", "30", "postgres")
+    compose(project, state, "stop", "--timeout", "30", "postgres", phase="source-postgres-stop")
     control.copy_state(state, backup / "state", root)
     release = control.read_release(root)
     backend, redis = (release["images"][k]["tag"] for k in ("backend", "redis"))
@@ -228,7 +287,9 @@ def run(project, root, parent, state, controller):
         "Redis AOF and all keys backed up."
     )
 
-    target, restored = project + "-restore", parent / "restored"
+    restore_parent = parent / "restore-target"
+    restore_parent.mkdir(mode=0o700)
+    target, restored = project + "-restore", restore_parent / "state"
     params = dict(project=target, state=str(restored))
     command(
         [

@@ -113,6 +113,7 @@ COPY ci/bundle-recovery-probe.py /bundle-recovery-probe.py
 COPY ci/bundle-package.py /bundle-package.py
 COPY ci/trial-fixture.py /trial-fixture.py
 COPY ci/test_bundle_config.py ci/test_bundle_cli.py ci/test_bundle_package.py ci/test_image_delivery.py ci/bundle-package.py /ci/
+COPY ci/bundle-recovery-probe.py /ci/bundle-recovery-probe.py
 DOCKERFILE
 IMAGE_DELIVERY_SHELL_SOURCE=$(cat ci/image-delivery.sh)
 IMAGE_DELIVERY_CI_SOURCE=$(cat .gitlab-ci.yml)

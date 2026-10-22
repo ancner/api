@@ -33,7 +33,7 @@ cleanup() {
   for ref in "$fixture" "$backend" "$frontend" "api-platform/postgres:$version" "api-platform/redis:$version"; do
     if docker image inspect "$ref" >/dev/null 2>&1; then result=1; fi
   done
-  rm -f "$file"
+  rm -f "$file" "$directory/recovery-diagnostic"
   rmdir "$directory" 2>/dev/null || true
   for kind in container volume network; do
     case "$kind" in
@@ -68,6 +68,7 @@ FROM ${BASE}
 COPY deploy/bundle /bundle
 COPY --from=nginx /etc/nginx/mime.types /bundle/mime.types
 COPY ci/bundle-fixture.py /bundle-fixture.py
+COPY ci/bundle-recovery-probe.py /bundle-recovery-probe.py
 COPY ci/trial-fixture.py /trial-fixture.py
 COPY ci/test_bundle_config.py /ci/test_bundle_config.py
 COPY ci/test_bundle_cli.py /ci/test_bundle_cli.py
@@ -144,3 +145,28 @@ compose run --rm --no-deps -T ops https
 http_client verify
 tool preserve
 echo 'Bundle explicit provisioning, authenticated HTTPS, permanent receipt and retained-volume restart passed.'
+
+# Exercise exact PG-only maintenance commands early, after every original assertion.
+# Suppress raw stderr: fixed enums/booleans diagnose failures without disclosing values.
+maintenance() {
+  phase=$1
+  shift
+  if compose "$@" >/dev/null 2> "$directory/recovery-diagnostic"; then
+    echo "Bundle maintenance command passed: $phase"
+  else
+    BUNDLE_DIAGNOSTIC_PHASE=$phase docker run --rm -i --pull never --network none \
+      --read-only --log-driver none -e BUNDLE_DIAGNOSTIC_PHASE --entrypoint python "$fixture" -c \
+      'import os,sys,runpy,json; lib=runpy.run_path("/bundle-recovery-probe.py",run_name="library"); print("Bundle recovery fixed diagnostic: "+json.dumps(lib["fixed_diagnostic"](os.environ["BUNDLE_DIAGNOSTIC_PHASE"],1,sys.stdin.buffer.read())))' \
+      < "$directory/recovery-diagnostic"
+    exit 1
+  fi
+  rm -f "$directory/recovery-diagnostic"
+}
+maintenance source-stop stop --timeout 30
+maintenance source-postgres up -d --wait --wait-timeout 120 postgres
+maintenance operation run --rm --no-deps -T ops snapshot
+maintenance database.dump exec -T postgres sh -ec \
+  'export PGPASSWORD="$(cat /run/bundle/password)"; exec pg_dump -h 127.0.0.1 -U bundle -d bundle -Fc --no-owner --no-privileges'
+maintenance roles.sql exec -T postgres sh -ec \
+  'export PGPASSWORD="$(cat /run/bundle/password)"; exec pg_dumpall -h 127.0.0.1 -U bundle --roles-only --no-role-passwords'
+echo 'Bundle stopped PG-only snapshot, dump and role metadata maintenance checks passed.'

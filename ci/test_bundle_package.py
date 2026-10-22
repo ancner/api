@@ -35,6 +35,17 @@ def archive_fixture(mutation=None):
 
 
 class PackageTests(unittest.TestCase):
+    def test_recovery_diagnostics_expose_only_fixed_categories(self):
+        probe = runpy.run_path(
+            str(Path(__file__).with_name("bundle-recovery-probe.py")), run_name="library"
+        )
+        secret = b"never-print-this-fixture-secret"
+        value = probe["fixed_diagnostic"]("database.dump", 1, b"Permission denied " + secret)
+        self.assertTrue(value["categories"]["permission"])
+        self.assertNotIn(secret.decode(), json.dumps(value))
+        with self.assertRaises(ValueError):
+            probe["fixed_diagnostic"](secret.decode(), 1, secret)
+
     def test_release_requires_exact_four_distinct_ids_and_binds_job_version(self):
         record = release_fixture()
         handoff = "\n".join(k + "\t" + v["image_id"] for k, v in record["images"].items())
