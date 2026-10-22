@@ -10,6 +10,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 from test_bundle_config import release_fixture
 from test_image_delivery import fixture_env, scan_archive
@@ -35,6 +36,18 @@ def archive_fixture(mutation=None):
 
 
 class PackageTests(unittest.TestCase):
+    def test_restored_session_refresh_preserves_csrf_and_accepts_token_only_response(self):
+        probe = runpy.run_path(
+            str(Path(__file__).with_name("bundle-recovery-probe.py")), run_name="library"
+        )
+        client = object.__new__(probe["Client"])
+        client.csrf, client.token = "existing-session-csrf", "old-access"
+        client.request = Mock(return_value={"access_token": "refreshed-access"})
+        client.refresh()
+        client.request.assert_called_once_with("/auth/refresh", "POST", {}, cookie=True)
+        self.assertEqual(client.token, "refreshed-access")
+        self.assertEqual(client.csrf, "existing-session-csrf")
+
     def test_maintenance_health_requires_exact_pg_identity_and_actual_health(self):
         probe = runpy.run_path(
             str(Path(__file__).with_name("bundle-recovery-probe.py")), run_name="library"

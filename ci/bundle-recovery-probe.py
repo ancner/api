@@ -125,6 +125,10 @@ class Client:
         reply = self.request("/auth/login", "POST", self.account, cookie=True)
         self.token, self.csrf = reply["access_token"], reply["csrf_token"]
 
+    def refresh(self):
+        # Refresh rotates the access/refresh credentials, not the session CSRF token.
+        self.token = self.request("/auth/refresh", "POST", {}, cookie=True)["access_token"]
+
 
 async def snapshot():
     import runtime
@@ -547,8 +551,7 @@ def run(project, root, parent, state, controller):
     )
     command(["sh", str(root / "apictl"), "start", str(restored)])
     command(["docker", "network", "connect", target + "-edge", controller])
-    refresh = client.request("/auth/refresh", "POST", {}, cookie=True)
-    client.token, client.csrf = refresh["access_token"], refresh["csrf_token"]
+    client.refresh()
     restored_identity = verifier.verify(client.token)
     require(
         restored_identity.user_id == active_identity.user_id
