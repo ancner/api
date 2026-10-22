@@ -88,6 +88,20 @@ def certificate(hostname="bundle.test"):
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_activation_requires_the_exact_recorded_host_state_path(self):
+        metadata = dict(parameters=dict(state="/private/source"))
+        with patch.object(control, "check", return_value=metadata):
+            for value in (None, "/private/backup/state", "/private/other"):
+                with self.subTest(value=value), patch.dict(os.environ, {}, clear=False):
+                    if value is None:
+                        os.environ.pop("BUNDLE_STATE", None)
+                    else:
+                        os.environ["BUNDLE_STATE"] = value
+                    with self.assertRaises(ValueError):
+                        control.main(["ready"])
+            with patch.dict(os.environ, {"BUNDLE_STATE": "/private/source"}):
+                control.main(["ready"])
+
     def test_default_flags_and_explicit_feature_dependencies(self):
         control.parameters(choices())
         values, _, _ = control.generated_environment(choices())

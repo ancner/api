@@ -356,6 +356,9 @@ def run(project, root, parent, state, controller):
     }
     (backup / "checksums.json").write_text(json.dumps(checksums))
     verify_files(backup)
+    command(["sh", str(root / "apictl"), "start", str(backup / "state")], failure=True)
+    verify_files(backup)
+    print("Bundle archived configuration activation refused before any source restart.")
     print(
         "Bundle recovery stopped authenticated PG dump, role metadata, "
         "Redis AOF and all keys backed up."

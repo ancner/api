@@ -385,6 +385,7 @@ def main(args):
         print(json.dumps(create(state, root, json.load(sys.stdin))))
         return
     metadata = check(state, root, action == "ready")
+    require(metadata["parameters"]["state"] == os.environ.get("BUNDLE_STATE"))
     if action == "project":
         print(metadata["parameters"]["project"])
     elif action == "mark-ready":

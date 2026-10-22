@@ -14,6 +14,7 @@ case "$state" in *[!a-zA-Z0-9_./-]*|*/../*|*/..|*/./*|*/.|/) fail ;; esac
 test ! -L "$state" || fail
 parent=$(CDPATH= cd -- "$(dirname -- "$state")" && pwd -P)
 test "$parent/$(basename -- "$state")" = "$state" || fail
+export BUNDLE_STATE="$state"
 test -f "$root/release.env" && test ! -L "$root/release.env" || fail
 backend= frontend= postgres= redis= backend_id= frontend_id= postgres_id= redis_id=
 while IFS='=' read -r key value; do
@@ -103,6 +104,7 @@ tool() {
   docker run --rm -i --pull never --log-driver none --network none --user 0:0 \
     --read-only --tmpfs /tmp --memory 512m --cpus 1 --cap-drop ALL \
     --cap-add CHOWN --cap-add DAC_OVERRIDE --security-opt no-new-privileges \
+    -e BUNDLE_STATE \
     --mount "type=bind,source=$root,target=/bundle,readonly" \
     --mount "type=bind,source=$state,target=/state" \
     --entrypoint python "$backend" /bundle/control.py "$@"
