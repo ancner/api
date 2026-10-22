@@ -163,7 +163,19 @@ maintenance() {
   rm -f "$directory/recovery-diagnostic"
 }
 maintenance source-stop stop --timeout 30
-maintenance source-postgres up -d --no-deps --wait --wait-timeout 120 postgres
+maintenance source-postgres up -d --no-deps postgres
+pg_container=$(compose ps -a -q postgres)
+test -n "$pg_container"
+attempt=0
+while test "$(docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}} {{.Image}} {{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}' "$pg_container")" != "running healthy $postgres_id $project postgres"; do
+  attempt=$((attempt + 1))
+  if test "$attempt" -ge 120; then
+    echo 'Bundle PG health deadline exceeded; exact container never met required health.' >&2
+    exit 1
+  fi
+  sleep 1
+done
+echo 'Bundle exact PG container image, project and health verified.'
 test "$(docker ps --filter "label=com.docker.compose.project=$project" --format '{{.Label "com.docker.compose.service"}}')" = postgres
 maintenance operation run --rm --no-deps -T ops snapshot
 maintenance database.dump exec -T postgres sh -ec \

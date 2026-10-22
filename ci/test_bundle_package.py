@@ -35,6 +35,38 @@ def archive_fixture(mutation=None):
 
 
 class PackageTests(unittest.TestCase):
+    def test_maintenance_health_requires_exact_pg_identity_and_actual_health(self):
+        probe = runpy.run_path(
+            str(Path(__file__).with_name("bundle-recovery-probe.py")), run_name="library"
+        )
+        item = dict(
+            Config=dict(
+                Labels={
+                    "com.docker.compose.project": "api-maintenance",
+                    "com.docker.compose.service": "postgres",
+                }
+            ),
+            Image="sha256:fixture",
+            State=dict(Running=True, Status="running", Health=dict(Status="healthy")),
+        )
+        self.assertTrue(probe["postgres_ready"]([item], "api-maintenance", "sha256:fixture"))
+        for key, value in (
+            ("Running", False),
+            ("Status", "exited"),
+            ("Health", dict(Status="starting")),
+            ("Health", {}),
+        ):
+            changed = copy.deepcopy(item)
+            changed["State"][key] = value
+            self.assertFalse(
+                probe["postgres_ready"]([changed], "api-maintenance", "sha256:fixture")
+            )
+        for project, image in (("api-other", "sha256:fixture"), ("api-maintenance", "wrong")):
+            with self.assertRaises(ValueError):
+                probe["postgres_ready"]([item], project, image)
+        with self.assertRaises(ValueError):
+            probe["postgres_ready"]([item, item], "api-maintenance", "sha256:fixture")
+
     def test_recovery_diagnostics_expose_only_fixed_categories(self):
         probe = runpy.run_path(
             str(Path(__file__).with_name("bundle-recovery-probe.py")), run_name="library"

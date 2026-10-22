@@ -9,6 +9,7 @@ import secrets
 import ssl
 import subprocess
 import tarfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -61,6 +62,20 @@ def fixed_diagnostic(phase, returncode, stderr):
                 "tty": b"tty",
             }.items()
         },
+    )
+
+
+def postgres_ready(records, project, image_id):
+    require(len(records) == 1)
+    item = records[0]
+    require(item["Config"]["Labels"]["com.docker.compose.project"] == project)
+    require(item["Config"]["Labels"]["com.docker.compose.service"] == "postgres")
+    require(item["Image"] == image_id)
+    state = item["State"]
+    return (
+        state["Running"]
+        and state["Status"] == "running"
+        and state.get("Health", {}).get("Status") == "healthy"
     )
 
 
@@ -175,13 +190,13 @@ def run(project, root, parent, state, controller):
     require(before_task["delivery_id"] is not None and pulled)
     print("Bundle recovery existing HTTP task delivery and active/revoked sessions prepared.")
 
-    def command(args, source=None, output=None, failure=False, phase="operation"):
+    def command(args, source=None, output=None, failure=False, phase="operation", timeout=240):
         result = subprocess.run(
             args,
             input=source,
             stdout=output or subprocess.PIPE,
             stderr=subprocess.PIPE,
-            timeout=240,
+            timeout=timeout,
             check=False,
         )
         require(account["password"].encode() not in result.stderr)
@@ -210,22 +225,27 @@ def run(project, root, parent, state, controller):
             **kwargs,
         )
 
+    release = control.read_release(root)
+
+    def start_postgres(owner, location):
+        compose(owner, location, "up", "-d", "--no-deps", "postgres", phase="source-postgres")
+        identifier = compose(owner, location, "ps", "-a", "-q", "postgres").decode().strip()
+        require(identifier and all(c in "0123456789abcdef" for c in identifier))
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            details = json.loads(command(["docker", "inspect", identifier], timeout=10))
+            if postgres_ready(details, owner, release["images"]["postgres"]["image_id"]):
+                print("Bundle exact PG container image, project and health verified.")
+                return
+            time.sleep(1)
+        print("Bundle PG health deadline exceeded; exact container never met required health.")
+        require(False)
+
     backup = parent / "backup"
     backup.mkdir(mode=0o700)
     # Exact native stop, then PG only for an authenticated consistent dump; no app writers.
     command(["sh", str(root / "apictl"), "stop", str(state)], phase="source-stop")
-    compose(
-        project,
-        state,
-        "up",
-        "-d",
-        "--no-deps",
-        "--wait",
-        "--wait-timeout",
-        "120",
-        "postgres",
-        phase="source-postgres",
-    )
+    start_postgres(project, state)
     require(
         command(
             [
@@ -263,7 +283,6 @@ def run(project, root, parent, state, controller):
             )
     compose(project, state, "stop", "--timeout", "30", "postgres", phase="source-postgres-stop")
     control.copy_state(state, backup / "state", root)
-    release = control.read_release(root)
     backend, redis = (release["images"][k]["tag"] for k in ("backend", "redis"))
     with (backup / "cache.tar").open("xb") as output:
         command(
@@ -443,9 +462,7 @@ def run(project, root, parent, state, controller):
             check=False,
         )
         require(result.returncode == 0)
-    compose(
-        target, restored, "up", "-d", "--no-deps", "--wait", "--wait-timeout", "120", "postgres"
-    )
+    start_postgres(target, restored)
     # SQL must be empty before restore; no migration/seed is allowed on this target.
     empty = compose(
         target,
