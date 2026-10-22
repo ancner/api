@@ -32,7 +32,7 @@
 
 此配置不调用离线包 `apictl` 管理同一项目：后者有不同的配置元数据、命名卷和路径绑定规则。禁止交叉初始化或把旧 `apictl` 的 state 直接粘贴到这里。已有部署迁入本布局属于维护迁移，不能运行新安装的 `prepare.py` 生成替代密钥。
 
-数据库账户沿用既有bundle基线：`POSTGRES_USER=bundle` 是PG初始化管理账户，当前应用与显式迁移共用它，**尚未完成运行账户/迁移账户的最小权限分离**。本轮未擅自更改已有账户安全策略；正式上线安全审核应明确处理这一点，以及访问边界、备份、监控与容量。`production` 标识和规范Compose文件不等于这些发布门槛已通过。
+数据库账户沿用既有bundle基线：`POSTGRES_USER=bundle` 是PG初始化管理账户，当前应用与显式迁移共用它，**尚未完成运行账户/迁移账户的最小权限分离**。[PostgreSQL initdb说明](https://www.postgresql.org/docs/17/app-initdb.html)和[官方镜像入口](https://github.com/docker-library/postgres/blob/master/docker-entrypoint.sh)说明该初始用户的超管性质。本轮未擅自更改已有账户安全策略；正式上线安全审核应明确处理这一点，以及访问边界、备份、监控与容量。`production` 标识和规范Compose文件不等于这些发布门槛已通过。
 
 默认资源上限沿用已验证的有限资源基线：PG/后端各512MiB与1CPU，Redis/前端各128MiB与0.5CPU；Redis maxmemory64MiB、AOF everysec、noeviction。运维和只读核对容器运行时还占用资源。这些是防无界占用的配置，不是千设备容量结论；实际主机余量、磁盘持久性、并发和连接数仍需上线前核实。
 

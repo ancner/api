@@ -4,6 +4,8 @@
 
 正式配置为 [deploy/dockge/compose.yaml](deploy/dockge/compose.yaml)，使用 `production` 环境、已构建的四镜像离线包、HTTPS 和独立持久化目录。目标主机为已有 Docker Engine / Compose v2 的 Linux/amd64；本节提供上线操作方式，不表示已经在你的主机执行或通过生产容量验收。
 
+**正式上线前还需处理数据库账户权限分离**：当前沿用既有bundle初始化管理账户，尚未分离应用运行与迁移权限；详见[运维限制](deploy/dockge/README.md#版本与启动)与[待审分离方案](docs/dockge-db-roles-plan.md)。不要把本文件当作所有生产安全审核已经通过。
+
 按你提供的路径配置，**栈目录是 `/A/stacks/api`，数据目录是 `/A/stack/api/data`**，`stacks` 与 `stack` 的区别是有意保留的。PostgreSQL、Redis、密钥和证书均在后者；不是 Docker 默认匿名卷。Dockge 继续使用你现有的配置，不需要给 API 容器挂载 Docker socket，也不用增加 Dockge 对秘密目录的挂载。
 
 ### 1. 放置部署文件和离线镜像
@@ -11,6 +13,8 @@
 以下复制命令在已下载的本项目仓库根目录执行，仅适用于全新部署。旧库迁移先读[备份与更新说明](deploy/dockge/README.md)，不要重新生成密钥。
 
 ```sh
+set -eu
+test ! -e /A/stacks/api/compose.yaml
 install -d -m 755 /A/stacks/api/dockge /A/stacks/api/release
 install -d -m 700 /A/stack/api/data /A/stack/api/data/tls
 cp deploy/dockge/compose.yaml /A/stacks/api/compose.yaml
@@ -21,9 +25,11 @@ chmod 644 /A/stacks/api/dockge/*.py
 从[项目状态中心](PROJECT_STATUS.md)选择已验收的 `image_build` 附件，下载并核对附件中的外层 `SHA256SUMS`；将其中 `api-bundle-…-linux-amd64.tar.gz` 解压到 `/A/stacks/api/release`。目录内应直接有 `images.tar`、`release.env`、`release.json`、`runtime.py`、`control.py`、`nginx.conf`、`mime.types`，不能多嵌套一级目录。外层部署包不是 `docker load` 的输入，实际导入的是解压后的 `images.tar`：
 
 ```sh
+set -eu
 cd /A/stacks/api/release
 sha256sum -c SHA256SUMS
 docker load -i images.tar
+test ! -e /A/stacks/api/.env
 cp release.env /A/stacks/api/.env
 ```
 
@@ -45,6 +51,7 @@ chmod 600 /A/stacks/api/.env
 在**宿主机终端**执行以下一次性准备；此时不在 Dockge 中点击启动。脚本使用包内后端已有 Python/密码库，离线创建独立密码及历史密钥，并设置服务 UID/文件权限。它拒绝已存在配置和非空数据库目录，不运行迁移、不创建管理员。
 
 ```sh
+set -eu
 cd /A/stacks/api
 backend_image=$(sed -n 's/^BACKEND_IMAGE=//p' .env)
 test -n "$backend_image"
@@ -64,6 +71,7 @@ docker compose config --quiet
 仍在宿主机 `/A/stacks/api` 中，按顺序执行；任一步失败就停下核对，不继续后续步骤：
 
 ```sh
+set -eu
 docker compose up -d --wait --wait-timeout 180 postgres redis
 docker compose run --rm --no-deps ops empty
 docker compose run --rm --no-deps ops migrate
