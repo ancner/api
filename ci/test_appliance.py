@@ -18,15 +18,33 @@ from starlette.responses import JSONResponse
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "deploy"))
 from appliance import configuration as config  # noqa: E402
-from appliance import initialization  # noqa: E402
+from appliance import initialization, web  # noqa: E402
 from appliance import setup_service as setup  # noqa: E402
-from appliance.storage import atomic, locked, read  # noqa: E402
+from appliance.storage import atomic, locked, parse_state, read  # noqa: E402
 from appliance.web import Boundary  # noqa: E402
 
 PUBLIC = {"origin": "https://api.test:8443", "proxies": ["127.0.0.1/32"], "features": []}
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_corrupt_or_ambiguous_control_states_cannot_be_repaired_as_new(self):
+        for value in (
+            {"phase": "READY", "consumed": "false"},
+            {"phase": "READY", "consumed": False},
+            {"phase": "SETUP_PENDING", "consumed": True},
+            {"phase": "NEW", "consumed": False},
+            {"phase": "READY", "consumed": True, "extra": 1},
+        ):
+            with self.subTest(phase=value["phase"]), self.assertRaises(ValueError):
+                parse_state(json.dumps(value))
+
+    def test_remote_filesystems_are_rejected_before_creating_material(self):
+        root = "1 0 0:1 / / rw - overlay overlay rw\n"
+        config.verify_filesystem("/data", root)
+        for kind in ("nfs", "nfs4", "cifs", "9p", "fuse.sshfs", "ceph"):
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                config.verify_filesystem("/data", root + f"2 1 0:2 / /data rw - {kind} remote rw\n")
+
     def test_strict_origin_proxies_and_feature_dependencies(self):
         base = dict(API_PUBLIC_ORIGIN=PUBLIC["origin"])
         self.assertEqual(config.public_settings(base), PUBLIC)
@@ -75,7 +93,7 @@ class BoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=Boundary(echo, PUBLIC), client=("127.0.0.1", 100)),
             base_url=PUBLIC["origin"],
-            headers={"X-Forwarded-Proto": "https"},
+            headers={"X-Forwarded-Proto": "https", "Origin": PUBLIC["origin"]},
         )
 
     async def asyncTearDown(self):
@@ -114,6 +132,52 @@ class BoundaryTests(unittest.IsolatedAsyncioTestCase):
             response = await self.client.post(path, content=chunks())
             self.assertEqual(response.status_code, 413)
             self.assertEqual(response.json()["data"]["error_code"], code)
+
+
+class SetupHttpTests(unittest.IsolatedAsyncioTestCase):
+    async def test_setup_validation_does_not_echo_inputs_and_uninitialized_business_is_closed(self):
+        values = json.loads(
+            config.material(PUBLIC, "test-only")["files"]["config/app/environment.json"]
+        )
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, values, clear=True),
+            patch.object(web, "load", return_value=(values, PUBLIC)),
+            patch.object(web, "read", return_value=b'{"phase":"SETUP_PENDING","consumed":false}'),
+        ):
+            (Path(tmp) / "index.html").write_text("<html>test-only</html>")
+            application = web.create_app(Path(tmp), Path(tmp))
+            probe = AsyncMock()
+            application.app.state.setup = SimpleNamespace(
+                status=AsyncMock(return_value="pending"),
+                dependency_ready=probe,
+            )
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=application, client=("127.0.0.1", 100)),
+                base_url=PUBLIC["origin"],
+                headers={"X-Forwarded-Proto": "https", "Origin": PUBLIC["origin"]},
+            ) as client:
+                body = {"setup_code": "test-only-secret", "password": "test-only-password"}
+                reply = await client.post("/api/v1/setup/administrator", json=body)
+                self.assertEqual(reply.status_code, 422)
+                self.assertEqual(reply.json()["data"]["error_code"], "SETUP_INVALID_INPUT")
+                self.assertNotIn("test-only-secret", reply.text)
+                self.assertNotIn("test-only-password", reply.text)
+                self.assertEqual(reply.headers["cache-control"], "no-store")
+                reply = await client.post(
+                    "/api/v1/setup/administrator", json=body, headers={"Origin": ""}
+                )
+                self.assertEqual(reply.status_code, 403)
+                reply = await client.get("/api/v1/me")
+                self.assertEqual(reply.status_code, 503)
+                self.assertEqual(reply.json()["data"]["error_code"], "SETUP_REQUIRED")
+                for path in ("/setup", "/users/test-only", "/data-types"):
+                    self.assertEqual((await client.get(path)).status_code, 200, path)
+                for path in ("/docs", "/openapi.json", "/config/private", "/.env"):
+                    self.assertEqual((await client.get(path)).status_code, 404)
+                self.assertEqual((await client.get("/healthz")).status_code, 200)
+                probe.side_effect = ConnectionError("test-only dependency failure")
+                self.assertEqual((await client.get("/healthz")).status_code, 503)
 
 
 class SetupTests(unittest.IsolatedAsyncioTestCase):

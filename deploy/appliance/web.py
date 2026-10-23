@@ -3,11 +3,13 @@
 import asyncio
 import ipaddress
 import json
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import Request
+from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
@@ -43,6 +45,7 @@ class SetupRequest(BaseModel):
 
 class Spa(StaticFiles):
     async def get_response(self, path, scope):
+        path = path.replace(os.sep, "/")
         if any(part.startswith(".") for part in path.split("/")):
             raise HTTPException(404)
         try:
@@ -109,7 +112,7 @@ class Boundary:
 
         send = secured_send
         if path == "/healthz":
-            return await success({"status": "ready"})(scope, receive, send)
+            return await self.app(scope, receive, send)
         pairs = scope["headers"]
         headers = {key.lower(): value for key, value in pairs}
         peer = ipaddress.ip_address(scope.get("client", ("0.0.0.0", 0))[0])
@@ -120,6 +123,10 @@ class Boundary:
             or headers.get(b"host", b"").decode("latin1") != origin.netloc
             or sum(k.lower() == b"x-forwarded-proto" for k, _ in pairs) != 1
             or headers.get(b"x-forwarded-proto") != b"https"
+            or (
+                path == "/api/v1/setup/administrator"
+                and headers.get(b"origin", b"").decode("latin1") != self.public["origin"]
+            )
             or sum(k.lower() == b"origin" for k, _ in pairs) > 1
             or sum(k.lower() == b"x-forwarded-for" for k, _ in pairs) > 1
             or (
@@ -184,6 +191,13 @@ def create_app(directory=Path("/run/control"), static=Path("/app/frontend")):
     _, public = load(control_root=directory)
     app = business_app()
     original = app.router.lifespan_context
+    original_validation = app.exception_handlers[RequestValidationError]
+
+    @app.exception_handler(RequestValidationError)
+    async def setup_validation(request, error):
+        if request.url.path.startswith("/api/v1/setup/"):
+            return failure(422, "SETUP_INVALID_INPUT")
+        return await original_validation(request, error)
 
     @asynccontextmanager
     async def lifespan(application):
@@ -194,6 +208,14 @@ def create_app(directory=Path("/run/control"), static=Path("/app/frontend")):
             yield
 
     app.router.lifespan_context = lifespan
+
+    @app.get("/healthz")
+    async def health(request: Request):
+        try:
+            await request.app.state.setup.dependency_ready()
+            return success({"status": "ready"})
+        except Exception:
+            return failure(503, "DEPLOYMENT_UNAVAILABLE")
 
     @app.middleware("http")
     async def gate(request, call_next):

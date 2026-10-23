@@ -13,6 +13,26 @@ def require(condition):
         raise ValueError("Deployment state rejected; values suppressed")
 
 
+def parse_state(raw):
+    value = json.loads(raw)
+    require(isinstance(value, dict) and set(value) == {"phase", "consumed"})
+    require(
+        value["phase"]
+        in {
+            "CONFIGURED",
+            "DEPENDENCIES_READY",
+            "SCHEMA_READY",
+            "KEYS_BOUND",
+            "SETUP_PENDING",
+            "CREATING_ADMIN",
+            "READY",
+        }
+    )
+    require(type(value["consumed"]) is bool)
+    require(value["consumed"] == (value["phase"] == "READY"))
+    return value
+
+
 def read(path, owner=None):
     path = Path(path)
     descriptor = os.open(

@@ -10,7 +10,7 @@ import sqlalchemy as sa
 
 from api_platform.application.identity_bootstrap import initialize_administrator
 from api_platform.infrastructure.identity_schema import identity_guard
-from appliance.storage import atomic, locked, read, require
+from appliance.storage import atomic, locked, parse_state, read, require
 
 
 class SetupFailure(Exception):
@@ -24,6 +24,12 @@ class SetupService:
         self.resources, self.directory = resources, directory
         self.public = json.loads(read(directory / "public.json", 10001))
 
+    async def dependency_ready(self):
+        async with asyncio.timeout(2):
+            async with self.resources.sessions() as session:
+                require(await session.scalar(sa.select(sa.literal(1))) == 1)
+            require(await self.resources.redis.ping())
+
     async def database_initialized(self):
         # The guard lock waits for a prior unknown commit before declaring setup available.
         async with self.resources.sessions() as session, session.begin():
@@ -33,7 +39,7 @@ class SetupService:
             return row[0] is not None
 
     async def reconcile(self):
-        state = json.loads(await asyncio.to_thread(read, self.directory / "state.json", 10001))
+        state = parse_state(await asyncio.to_thread(read, self.directory / "state.json", 10001))
         initialized = await self.database_initialized()
         require(not state["consumed"] or initialized)
         if initialized:

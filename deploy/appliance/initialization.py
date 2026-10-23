@@ -1,7 +1,6 @@
 """Single deployment executor: fresh migrations, then idempotent binding verification."""
 
 import asyncio
-import json
 import subprocess
 import sys
 from pathlib import Path
@@ -14,12 +13,14 @@ from api_platform.bootstrap.resources import open_resources
 from api_platform.bootstrap.settings import Settings
 from api_platform.infrastructure.identity_schema import identity_guard
 from appliance.configuration import load
-from appliance.storage import atomic, locked, read, require
+from appliance.storage import atomic, locked, parse_state, read, require
 
 
 async def schema_state():
     async with open_resources(Settings()) as resources, resources.sessions() as session:
         require(await resources.redis.ping())
+        require((await session.scalar(sa.text("SHOW server_version"))).split()[0] == "17.11")
+        require((await resources.redis.info("server"))["redis_version"] == "7.4.7")
         version = await session.scalar(sa.text("SELECT to_regclass('public.alembic_version')"))
         if version is None:
             require(
@@ -45,7 +46,7 @@ async def schema_state():
 async def initialize(directory=Path("/run/control")):
     values, _ = load(control_root=directory)
     with locked(directory), locked(directory, ".setup.lock"):
-        state = json.loads(read(directory / "state.json", 10001))
+        state = parse_state(read(directory / "state.json", 10001))
         require(
             state["phase"]
             in {

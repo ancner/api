@@ -7,6 +7,7 @@ import os
 import secrets
 import ssl
 import sys
+import traceback
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -19,8 +20,8 @@ DIRECTORY = Path("/credentials")
 
 def seed():
     DIRECTORY.mkdir(exist_ok=True)
-    os.chown(DIRECTORY, 1000, 1000)
     os.chmod(DIRECTORY, 0o700)
+    os.chown(DIRECTORY, 1000, 1000)
     password = secrets.token_urlsafe(32)
     while "api" in password.casefold():
         password = secrets.token_urlsafe(32)
@@ -206,5 +207,15 @@ if __name__ == "__main__":
         if isinstance(error, ValueError) and str(error).startswith("Appliance HTTP step="):
             print(str(error), file=sys.stderr)
         else:
-            print("Appliance fixed fixture failed; private details suppressed.", file=sys.stderr)
+            frames = [
+                str(frame.lineno)
+                for frame in traceback.extract_tb(error.__traceback__)
+                if Path(frame.filename).name == "appliance-fixture.py"
+            ]
+            print(
+                "Appliance fixed fixture failed; source lines="
+                + ",".join(frames[-3:])
+                + "; private details suppressed.",
+                file=sys.stderr,
+            )
         raise SystemExit(1) from None

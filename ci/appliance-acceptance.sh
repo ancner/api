@@ -71,9 +71,12 @@ test "$(compose ps -q --status running | wc -l | tr -d ' ')" = 3
 for service in prepare initialize; do
   test "$(docker inspect --format '{{.State.ExitCode}}' "$(compose ps -aq "$service")")" = 0
 done
-docker run --detach --name "$project-entry" --network "${project}_edge" --network-alias api.test \
-  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
-  --memory 256m --cpus 0.5 --log-driver none -v "${old_project}_tls:/tls:ro" "$proxy_image" >/dev/null
+start_proxy() {
+  docker run --detach --name "$project-entry" --network "${project}_edge" --network-alias api.test \
+    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+    --memory 256m --cpus 0.5 --log-driver none -v "${old_project}_tls:/tls:ro" "$proxy_image" >/dev/null
+}
+start_proxy
 browser() {
   docker run --rm --name "$project-browser" --network "${project}_edge" --read-only \
     --tmpfs /tmp --tmpfs /home/node:uid=1000,gid=1000,mode=0700 --shm-size 512m \
@@ -96,10 +99,11 @@ test "$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$app_id")" = t
 docker cp ci/appliance-fixture.py "$app_id:/tmp/appliance-fixture.py"
 docker exec "$app_id" python /tmp/appliance-fixture.py sql
 echo 'Appliance acceptance: stop/recreate with the same data; no reset, re-key or migration.'
+docker rm -f "$project-entry" >/dev/null
 compose down --timeout 30
 compose up --detach --wait --wait-timeout 180
-# The disposable proxy must reconnect to the recreated application address.
-docker restart "$project-entry" >/dev/null
+# Resolve the new application address on the new task-owned edge network.
+start_proxy
 browser restart
 protocol restart
 app_id=$(compose ps -q app)
@@ -109,4 +113,8 @@ cleanup
 test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")"
 test -z "$(docker network ls -q --filter "label=com.docker.compose.project=$project")"
 test -z "$(docker volume ls -q --filter "name=^$data_volume$")"
+test -z "$(docker volume ls -q --filter "name=^$credentials_volume$")"
+for ref in "$app_image" "$fixture_image" "$proxy_image"; do
+  if docker image inspect "$ref" >/dev/null 2>&1; then exit 1; fi
+done
 echo 'Appliance automatic setup, HTTPS, ordinary role, permanent facts, restart and cleanup passed.'

@@ -64,6 +64,23 @@ def setup_digest(code):
     return hashlib.sha256(code.encode()).hexdigest()
 
 
+def verify_filesystem(path, mounts):
+    # Atomic replacement, UID permissions and process locks require a local filesystem.
+    candidates = []
+    for line in mounts.splitlines():
+        before, separator, after = line.partition(" - ")
+        require(separator and len(before.split()) >= 5 and after.split())
+        point = before.split()[4]
+        for encoded, decoded in (("\\040", " "), ("\\011", "\t"), ("\\134", "\\")):
+            point = point.replace(encoded, decoded)
+        if path == point or path.startswith(point.rstrip("/") + "/"):
+            candidates.append((len(point), after.split()[0]))
+    require(candidates)
+    filesystem = max(candidates)[1]
+    require(filesystem not in {"nfs", "nfs4", "cifs", "smb3", "9p", "ceph", "afs", "lustre"})
+    require(not filesystem.startswith(("fuse.sshfs", "fuse.rclone", "fuse.glusterfs")))
+
+
 def role_sql(application, migration):
     import re
 
@@ -164,6 +181,7 @@ def prepare(root=Path("/data")):
     require(os.name == "posix" and os.geteuid() == 0)
     os.umask(0o077)
     require(root.is_dir() and not root.is_symlink())
+    verify_filesystem(root.resolve().as_posix(), Path("/proc/self/mountinfo").read_text())
     require({p.name for p in root.iterdir()} <= {n.split("/")[0] for n in DIRECTORIES})
     parameters = public_settings(os.environ)
     # Check every parent before touching it; refuse links even in Docker-precreated directories.

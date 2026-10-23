@@ -25,6 +25,7 @@ COPY --chown=app:app backend/logging.json backend/alembic.ini ./
 COPY --chown=app:app backend/migrations ./migrations
 COPY --chown=app:app deploy/appliance /opt/appliance
 COPY --chown=app:app deploy/bundle/control.py deploy/bundle/runtime.py /opt/bundle/
+COPY deploy/bundle/REDIS-LICENSE.txt deploy/bundle/POSTGRES-LICENSE.txt /usr/share/doc/api-platform/
 USER 10001:10001
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=5s --start-period=15s --retries=6 CMD ["python", "-c", "import http.client; c=http.client.HTTPConnection('127.0.0.1',8000,timeout=3); c.request('GET','/healthz'); r=c.getresponse(); raise SystemExit(0 if r.status == 200 else 1)"]
