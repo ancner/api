@@ -3,7 +3,9 @@
 import asyncio
 import subprocess
 import sys
+from collections.abc import Awaitable
 from pathlib import Path
+from typing import cast
 
 import sqlalchemy as sa
 from alembic.config import Config
@@ -16,9 +18,9 @@ from appliance.configuration import load
 from appliance.storage import atomic, locked, parse_state, read, require
 
 
-async def schema_state():
+async def schema_state() -> tuple[str | None, bool]:
     async with open_resources(Settings()) as resources, resources.sessions() as session:
-        require(await resources.redis.ping())
+        require(await cast(Awaitable[bool], resources.redis.ping()))
         require((await session.scalar(sa.text("SHOW server_version"))).split()[0] == "17.11")
         require((await resources.redis.info("server"))["redis_version"] == "7.4.7")
         version = await session.scalar(sa.text("SELECT to_regclass('public.alembic_version')"))
@@ -43,7 +45,7 @@ async def schema_state():
         return expected, row[0] is not None
 
 
-async def initialize(directory=Path("/run/control")):
+async def initialize(directory: Path = Path("/run/control")) -> None:
     values, _ = load(control_root=directory)
     with locked(directory), locked(directory, ".setup.lock"):
         state = parse_state(read(directory / "state.json", 10001))

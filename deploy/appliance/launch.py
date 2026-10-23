@@ -4,13 +4,14 @@ import asyncio
 import os
 import sys
 import traceback
+from collections.abc import Sequence
 from pathlib import Path
 
 from appliance.configuration import load, prepare
 from appliance.storage import require
 
 
-def main(args):
+def main(args: Sequence[str]) -> None:
     require(len(args) == 1)
     action = args[0]
     if action == "prepare":

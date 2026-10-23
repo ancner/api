@@ -3,18 +3,20 @@
 import json
 import os
 import stat
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 
-def require(condition):
+def require(condition: object) -> None:
     if not condition:
         raise ValueError("Deployment state rejected; values suppressed")
 
 
-def parse_state(raw):
-    value = json.loads(raw)
+def parse_state(raw: bytes | str) -> dict[str, Any]:
+    value: dict[str, Any] = json.loads(raw)
     require(isinstance(value, dict) and set(value) == {"phase", "consumed"})
     require(
         value["phase"]
@@ -33,7 +35,7 @@ def parse_state(raw):
     return value
 
 
-def read(path, owner=None):
+def read(path: str | Path, owner: int | None = None) -> bytes:
     path = Path(path)
     descriptor = os.open(
         path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
@@ -49,7 +51,7 @@ def read(path, owner=None):
         return value
 
 
-def atomic(path, value, owner=None):
+def atomic(path: str | Path, value: object, owner: int | None = None) -> None:
     path = Path(path)
     require(path.parent.is_dir() and not path.parent.is_symlink())
     require(not path.is_symlink())
@@ -74,7 +76,7 @@ def atomic(path, value, owner=None):
 
 
 @contextmanager
-def locked(directory, name=".lock"):
+def locked(directory: Path, name: str = ".lock") -> Iterator[None]:
     import fcntl
 
     descriptor = os.open(

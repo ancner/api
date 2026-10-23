@@ -24,7 +24,12 @@ cleanup() {
   rm -f "$work/compose.yaml" "$work/ci.yaml"
   rmdir "$work" 2>/dev/null || true
 }
-trap cleanup EXIT
+diagnose() {
+  # Product actions emit only fixed filenames/line numbers; never dump PG/Redis logs.
+  compose logs --no-color prepare initialize 2>/dev/null |
+    grep -E 'Automatic deployment (refused; source=[a-zA-Z0-9_.:,]+; preserve data; private values suppressed\.|configuration verified; private material suppressed\.)' || true
+}
+trap 'code=$?; if test "$code" -ne 0; then diagnose; fi; cleanup' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 docker build --pull -f deploy/appliance.Dockerfile -t "$app_image" .
@@ -43,7 +48,7 @@ export AUTO_SETUP_CODE
 sed -e "s|api-platform/app:RELEASE_TAG|$app_image|g" \
   -e 's|api-platform/postgres:RELEASE_TAG|postgres:17.11-bookworm|g' \
   -e 's|api-platform/redis:RELEASE_TAG|redis:7.4.7-alpine|g' \
-  -e "s|./data|$data_path|g" deploy/appliance/compose.yaml > "$work/compose.yaml"
+  -e "s|\./data|$data_path|g" deploy/appliance/compose.yaml > "$work/compose.yaml"
 cat > "$work/ci.yaml" <<'YAML'
 services:
   prepare:
@@ -55,6 +60,8 @@ services:
     ports: !reset []
 YAML
 compose config --quiet
+compose config --format json | docker run --rm --interactive --network none --read-only \
+  --cap-drop ALL --user 1000:1000 "$fixture_image" config
 echo 'Appliance acceptance: empty Docker-created directories; image-only automatic initialization.'
 compose up --detach --wait --wait-timeout 240
 # The actual preparation image retains only its approved capabilities on restart.

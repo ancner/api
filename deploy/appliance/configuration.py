@@ -6,7 +6,9 @@ import json
 import os
 import secrets
 import sys
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -34,7 +36,7 @@ DIRECTORIES = {
 }
 
 
-def public_settings(environ):
+def public_settings(environ: Mapping[str, str]) -> dict[str, Any]:
     origin = environ.get("API_PUBLIC_ORIGIN", "")
     parsed = urlsplit(origin)
     require(parsed.scheme == "https" and parsed.hostname and not parsed.username)
@@ -55,7 +57,7 @@ def public_settings(environ):
     return {"origin": origin, "proxies": [str(n) for n in networks], "features": features}
 
 
-def setup_digest(code):
+def setup_digest(code: str) -> str:
     require(32 <= len(code) <= 256 and len(set(code)) >= 12)
     require(code.isascii() and not any(ord(c) <= 32 for c in code))
     require(
@@ -64,7 +66,7 @@ def setup_digest(code):
     return hashlib.sha256(code.encode()).hexdigest()
 
 
-def verify_filesystem(path, mounts):
+def verify_filesystem(path: str, mounts: str) -> None:
     # Atomic replacement, UID permissions and process locks require a local filesystem.
     candidates = []
     for line in mounts.splitlines():
@@ -81,7 +83,7 @@ def verify_filesystem(path, mounts):
     require(not filesystem.startswith(("fuse.sshfs", "fuse.rclone", "fuse.glusterfs")))
 
 
-def role_sql(application, migration):
+def role_sql(application: str, migration: str) -> str:
     import re
 
     require(application != migration)
@@ -105,7 +107,7 @@ COMMIT;
 """
 
 
-def material(parameters, digest):
+def material(parameters: dict[str, Any], digest: str) -> dict[str, Any]:
     values, application, cache = control.generated_environment(
         dict(
             project="appliance",
@@ -142,7 +144,7 @@ def material(parameters, digest):
     }
 
 
-def validate_environment(values):
+def validate_environment(values: dict[str, str]) -> None:
     from api_platform.bootstrap.auth_settings import AuthSettings
     from api_platform.bootstrap.data_settings import DataSettings
     from api_platform.bootstrap.settings import Settings
@@ -177,7 +179,7 @@ def validate_environment(values):
         os.environ.update(previous)
 
 
-def prepare(root=Path("/data")):
+def prepare(root: Path = Path("/data")) -> None:
     require(os.name == "posix" and os.geteuid() == 0)
     os.umask(0o077)
     require(root.is_dir() and not root.is_symlink())
@@ -243,10 +245,14 @@ def prepare(root=Path("/data")):
     print("Automatic deployment configuration verified; private material suppressed.")
 
 
-def load(app=Path("/run/app"), control_root=Path("/run/control"), migration=False):
-    values = json.loads(read(app / "environment.json", 10001))
+def load(
+    app: Path = Path("/run/app"),
+    control_root: Path = Path("/run/control"),
+    migration: bool = False,
+) -> tuple[dict[str, str], dict[str, Any]]:
+    values: dict[str, str] = json.loads(read(app / "environment.json", 10001))
     validate_environment(values)
-    public = json.loads(read(control_root / "public.json", 10001))
+    public: dict[str, Any] = json.loads(read(control_root / "public.json", 10001))
     require(values["API_AUTH_ALLOWED_ORIGINS"] == json.dumps([public["origin"]]))
     for key in list(os.environ):
         if key.startswith("API_"):

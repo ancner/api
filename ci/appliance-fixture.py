@@ -18,6 +18,40 @@ from appliance.storage import atomic, require
 DIRECTORY = Path("/credentials")
 
 
+def configuration():
+    value = json.load(sys.stdin)
+    expected = {
+        "prepare": {"/data": ""},
+        "postgres": {
+            "/run/private": "/config/postgres",
+            "/docker-entrypoint-initdb.d": "/config/postgres/init",
+            "/var/lib/postgresql/data": "/postgresql",
+        },
+        "redis": {"/run/private": "/config/redis", "/data": "/redis"},
+        "initialize": {
+            "/run/app": "/config/app",
+            "/run/migration": "/config/migration",
+            "/run/control": "/control",
+        },
+        "app": {
+            "/run/app": "/config/app",
+            "/run/control": "/control",
+            "/app/files": "/files",
+        },
+    }
+    services = value["services"]
+    require(set(services) == set(expected))
+    base = services["prepare"]["volumes"][0]["source"]
+    require(base.startswith("/") and base.endswith("/_data"))
+    for service, targets in expected.items():
+        mounts = services[service]["volumes"]
+        require(len(mounts) == len(targets))
+        for mount in mounts:
+            require(mount["type"] == "bind" and mount["target"] in targets)
+            require(mount["source"] == base + targets[mount["target"]])
+    print("Appliance resolved bind sources and exact container targets passed.")
+
+
 def seed():
     DIRECTORY.mkdir(exist_ok=True)
     os.chmod(DIRECTORY, 0o700)
@@ -196,6 +230,8 @@ if __name__ == "__main__":
         action = sys.argv[1]
         if action == "seed":
             seed()
+        elif action == "config":
+            configuration()
         elif action in {"verify", "restart"}:
             protocol(action == "restart")
         elif action == "sql":

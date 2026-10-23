@@ -1,19 +1,24 @@
 """ASGI deployment boundary, setup protocol adapter and compiled SPA delivery."""
 
 import asyncio
+import inspect
 import ipaddress
 import json
 import os
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
-from fastapi import Request
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from starlette.exceptions import HTTPException
-from starlette.responses import JSONResponse
+from starlette.middleware.base import RequestResponseEndpoint
+from starlette.responses import JSONResponse, Response
 from starlette.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from api_platform.bootstrap.app import create_app as business_app
 from appliance.configuration import load
@@ -21,7 +26,7 @@ from appliance.setup_service import SetupFailure, SetupService
 from appliance.storage import read, require
 
 
-def failure(status, code):
+def failure(status: int, code: str) -> JSONResponse:
     return JSONResponse(
         dict(code=status, message="Request rejected", data={"error_code": code}),
         status_code=status,
@@ -29,7 +34,7 @@ def failure(status, code):
     )
 
 
-def success(data):
+def success(data: object) -> JSONResponse:
     return JSONResponse(
         dict(code=200, message="success", data=data), headers={"Cache-Control": "no-store"}
     )
@@ -44,7 +49,7 @@ class SetupRequest(BaseModel):
 
 
 class Spa(StaticFiles):
-    async def get_response(self, path, scope):
+    async def get_response(self, path: str, scope: Scope) -> Response:
         path = path.replace(os.sep, "/")
         if any(part.startswith(".") for part in path.split("/")):
             raise HTTPException(404)
@@ -86,17 +91,17 @@ class Spa(StaticFiles):
 
 
 class Boundary:
-    def __init__(self, app, public):
+    def __init__(self, app: ASGIApp, public: dict[str, Any]) -> None:
         self.app, self.public = app, public
         self.networks = [ipaddress.ip_network(value) for value in public["proxies"]]
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         path = scope["path"]
         original_send = send
 
-        async def secured_send(message):
+        async def secured_send(message: Message) -> None:
             if message["type"] == "http.response.start":
                 response_headers = [
                     (key, value)
@@ -177,7 +182,7 @@ class Boundary:
             return await failure(408, "REQUEST_REJECTED")(scope, receive, send)
         delivered = False
 
-        async def replay():
+        async def replay() -> Message:
             nonlocal delivered
             if not delivered:
                 delivered = True
@@ -187,20 +192,28 @@ class Boundary:
         return await self.app(scope, replay, send)
 
 
-def create_app(directory=Path("/run/control"), static=Path("/app/frontend")):
+def create_app(
+    directory: Path = Path("/run/control"),
+    static: Path = Path("/app/frontend"),
+) -> Boundary:
     _, public = load(control_root=directory)
     app = business_app()
     original = app.router.lifespan_context
     original_validation = app.exception_handlers[RequestValidationError]
 
     @app.exception_handler(RequestValidationError)
-    async def setup_validation(request, error):
+    async def setup_validation(request: Request, error: RequestValidationError) -> Response:
         if request.url.path.startswith("/api/v1/setup/"):
             return failure(422, "SETUP_INVALID_INPUT")
-        return await original_validation(request, error)
+        response = original_validation(request, error)
+        if inspect.isawaitable(response):
+            response = await response
+        if not isinstance(response, Response):
+            raise RuntimeError("Invalid validation response")
+        return response
 
     @asynccontextmanager
-    async def lifespan(application):
+    async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         async with original(application):
             application.state.setup = SetupService(application.state.resources, directory)
             # Reconcile a commit that completed before a prior process lost its response.
@@ -210,7 +223,7 @@ def create_app(directory=Path("/run/control"), static=Path("/app/frontend")):
     app.router.lifespan_context = lifespan
 
     @app.get("/healthz")
-    async def health(request: Request):
+    async def health(request: Request) -> JSONResponse:
         try:
             await request.app.state.setup.dependency_ready()
             return success({"status": "ready"})
@@ -218,7 +231,7 @@ def create_app(directory=Path("/run/control"), static=Path("/app/frontend")):
             return failure(503, "DEPLOYMENT_UNAVAILABLE")
 
     @app.middleware("http")
-    async def gate(request, call_next):
+    async def gate(request: Request, call_next: RequestResponseEndpoint) -> Response:
         if request.url.path.startswith("/api/") and not request.url.path.startswith(
             "/api/v1/setup/"
         ):
@@ -231,14 +244,14 @@ def create_app(directory=Path("/run/control"), static=Path("/app/frontend")):
         return await call_next(request)
 
     @app.get("/api/v1/setup/status")
-    async def setup_status(request: Request):
+    async def setup_status(request: Request) -> JSONResponse:
         try:
             return success({"state": await request.app.state.setup.status()})
         except Exception:
             return failure(503, "DEPLOYMENT_UNAVAILABLE")
 
     @app.post("/api/v1/setup/administrator")
-    async def setup_administrator(request: Request, values: SetupRequest):
+    async def setup_administrator(request: Request, values: SetupRequest) -> JSONResponse:
         if (
             request.headers.get("origin") != public["origin"]
             or request.headers.get("content-type", "").split(";")[0] != "application/json"

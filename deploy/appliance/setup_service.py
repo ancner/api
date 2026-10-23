@@ -4,33 +4,36 @@ import asyncio
 import hashlib
 import hmac
 import json
+from collections.abc import Awaitable
 from pathlib import Path
+from typing import Literal, cast
 
 import sqlalchemy as sa
 
 from api_platform.application.identity_bootstrap import initialize_administrator
+from api_platform.bootstrap.resources import Resources
 from api_platform.infrastructure.identity_schema import identity_guard
 from appliance.storage import atomic, locked, parse_state, read, require
 
 
 class SetupFailure(Exception):
-    def __init__(self, status, code):
+    def __init__(self, status: int, code: str) -> None:
         self.status, self.code = status, code
         super().__init__(code)
 
 
 class SetupService:
-    def __init__(self, resources, directory=Path("/run/control")):
+    def __init__(self, resources: Resources, directory: Path = Path("/run/control")) -> None:
         self.resources, self.directory = resources, directory
         self.public = json.loads(read(directory / "public.json", 10001))
 
-    async def dependency_ready(self):
+    async def dependency_ready(self) -> None:
         async with asyncio.timeout(2):
             async with self.resources.sessions() as session:
                 require(await session.scalar(sa.select(sa.literal(1))) == 1)
-            require(await self.resources.redis.ping())
+            require(await cast(Awaitable[bool], self.resources.redis.ping()))
 
-    async def database_initialized(self):
+    async def database_initialized(self) -> bool:
         # The guard lock waits for a prior unknown commit before declaring setup available.
         async with self.resources.sessions() as session, session.begin():
             row = (
@@ -38,7 +41,7 @@ class SetupService:
             ).one()
             return row[0] is not None
 
-    async def reconcile(self):
+    async def reconcile(self) -> Literal["pending", "complete"]:
         state = parse_state(await asyncio.to_thread(read, self.directory / "state.json", 10001))
         initialized = await self.database_initialized()
         require(not state["consumed"] or initialized)
@@ -55,24 +58,27 @@ class SetupService:
             )
         return "pending"
 
-    async def status(self):
+    async def status(self) -> Literal["pending", "complete", "initializing"]:
         try:
             with locked(self.directory, ".setup.lock"):
                 return await self.reconcile()
         except BlockingIOError:
             return "initializing"
 
-    async def create(self, code, username, display_name, password):
+    async def create(self, code: str, username: str, display_name: str, password: str) -> None:
         try:
             with locked(self.directory, ".setup.lock"):
                 if await self.reconcile() != "pending":
                     raise SetupFailure(409, "SETUP_COMPLETE")
                 # One bounded key per installation; Redis failure must never bypass throttling.
-                count = await self.resources.redis.eval(
-                    "local n=redis.call('INCR',KEYS[1]); "
-                    "if n==1 then redis.call('EXPIRE',KEYS[1],60) end; return n",
-                    1,
-                    "appliance:setup:" + self.public["installation_id"],
+                count = await cast(
+                    Awaitable[int],
+                    self.resources.redis.eval(
+                        "local n=redis.call('INCR',KEYS[1]); "
+                        "if n==1 then redis.call('EXPIRE',KEYS[1],60) end; return n",
+                        1,
+                        "appliance:setup:" + self.public["installation_id"],
+                    ),
                 )
                 if count > 5:
                     raise SetupFailure(429, "SETUP_RATE_LIMITED")
@@ -85,9 +91,12 @@ class SetupService:
                     {"phase": "CREATING_ADMIN", "consumed": False},
                 )
                 try:
+                    identity = self.resources.identity
+                    if identity is None:
+                        raise RuntimeError("Identity resources unavailable")
                     await initialize_administrator(
                         self.resources.bootstrap_work,
-                        self.resources.identity.passwords,
+                        identity.passwords,
                         username=username,
                         display_name=display_name,
                         password=password,
