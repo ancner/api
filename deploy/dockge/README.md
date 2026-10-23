@@ -17,7 +17,9 @@
   tls/                      # 101:101 700，证书链、私钥、准确server_name
   config/                   # root:root 700
     app/                    # 10001:10001 700，environment.json、可选ca.crt
-    postgres/               # 999:999 700，password
+    migration/              # 10001:10001 700，database_url；仅ops挂载
+    postgres/               # 999:999 700，管理password
+      init/                 # 999:999 700，首次空库角色初始化SQL
     redis/                  # 999:999 700，redis.conf、users.acl、password
     nginx/                  # 101:101 700，公开nginx配置与mime.types
 ```
@@ -32,7 +34,15 @@
 
 此配置不调用离线包 `apictl` 管理同一项目：后者有不同的配置元数据、命名卷和路径绑定规则。禁止交叉初始化或把旧 `apictl` 的 state 直接粘贴到这里。已有部署迁入本布局属于维护迁移，不能运行新安装的 `prepare.py` 生成替代密钥。
 
-数据库账户沿用既有bundle基线：`POSTGRES_USER=bundle` 是PG初始化管理账户，当前应用与显式迁移共用它，**尚未完成运行账户/迁移账户的最小权限分离**。[PostgreSQL initdb说明](https://www.postgresql.org/docs/17/app-initdb.html)和[官方镜像入口](https://github.com/docker-library/postgres/blob/master/docker-entrypoint.sh)说明该初始用户的超管性质。本轮未擅自更改已有账户安全策略；正式上线安全审核应明确处理这一点，以及访问边界、备份、监控与容量。`production` 标识和规范Compose文件不等于这些发布门槛已通过。
+全新部署按已批准的[ADR-035](../../docs/dockge-db-roles-plan.md)分离账户，三个口令独立生成，文件均为受限UID所有、`400`，不写入公开`.env`：
+
+| 账户 | 权限与使用范围 | 秘密挂载 |
+| --- | --- | --- |
+| api_bootstrap | 集群初始化管理；不用于普通应用或迁移 | 仅PostgreSQL容器 |
+| api_migrator | 普通角色，拥有应用库/schema/迁移对象，执行既有Alembic迁移 | 仅显式ops；只有固定migrate动作切换此连接 |
+| bundle | 普通应用角色，仅CONNECT、schema USAGE、表SELECT/INSERT/UPDATE/DELETE及序列USAGE/SELECT；无建表、TRUNCATE、角色管理或转授权 | backend、只读verify与业务初始化ops |
+
+初始SQL仅由官方PG镜像在空数据目录执行；普通Dockge启动不执行账户修复或迁移。已有库/旧bundle布局不在本方案转换范围，禁止删除目录、重新生成秘密或自动切回超管。真实权限测试与完整CI事实见状态中心，不等于实际主机的访问、备份、监控和容量门槛已验收。
 
 默认资源上限沿用已验证的有限资源基线：PG/后端各512MiB与1CPU，Redis/前端各128MiB与0.5CPU；Redis maxmemory64MiB、AOF everysec、noeviction。运维和只读核对容器运行时还占用资源。这些是防无界占用的配置，不是千设备容量结论；实际主机余量、磁盘持久性、并发和连接数仍需上线前核实。
 
@@ -47,9 +57,9 @@
 ## 停写备份、恢复与更新
 
 1. 记录准确包版本/SHA、镜像ID、原管理员、领取请求/回执和待核对任务编号，不记录秘密内容。停止前后端写入；按原规则保留未知任务与永久分配。
-2. 使用当前 `compose.yaml` 和原配置，只启动PG，核对其他写事务为0。用受控连接执行 `pg_dump -Fc --no-owner --no-privileges`；密码只在PG容器内从 `/run/bundle/password` 读取，不放在命令参数/日志。按需保留无口令角色元数据和 `ops snapshot` 的全表摘要。
+2. 使用当前 `compose.yaml` 和原配置，只启动PG，核对其他写事务为0。以管理账户 `api_bootstrap` 的受控连接执行 `pg_dump -Fc --no-owner --no-privileges`；密码只在PG容器内从 `/run/bundle/password` 读取，不放在命令参数/日志。按需保留无口令角色元数据和 `ops snapshot` 的全表摘要。
 3. 完全停止Redis后备份**整个** `data/redis`，不能只拿某个AOF文件；同时受控备份 `data/config`、`data/tls`、公开 `.env` 与精确部署工具。备份包含可恢复秘密，应限制管理员访问并异地保存；运行中的PG目录不能直接复制作为一致性备份。
-4. 只能向明确空目标、同一应用/PG/Redis版本恢复。保留所有历史密钥和同一HTTPS Origin，恢复PG dump及完整停止的Redis目录；保持分服务UID，不执行 `prepare.py`、`empty`、`migrate`、`bind-*` 或 `admin` 来冒充恢复。
+4. 只能向明确空目标、同一应用/PG/Redis版本恢复。保留所有历史密钥和同一HTTPS Origin，受控恢复角色、对象归属与授权，再以迁移账户恢复无owner/privileges的PG dump及完整停止的Redis目录；保持分服务UID。恢复必须核对bundle仍非对象所有者、默认DML授权有效，不执行 `prepare.py`、`empty`、`migrate`、`bind-*` 或 `admin` 来冒充恢复。
 5. 应用开放前比较全部表数量/摘要，运行只读 `ops verify`；确认源保持停止后再启动目标，验证可信HTTPS、原用户/会话撤销、原领取回执与任务投递/原文。出现不一致就停止核对，禁止双活、自动重派或删除原卷。
 6. 新版本升级另评估迁移兼容、单执行者、备份与回退，导入新四镜像后精确切换 `.env` 和配套工具。Dockge“拉取/更新镜像”不是本项目的离线发布流程。回退不得丢失已提交永久事实或盲目执行数据库降级。
 

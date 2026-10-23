@@ -4,7 +4,7 @@
 
 正式配置为 [deploy/dockge/compose.yaml](deploy/dockge/compose.yaml)，使用 `production` 环境、已构建的四镜像离线包、HTTPS 和独立持久化目录。目标主机为已有 Docker Engine / Compose v2 的 Linux/amd64；本节提供上线操作方式，不表示已经在你的主机执行或通过生产容量验收。
 
-**正式上线前还需处理数据库账户权限分离**：当前沿用既有bundle初始化管理账户，尚未分离应用运行与迁移权限；详见[运维限制](deploy/dockge/README.md#版本与启动)与[待审分离方案](docs/dockge-db-roles-plan.md)。不要把本文件当作所有生产安全审核已经通过。
+全新部署采用三类数据库账户：`api_bootstrap` 仅负责 PostgreSQL 集群管理，`api_migrator` 仅供显式迁移，日常应用使用受限 `bundle` 账户。账户分离已按批准的 [ADR-035](docs/dockge-db-roles-plan.md)实现，真实权限与完整回归结果见[状态中心](PROJECT_STATUS.md)；实际主机的上线验收仍需完成。
 
 按你提供的路径配置，**栈目录是 `/A/stacks/api`，数据目录是 `/A/stack/api/data`**，`stacks` 与 `stack` 的区别是有意保留的。PostgreSQL、Redis、密钥和证书均在后者；不是 Docker 默认匿名卷。Dockge 继续使用你现有的配置，不需要给 API 容器挂载 Docker socket，也不用增加 Dockge 对秘密目录的挂载。
 
@@ -81,6 +81,8 @@ case ",$features," in *,tasks,*) docker compose run --rm --no-deps ops bind-task
 docker compose run --rm --no-deps ops admin
 docker compose run --rm --no-deps ops verify
 ```
+
+首次空 PostgreSQL 目录会创建管理、迁移和应用账户，并设置默认对象权限。`ops migrate` 使用独立迁移凭据；`admin`、`bind-*`、`verify` 及后端使用普通应用账户，后端与自动 `verify` 不挂载管理或迁移凭据。已有数据库不会自动调整账户，不得删除数据目录来套用新配置。
 
 `admin` 必须在交互终端输入管理员名称和隐藏密码，不提供默认账号密码，不把密码写入命令参数。上述迁移、绑定和建号都只由操作者显式执行；日常 Dockge 启动和重启不会再次运行。
 

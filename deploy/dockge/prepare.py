@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import secrets
 import sys
 from pathlib import Path
 
@@ -50,6 +51,34 @@ def environment(control, values):
     return config, postgres, redis
 
 
+def role_sql(application_password, migration_password, database="bundle"):
+    """Only generated URL-safe passwords and a validated identifier enter this private SQL."""
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,62}", database):
+        raise ValueError()
+    if application_password == migration_password or not all(
+        re.fullmatch(r"[A-Za-z0-9_-]{64}", value)
+        for value in (application_password, migration_password)
+    ):
+        raise ValueError()
+    return f"""BEGIN;
+CREATE ROLE api_migrator LOGIN PASSWORD '{migration_password}'
+NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE ROLE bundle LOGIN PASSWORD '{application_password}'
+NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ALTER DATABASE {database} OWNER TO api_migrator;
+REVOKE ALL ON DATABASE {database} FROM PUBLIC;
+GRANT CONNECT ON DATABASE {database} TO bundle;
+ALTER SCHEMA public OWNER TO api_migrator;
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO bundle;
+ALTER DEFAULT PRIVILEGES FOR ROLE api_migrator IN SCHEMA public
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO bundle;
+ALTER DEFAULT PRIVILEGES FOR ROLE api_migrator IN SCHEMA public
+GRANT USAGE, SELECT ON SEQUENCES TO bundle;
+COMMIT;
+"""
+
+
 def prepare(root=Path("/stack/release"), data=Path("/data"), public_file=Path("/stack/.env")):
     import control
 
@@ -95,9 +124,18 @@ def prepare(root=Path("/stack/release"), data=Path("/data"), public_file=Path("/
         materials.get("ca.crt"),
     )
     config, pg_password, redis_password = environment(control, values)
+    bootstrap_password, migration_password = secrets.token_urlsafe(48), secrets.token_urlsafe(48)
+    control.require(len({pg_password, bootstrap_password, migration_password}) == 3)
     directory = data / "config"
     directory.mkdir(mode=0o700)
-    for name, owner in (("app", 10001), ("postgres", 999), ("redis", 999), ("nginx", 101)):
+    for name, owner in (
+        ("app", 10001),
+        ("migration", 10001),
+        ("postgres", 999),
+        ("postgres/init", 999),
+        ("redis", 999),
+        ("nginx", 101),
+    ):
         (directory / name).mkdir(mode=0o700)
         os.chown(directory / name, owner, owner)
     for name in ("postgresql", "redis"):
@@ -106,7 +144,12 @@ def prepare(root=Path("/stack/release"), data=Path("/data"), public_file=Path("/
         os.chown(data / name, 999, 999)
     files = {
         "app/environment.json": (json.dumps(config), 10001),
-        "postgres/password": (pg_password, 999),
+        "postgres/password": (bootstrap_password, 999),
+        "postgres/init/00-roles.sql": (role_sql(pg_password, migration_password), 999),
+        "migration/database_url": (
+            f"postgresql+asyncpg://api_migrator:{migration_password}@postgres:5432/bundle",
+            10001,
+        ),
         "redis/password": (redis_password, 999),
         "redis/users.acl": (f"user default on >{redis_password} ~* &* +@all\n", 999),
         "redis/redis.conf": (

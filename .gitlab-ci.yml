@@ -166,6 +166,9 @@ backend_check:
     - uv run --locked ruff check ../deploy/dockge/prepare.py ../deploy/dockge/run.py ../ci/test_dockge_config.py
     - uv run --locked ruff format --check ../deploy/dockge/prepare.py ../deploy/dockge/run.py ../ci/test_dockge_config.py
     - uv run --locked python -m unittest discover -s ../ci -p test_dockge_config.py
+    - uv run --locked ruff check ../ci/test_dockge_roles.py ../ci/check_dockge_compose.py
+    - uv run --locked ruff format --check ../ci/test_dockge_roles.py ../ci/check_dockge_compose.py
+    - uv run --locked python -m unittest discover -s ../ci -p test_dockge_roles.py
     - uv run --locked ruff check . ../ci/bootstrap-uv.py ../ci/test-auth-environment.py ../ci/browser-fixture.py ../ci/data-browser-fixture.py ../ci/claims-browser-fixture.py ../ci/test_claims_browser_fixture.py ../ci/device-browser-fixture.py ../ci/test_device_browser_fixture.py ../ci/presence-browser-fixture.py ../ci/test_presence_browser_fixture.py ../ci/task-browser-fixture.py ../ci/test_task_browser_fixture.py ../ci/browser-resource-download.py ../ci/test_browser_resource_download.py ../ci/test_data_browser_fixture.py
     - uv run --locked ruff format --check . ../ci/bootstrap-uv.py ../ci/test-auth-environment.py ../ci/browser-fixture.py ../ci/data-browser-fixture.py ../ci/claims-browser-fixture.py ../ci/test_claims_browser_fixture.py ../ci/device-browser-fixture.py ../ci/test_device_browser_fixture.py ../ci/presence-browser-fixture.py ../ci/test_presence_browser_fixture.py ../ci/task-browser-fixture.py ../ci/test_task_browser_fixture.py ../ci/browser-resource-download.py ../ci/test_browser_resource_download.py ../ci/test_data_browser_fixture.py
     - uv run --locked python -m unittest discover -s ../ci -p test_browser_resource_download.py

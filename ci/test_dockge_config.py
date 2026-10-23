@@ -75,6 +75,55 @@ class DockgeTests(unittest.TestCase):
         self.assertTrue(all(values[key] == "false" for key in runtime.FLAGS))
         self.assertEqual(values["API_AUTH_ALLOWED_ORIGINS"], '["https://api.example.com:8443"]')
 
+    def test_only_migration_load_reads_the_separate_credential(self):
+        url = "postgresql+asyncpg://api_migrator:separate@postgres:5432/bundle"
+        for migration in (False, True):
+            with (
+                patch.dict(os.environ, {}, clear=True),
+                patch.object(
+                    runtime,
+                    "read_private",
+                    side_effect=[json.dumps(self.values).encode(), url.encode()],
+                ) as read,
+            ):
+                RUN["load"](runtime, migration=migration)
+                self.assertEqual(read.call_count, 2 if migration else 1)
+                self.assertEqual(
+                    os.environ["API_DATABASE_URL"],
+                    url if migration else self.values["API_DATABASE_URL"],
+                )
+        for wrong in (
+            None,
+            url.replace("api_migrator", "api_bootstrap"),
+            url.replace("@postgres:", "@outside:"),
+        ):
+            with (
+                patch.dict(os.environ, {}, clear=True),
+                patch.object(
+                    runtime,
+                    "read_private",
+                    side_effect=[
+                        json.dumps(self.values).encode(),
+                        FileNotFoundError() if wrong is None else wrong.encode(),
+                    ],
+                ),
+                self.assertRaises((ValueError, FileNotFoundError)),
+            ):
+                RUN["load"](runtime, migration=True)
+
+    def test_role_sql_rejects_injection_and_does_not_grant_ddl_to_application(self):
+        sql = PREPARE["role_sql"]("a" * 64, "b" * 64)
+        self.assertIn("NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS", sql)
+        self.assertIn("GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO bundle", sql)
+        self.assertNotIn("GRANT ALL", sql)
+        for app, migration, database in (
+            ("'bad", "b" * 64, "bundle"),
+            ("a" * 64, "a" * 64, "bundle"),
+            ("a" * 64, "b" * 64, "bad;DROP"),
+        ):
+            with self.assertRaises(ValueError):
+                PREPARE["role_sql"](app, migration, database)
+
     def test_public_parameters_reject_invalid_features_hostname_and_port(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "public.env"
@@ -130,6 +179,12 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(secret.stat().st_uid, 10001)
         self.assertEqual(secret.stat().st_mode & 0o777, 0o400)
         self.assertEqual((self.data / "redis").stat().st_uid, 999)
+        migration = self.data / "config/migration/database_url"
+        self.assertEqual(migration.stat().st_uid, 10001)
+        self.assertEqual(migration.stat().st_mode & 0o777, 0o400)
+        self.assertNotIn(migration.read_bytes().split(b":")[2].split(b"@")[0], original)
+        self.assertNotIn((self.data / "config/postgres/password").read_bytes(), original)
+        self.assertTrue((self.data / "config/postgres/init/00-roles.sql").is_file())
         with self.assertRaises(ValueError):
             self.prepare()
         self.assertEqual(secret.read_bytes(), original)

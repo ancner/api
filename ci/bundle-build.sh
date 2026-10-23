@@ -171,6 +171,15 @@ docker run --name "$project-controller" --pull never --log-driver none --read-on
   --entrypoint python "$fixture" /bundle-install-probe.py run
 docker rm "$project-controller" >/dev/null
 # Tooling validation is against source already included in this exact archive.
+export BACKEND_IMAGE="$backend" FRONTEND_IMAGE="$frontend"
+export POSTGRES_IMAGE="api-platform/postgres:$version" REDIS_IMAGE="api-platform/redis:$version"
+export API_HOSTNAME=compose-validation.invalid API_DATA_DIR=/A/stack/api/data COMPOSE_PROJECT_NAME=api
+(
+  set -o pipefail
+  docker compose --profile ops -f deploy/dockge/compose.yaml config --format json |
+    docker run --rm -i --pull never --network none --log-driver none --read-only \
+      --memory 256m --cpus 1 --entrypoint python "$backend" -c "$(cat ci/check_dockge_compose.py)"
+)
 docker run --rm -i --pull never --network none --log-driver none --read-only --tmpfs /tmp \
   --memory 512m --cpus 1 -e IMAGE_DELIVERY_SHELL_SOURCE -e IMAGE_DELIVERY_CI_SOURCE \
   --entrypoint python "$backend" - < ci/test_image_delivery.py

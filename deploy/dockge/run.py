@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 sys.path.insert(0, "/opt/bundle")
 
 
-def load(runtime):
+def load(runtime, *, migration=False):
     values = json.loads(runtime.read_private("/run/bundle/environment.json", (10001,)))
     fixed = dict(runtime.FIXED, API_ENVIRONMENT="production")
     expected = set(fixed) | set(runtime.FLAGS + runtime.AUTH + runtime.KEYS)
@@ -52,6 +52,22 @@ def load(runtime):
         data.key_ring()
     if settings.device_tasks_enabled:
         TaskSettings().key_ring()
+    if migration:
+        url = runtime.read_private("/run/migration/database_url", (10001,)).decode("ascii")
+        parsed = urlsplit(url)
+        runtime.require(
+            url == url.strip()
+            and not any(char in url for char in "\r\n")
+            and parsed.scheme == "postgresql+asyncpg"
+            and parsed.hostname == "postgres"
+            and parsed.username == "api_migrator"
+            and parsed.port == 5432
+            and parsed.path == "/bundle"
+            and parsed.password
+            and not parsed.query
+            and not parsed.fragment
+        )
+        os.environ["API_DATABASE_URL"] = url
     return values
 
 
@@ -79,7 +95,7 @@ def main(args):
         "admin": ["python", "-m", "api_platform.bootstrap.initialize_admin"],
     }
     runtime.require(action in set(commands) | {"ready", "empty", "verify", "https", "snapshot"})
-    values = load(runtime)
+    values = load(runtime, migration=action == "migrate")
     if action in ("ready", "empty", "verify"):
         asyncio.run(runtime.dependencies(empty=action == "empty", verified=action == "verify"))
     elif action == "https":
