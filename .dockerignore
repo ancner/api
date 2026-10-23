@@ -6,5 +6,4 @@
 **/.env.*
 .git
 .cache
-backend
 **/*.log

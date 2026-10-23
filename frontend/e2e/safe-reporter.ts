@@ -25,6 +25,9 @@ export default class SafeReporter implements Reporter {
       (item) => item.type === 'phase',
     )?.description;
     const phase = [
+      'appliance-setup',
+      'appliance-login',
+      'appliance-protocol',
       'task-setup',
       'task-ui-unknown-create',
       'task-multitoken',
@@ -222,7 +225,7 @@ export default class SafeReporter implements Reporter {
     const failure = result.errors[0];
     const raw = `${failure?.message ?? ''} ${failure?.stack ?? ''}`;
     const location =
-      /(?:definition-assistant\.ts|(?:tasks|presence|devices|claims|data|management|security|authority|concurrency|identity|resilience|outages|password-delivery|rate-limit|reauth-expiry|logout-race|response-race|routes|cookie-order)\.spec\.ts):(\d+)/.exec(
+      /(?:definition-assistant\.ts|(?:setup|tasks|presence|devices|claims|data|management|security|authority|concurrency|identity|resilience|outages|password-delivery|rate-limit|reauth-expiry|logout-race|response-race|routes|cookie-order)\.spec\.ts):(\d+)/.exec(
         raw,
       );
     const diagnostic =

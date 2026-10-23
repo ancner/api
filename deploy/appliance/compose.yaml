@@ -1,0 +1,128 @@
+# Source template. image_build provides the same YAML with all three exact image tags filled.
+# Set only the public URL, trusted proxy and one-time setup code, then deploy in Dockge.
+x-app-image: &app-image api-platform/app:RELEASE_TAG
+x-pg-image: &pg-image api-platform/postgres:RELEASE_TAG
+x-redis-image: &redis-image api-platform/redis:RELEASE_TAG
+x-app: &app
+  image: *app-image
+  pull_policy: never
+  platform: linux/amd64
+  user: "10001:10001"
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  mem_limit: 512m
+  cpus: 1.0
+  pids_limit: 256
+  stop_grace_period: 30s
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
+services:
+  prepare:
+    <<: *app
+    user: "0:0"
+    command: [prepare]
+    cap_add: [CHOWN, DAC_OVERRIDE]
+    network_mode: none
+    environment:
+      API_PUBLIC_ORIGIN: https://api.example.com
+      API_TRUSTED_PROXIES: 127.0.0.1/32
+      API_SETUP_CODE: REPLACE_WITH_YOUR_PRIVATE_RANDOM_SETUP_CODE
+      API_FEATURES: data,claims,devices,presence,tasks
+    volumes:
+      - ./data:/data
+    restart: "no"
+    healthcheck: { disable: true }
+  postgres:
+    image: *pg-image
+    pull_policy: never
+    platform: linux/amd64
+    environment:
+      POSTGRES_DB: bundle
+      POSTGRES_USER: api_bootstrap
+      POSTGRES_PASSWORD_FILE: /run/private/password
+    volumes:
+      - ./data/config/postgres:/run/private:ro
+      - ./data/config/postgres/init:/docker-entrypoint-initdb.d:ro
+      - ./data/postgresql:/var/lib/postgresql/data
+    networks: [data]
+    depends_on:
+      prepare: { condition: service_completed_successfully }
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 256
+    stop_grace_period: 60s
+    healthcheck:
+      test: [CMD, pg_isready, -h, "127.0.0.1", -U, api_bootstrap, -d, bundle]
+      interval: 5s
+      timeout: 3s
+      start_period: 30s
+      retries: 30
+    logging: { driver: none }
+  redis:
+    image: *redis-image
+    pull_policy: never
+    platform: linux/amd64
+    user: "999:999"
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    command: [redis-server, /run/private/redis.conf]
+    volumes:
+      - ./data/config/redis:/run/private:ro
+      - ./data/redis:/data
+    networks: [data]
+    depends_on:
+      prepare: { condition: service_completed_successfully }
+    restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 128
+    stop_grace_period: 30s
+    healthcheck:
+      test:
+        [
+          CMD-SHELL,
+          'export REDISCLI_AUTH="$$(cat /run/private/password)"; test "$$(redis-cli --no-auth-warning ping)" = PONG',
+        ]
+      interval: 5s
+      timeout: 3s
+      start_period: 10s
+      retries: 20
+    logging: { driver: none }
+  initialize:
+    <<: *app
+    command: [initialize]
+    volumes:
+      - ./data/config/app:/run/app:ro
+      - ./data/config/migration:/run/migration:ro
+      - ./data/control:/run/control
+    networks: [data]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    restart: "no"
+    healthcheck: { disable: true }
+  app:
+    <<: *app
+    command: [serve]
+    volumes:
+      - ./data/config/app:/run/app:ro
+      - ./data/control:/run/control
+      - ./data/files:/app/files
+    networks: [data, edge]
+    ports: ["127.0.0.1:8080:8000"]
+    depends_on:
+      initialize: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+networks:
+  data: { internal: true }
+  edge: {}

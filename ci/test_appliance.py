@@ -1,0 +1,351 @@
+"""Automatic deployment safety checks; Linux filesystem cases also run inside the image."""
+
+import asyncio
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import asynccontextmanager, nullcontext
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import httpx
+from starlette.responses import JSONResponse
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "deploy"))
+from appliance import configuration as config  # noqa: E402
+from appliance import initialization  # noqa: E402
+from appliance import setup_service as setup  # noqa: E402
+from appliance.storage import atomic, locked, read  # noqa: E402
+from appliance.web import Boundary  # noqa: E402
+
+PUBLIC = {"origin": "https://api.test:8443", "proxies": ["127.0.0.1/32"], "features": []}
+
+
+class ConfigurationTests(unittest.TestCase):
+    def test_strict_origin_proxies_and_feature_dependencies(self):
+        base = dict(API_PUBLIC_ORIGIN=PUBLIC["origin"])
+        self.assertEqual(config.public_settings(base), PUBLIC)
+        for key, bad in (
+            ("API_PUBLIC_ORIGIN", "http://api.test"),
+            ("API_PUBLIC_ORIGIN", "https://user@api.test"),
+            ("API_PUBLIC_ORIGIN", "https://api.test/"),
+            ("API_PUBLIC_ORIGIN", "https://api.test?secret=1"),
+            ("API_TRUSTED_PROXIES", "0.0.0.0/0"),
+            ("API_TRUSTED_PROXIES", "127.0.0.1/24"),
+            ("API_FEATURES", "claims"),
+            ("API_FEATURES", "tasks"),
+            ("API_FEATURES", "data,data"),
+            ("API_FEATURES", "unknown"),
+        ):
+            with self.subTest(key=key, bad=bad), self.assertRaises(ValueError):
+                config.public_settings(dict(base, **{key: bad}))
+
+    def test_generated_instances_have_distinct_material_and_no_plain_setup_code(self):
+        code = "test-only-" + "0123456789abcdefghijklmnopqrstuv"
+        first = config.material(PUBLIC, config.setup_digest(code))
+        second = config.material(PUBLIC, config.setup_digest(code))
+        self.assertNotIn(code, json.dumps(first))
+        self.assertNotEqual(first["installation_id"], second["installation_id"])
+        for key in first["files"]:
+            if key.endswith(("password", "environment.json", "database_url")):
+                self.assertNotEqual(first["files"][key], second["files"][key])
+        values = json.loads(first["files"]["config/app/environment.json"])
+        config.validate_environment(values)
+        self.assertEqual(values["API_ENVIRONMENT"], "production")
+        self.assertEqual(values["API_DATA_ENABLED"], "false")
+        self.assertNotIn("api_migrator", values["API_DATABASE_URL"])
+        self.assertNotIn("api_bootstrap", values["API_DATABASE_URL"])
+        for bad in ("short", "a" * 64, "REPLACE_WITH_PRIVATE_RANDOM_SETUP_CODE"):
+            with self.assertRaises(ValueError):
+                config.setup_digest(bad)
+
+
+class BoundaryTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        async def echo(scope, receive, send):
+            await JSONResponse({"scheme": scope["scheme"], "client": scope["client"][0]})(
+                scope, receive, send
+            )
+
+        self.client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=Boundary(echo, PUBLIC), client=("127.0.0.1", 100)),
+            base_url=PUBLIC["origin"],
+            headers={"X-Forwarded-Proto": "https"},
+        )
+
+    async def asyncTearDown(self):
+        await self.client.aclose()
+
+    async def test_forwarded_scheme_and_rightmost_untrusted_client(self):
+        response = await self.client.get(
+            "/api/v1/me", headers={"X-Forwarded-For": "1.2.3.4, 10.1.2.3"}
+        )
+        self.assertEqual(response.json(), {"scheme": "https", "client": "10.1.2.3"})
+
+    async def test_spoofed_host_origin_proto_and_duplicate_headers_are_denied(self):
+        for headers in (
+            {"Host": "evil.test"},
+            {"Origin": "https://evil.test"},
+            {"X-Forwarded-Proto": "http"},
+            [("Origin", PUBLIC["origin"]), ("Origin", PUBLIC["origin"])],
+            [("X-Forwarded-For", "1.2.3.4"), ("X-Forwarded-For", "2.3.4.5")],
+        ):
+            response = await self.client.get("/api/v1/me", headers=headers)
+            self.assertEqual(response.status_code, 403)
+            self.assertEqual(response.headers["cache-control"], "no-store")
+
+    async def test_streamed_request_limits_apply_before_routing(self):
+        for path, limit, code in (
+            ("/api/v1/setup/administrator", 16384, "REQUEST_TOO_LARGE"),
+            ("/api/v1/devices", 16384, "REQUEST_TOO_LARGE"),
+            ("/api/v1/data-records", 65536, "PAYLOAD_TOO_LARGE"),
+            ("/api/v1/auth/login", 1048576, "REQUEST_TOO_LARGE"),
+        ):
+
+            async def chunks(size=limit):
+                yield b"x" * size
+                yield b"x"
+
+            response = await self.client.post(path, content=chunks())
+            self.assertEqual(response.status_code, 413)
+            self.assertEqual(response.json()["data"]["error_code"], code)
+
+
+class SetupTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.state = {"phase": "SETUP_PENDING", "consumed": False}
+        self.initialized = False
+        self.code = "test-only-0123456789abcdefghijklmnopqrstuv"
+        public = dict(
+            installation_id="test-only", setup_hash=hashlib.sha256(self.code.encode()).hexdigest()
+        )
+
+        def private_read(path, owner):
+            return json.dumps(public if str(path).endswith("public.json") else self.state).encode()
+
+        def state_write(path, value):
+            self.state = value
+
+        self.patches = [
+            patch.object(setup, "read", private_read),
+            patch.object(setup, "atomic", state_write),
+        ]
+        for context in self.patches:
+            context.start()
+        self.directory = tempfile.TemporaryDirectory()
+        self.service = setup.SetupService(
+            SimpleNamespace(
+                redis=SimpleNamespace(eval=AsyncMock(return_value=1)),
+                bootstrap_work=object(),
+                identity=SimpleNamespace(passwords=object()),
+            ),
+            Path(self.directory.name),
+        )
+
+        async def initialized():
+            return self.initialized
+
+        self.service.database_initialized = initialized
+
+    async def asyncTearDown(self):
+        for context in reversed(self.patches):
+            context.stop()
+        self.directory.cleanup()
+
+    @unittest.skipUnless(os.name == "posix", "Linux flock required; CI executes this case")
+    async def test_lost_commit_is_reconciled_without_repeating_administrator_creation(self):
+        async def commit_then_disconnect(*args, **kwargs):
+            self.initialized = True
+            raise ConnectionError("synthetic unknown commit")
+
+        with patch.object(
+            setup, "initialize_administrator", AsyncMock(side_effect=commit_then_disconnect)
+        ) as create:
+            with self.assertRaises(ConnectionError):
+                await self.service.create(self.code, "admin", "Admin", "test-only-password")
+            self.assertEqual(self.state["phase"], "CREATING_ADMIN")
+            self.assertEqual(await self.service.status(), "complete")
+            with self.assertRaises(setup.SetupFailure) as error:
+                await self.service.create(self.code, "admin", "Admin", "test-only-password")
+            self.assertEqual(error.exception.status, 409)
+            self.assertEqual(create.await_count, 1)
+
+    @unittest.skipUnless(os.name == "posix", "Linux flock required; CI executes this case")
+    async def test_parallel_setup_cannot_enter_second_creation_and_wrong_code_is_throttled(self):
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def wait(*args, **kwargs):
+            started.set()
+            await release.wait()
+            self.initialized = True
+
+        with patch.object(setup, "initialize_administrator", AsyncMock(side_effect=wait)) as create:
+            task = asyncio.create_task(
+                self.service.create(self.code, "admin", "Admin", "test-only-password")
+            )
+            await started.wait()
+            self.assertEqual(await self.service.status(), "initializing")
+            with self.assertRaises(setup.SetupFailure) as error:
+                await self.service.create(self.code, "admin", "Admin", "test-only-password")
+            self.assertEqual(error.exception.code, "SETUP_IN_PROGRESS")
+            release.set()
+            await task
+            self.assertEqual(create.await_count, 1)
+        self.initialized = False
+        self.state = {"phase": "SETUP_PENDING", "consumed": False}
+        with self.assertRaises(setup.SetupFailure) as error:
+            await self.service.create("wrong-code", "admin", "Admin", "test-only-password")
+        self.assertEqual(error.exception.status, 403)
+        self.service.resources.redis.eval.return_value = 6
+        with self.assertRaises(setup.SetupFailure) as error:
+            await self.service.create(self.code, "admin", "Admin", "test-only-password")
+        self.assertEqual(error.exception.status, 429)
+
+
+class InitializationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unknown_admin_commit_reconciles_without_migration_or_key_writes(self):
+        state = {"phase": "CREATING_ADMIN", "consumed": False}
+        writes = []
+
+        @asynccontextmanager
+        async def resources(settings):
+            yield object()
+
+        with (
+            patch.object(initialization, "load", return_value=({}, {})),
+            patch.object(initialization, "locked", side_effect=lambda *args: nullcontext()),
+            patch.object(initialization, "read", return_value=json.dumps(state).encode()),
+            patch.object(
+                initialization, "atomic", side_effect=lambda path, value: writes.append(value)
+            ),
+            patch.object(initialization, "schema_state", AsyncMock(return_value=("0006", True))),
+            patch.object(initialization, "Settings", return_value=object()),
+            patch("api_platform.bootstrap.auth_resources.open_app_resources", resources),
+            patch("api_platform.bootstrap.register_data_keys.register", AsyncMock()) as data,
+            patch("api_platform.bootstrap.register_task_keys.register", AsyncMock()) as tasks,
+            patch.object(initialization.subprocess, "run") as migrate,
+        ):
+            await initialization.initialize(Path("unused"))
+            self.assertEqual(writes, [{"phase": "READY", "consumed": True}])
+            data.assert_not_called()
+            tasks.assert_not_called()
+            migrate.assert_not_called()
+
+    async def test_ready_marker_cannot_reinitialize_a_cleared_database(self):
+        state = {"phase": "READY", "consumed": True}
+        with (
+            patch.object(initialization, "load", return_value=({}, {})),
+            patch.object(initialization, "locked", side_effect=lambda *args: nullcontext()),
+            patch.object(initialization, "read", return_value=json.dumps(state).encode()),
+            patch.object(initialization, "schema_state", AsyncMock(return_value=(None, False))),
+            patch.object(initialization.subprocess, "run") as migrate,
+        ):
+            with self.assertRaises(ValueError):
+                await initialization.initialize(Path("unused"))
+            migrate.assert_not_called()
+
+
+@unittest.skipUnless(
+    os.name == "posix" and os.geteuid() == 0, "Linux root prepare only; disposable CI"
+)
+class PrivateFilesystemTests(unittest.TestCase):
+    def test_interrupted_file_population_resumes_with_the_exact_original_material(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(
+                os.environ,
+                {
+                    "API_PUBLIC_ORIGIN": PUBLIC["origin"],
+                    "API_SETUP_CODE": "test-only-0123456789abcdefghijklmnopqrstuv",
+                },
+                clear=True,
+            ),
+        ):
+            root = Path(tmp)
+            original = config.control.write_new
+            counter = 0
+
+            def interrupted(*args):
+                nonlocal counter
+                counter += 1
+                if counter == 3:
+                    raise OSError("synthetic process interruption before file creation")
+                return original(*args)
+
+            with patch.object(config.control, "write_new", interrupted), self.assertRaises(OSError):
+                config.prepare(root)
+            snapshot = read(root / "config/bootstrap.json", 0)
+            config.prepare(root)
+            self.assertEqual(read(root / "config/bootstrap.json", 0), snapshot)
+            generated = json.loads(snapshot)
+            for path, value in generated["files"].items():
+                self.assertEqual(read(root / path), value.encode())
+
+    def test_restart_preserves_material_and_rejects_links_or_corrupted_secrets(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(
+                os.environ,
+                {
+                    "API_PUBLIC_ORIGIN": PUBLIC["origin"],
+                    "API_SETUP_CODE": "test-only-0123456789abcdefghijklmnopqrstuv",
+                },
+                clear=True,
+            ),
+        ):
+            root = Path(tmp)
+            config.prepare(root)
+            snapshot = read(root / "config/bootstrap.json", 0)
+            config.prepare(root)
+            self.assertEqual(read(root / "config/bootstrap.json", 0), snapshot)
+            secret = root / "config/app/environment.json"
+            os.chown(secret, 0, 0)
+            os.chmod(secret, 0o600)
+            secret.write_text("{}")
+            with self.assertRaises(ValueError):
+                config.prepare(root)
+
+    def test_nonempty_unowned_target_and_symlink_are_refused(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(
+                os.environ,
+                {
+                    "API_PUBLIC_ORIGIN": PUBLIC["origin"],
+                    "API_SETUP_CODE": "test-only-0123456789abcdefghijklmnopqrstuv",
+                },
+                clear=True,
+            ),
+        ):
+            root = Path(tmp)
+            (root / "postgresql").mkdir()
+            (root / "postgresql/PG_VERSION").write_text("17")
+            with self.assertRaises(ValueError):
+                config.prepare(root)
+            (root / "postgresql/PG_VERSION").unlink()
+            (root / "postgresql").rmdir()
+            (root / "postgresql").symlink_to(root / "config", target_is_directory=True)
+            with self.assertRaises(ValueError):
+                config.prepare(root)
+
+    def test_private_files_reject_hardlinks_and_lock_competition(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            atomic(root / "private", {"test": True}, 0)
+            os.link(root / "private", root / "linked")
+            with self.assertRaises(ValueError):
+                read(root / "private", 0)
+            with locked(root), self.assertRaises(BlockingIOError), locked(root):
+                pass
+            os.mkfifo(root / "pipe", 0o600)
+            with self.assertRaises(ValueError):
+                read(root / "pipe", 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

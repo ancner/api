@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router';
 import { App } from './app/app';
 import { createApplicationSession } from './app/session';
 import './styles.css';
+import { DeploymentGate } from './features/setup/deployment-gate';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing application root');
@@ -13,7 +14,9 @@ const application = createApplicationSession();
 createRoot(root).render(
   <StrictMode>
     <BrowserRouter>
-      <App application={application} />
+      <DeploymentGate>
+        <App application={application} />
+      </DeploymentGate>
     </BrowserRouter>
   </StrictMode>,
 );

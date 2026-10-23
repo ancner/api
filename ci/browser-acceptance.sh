@@ -130,6 +130,10 @@ if [ "$BROWSER_SUITE" = data ]; then
   done
   compose run --rm --no-deps --name "$browser_name" -e BROWSER_SUITE=tasks browser
   compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /task-browser-fixture.py verify
+  # Original assertions have all completed. Free their runtime resources before
+  # validating the separately approved image-only deployment with the same CA/browser.
+  compose stop --timeout 30 backend frontend entry postgres redis
+  sh ci/appliance-acceptance.sh
 else
   echo 'B01/B02/B05/B07/B08/B10/B11/B13 batch: trusted HTTPS security cross-site unknown-write and cross-tab persistence passed.'
 fi
