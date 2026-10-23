@@ -49,6 +49,7 @@ image_build:
   script:
     - sh ci/container-probe.sh
     - sh ci/bundle-build.sh
+    - sh ci/appliance-build.sh
   artifacts:
     name: "images-$CI_COMMIT_SHA-p$CI_PIPELINE_ID-j$CI_JOB_ID"
     access: maintainer
@@ -58,6 +59,7 @@ image_build:
       - .cache/image-delivery-$CI_JOB_ID/output/manifest.json
       - .cache/image-delivery-$CI_JOB_ID/output/README.md
       - .cache/image-delivery-$CI_JOB_ID/output/SHA256SUMS
+      - .cache/image-delivery-$CI_JOB_ID/output/compose.yaml
       - .cache/image-delivery-$CI_JOB_ID/output/*.tar.gz
 
 container_capability:
@@ -159,10 +161,11 @@ backend_check:
     - export TEST_REDIS_URL="redis://test-redis:6379/15"
     - cd backend
     - uv sync --locked
-    - uv run --locked ruff check ../deploy/appliance ../ci/test_appliance.py ../ci/appliance-fixture.py ../ci/appliance-checkpoints.py
-    - uv run --locked ruff format --check ../deploy/appliance ../ci/test_appliance.py ../ci/appliance-fixture.py ../ci/appliance-checkpoints.py
+    - uv run --locked ruff check ../deploy/appliance ../ci/test_appliance.py ../ci/appliance-fixture.py ../ci/appliance-checkpoints.py ../ci/appliance-package.py ../ci/test_appliance_package.py ../ci/test_image_delivery.py
+    - uv run --locked ruff format --check ../deploy/appliance ../ci/test_appliance.py ../ci/appliance-fixture.py ../ci/appliance-checkpoints.py ../ci/appliance-package.py ../ci/test_appliance_package.py ../ci/test_image_delivery.py
     - MYPYPATH=src uv run --locked mypy --platform linux --follow-imports=silent --ignore-missing-imports ../deploy/appliance
     - uv run --locked python -m unittest discover -s ../ci -p test_appliance.py
+    - uv run --locked python -m unittest discover -s ../ci -p test_appliance_package.py
     - uv run --locked python ../ci/machine_contract.py
     - uv run --locked ruff check ../ci/machine_contract.py ../ci/test_machine_contract.py
     - uv run --locked ruff format --check ../ci/machine_contract.py ../ci/test_machine_contract.py

@@ -18,7 +18,7 @@ from appliance.storage import atomic, require
 DIRECTORY = Path("/credentials")
 
 
-def configuration():
+def configuration(production=False):
     value = json.load(sys.stdin)
     expected = {
         "prepare": {"/data": ""},
@@ -42,13 +42,43 @@ def configuration():
     services = value["services"]
     require(set(services) == set(expected))
     base = services["prepare"]["volumes"][0]["source"]
-    require(base.startswith("/") and base.endswith("/_data"))
+    require(base.startswith("/"))
+    require(base.endswith("/data") if production else base.endswith(("/_data", "/_data/data")))
     for service, targets in expected.items():
         mounts = services[service]["volumes"]
         require(len(mounts) == len(targets))
         for mount in mounts:
             require(mount["type"] == "bind" and mount["target"] in targets)
             require(mount["source"] == base + targets[mount["target"]])
+            require(
+                bool(mount.get("read_only", False))
+                == (
+                    mount["target"]
+                    in {"/run/app", "/run/migration", "/run/private", "/docker-entrypoint-initdb.d"}
+                )
+            )
+        require(not services[service].get("privileged", False))
+        if service != "app" or not production:
+            require(not services[service].get("ports"))
+    for service in ("prepare", "initialize", "app"):
+        definition = services[service]
+        require(definition["image"] == services["app"]["image"])
+        require(definition["pull_policy"] == "never" and definition["read_only"] is True)
+        require(definition["user"] == ("0:0" if service == "prepare" else "10001:10001"))
+        require(set(definition["cap_drop"]) == {"ALL"})
+        require(
+            set(definition.get("cap_add", []))
+            == ({"CHOWN", "DAC_OVERRIDE"} if service == "prepare" else set())
+        )
+    require(services["prepare"]["network_mode"] == "none")
+    for service in ("postgres", "redis", "initialize"):
+        require(set(services[service]["networks"]) == {"data"})
+    require(set(services["app"]["networks"]) == {"data", "edge"})
+    if production:
+        ports = services["app"]["ports"]
+        require(len(ports) == 1)
+        require(ports[0]["host_ip"] == "127.0.0.1" and ports[0]["target"] == 8000)
+        require(str(ports[0]["published"]) == "8080")
     print("Appliance resolved bind sources and exact container targets passed.")
 
 
@@ -70,7 +100,66 @@ def seed():
     )
 
 
-def protocol(restart, pending=False):
+def tls():
+    from datetime import UTC, datetime, timedelta
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    require(os.environ.get("CI") == "true" and os.environ.get("CI_PROJECT_ID") == "4")
+    require(not Path("/tls/server.key").exists())
+    ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    now = datetime.now(UTC)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Disposable appliance CI CA")])
+    ca = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(ca_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=5))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+        .sign(ca_key, hashes.SHA256())
+    )
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "api.test")]))
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=5))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("api.test")]), critical=False)
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .sign(ca_key, hashes.SHA256())
+    )
+    pem = serialization.Encoding.PEM
+    for path, content, owner, mode in (
+        ("/tls/server.crt", cert.public_bytes(pem), 101, 0o444),
+        (
+            "/tls/server.key",
+            key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()),
+            101,
+            0o400,
+        ),
+        ("/ca/browser-job.crt", ca.public_bytes(pem), 1000, 0o444),
+    ):
+        target = Path(path)
+        require(not target.exists())
+        target.write_bytes(content)
+        target.chmod(mode)
+        os.chown(target, owner, owner)
+    for directory, owner in (("/tls", 101), ("/ca", 1000)):
+        os.chmod(directory, 0o700)
+        os.chown(directory, owner, owner)
+    print("Appliance disposable trusted HTTPS material prepared outside release images.")
+
+
+def protocol(restart, pending=False, setup=False):
     credentials = json.loads((DIRECTORY / "appliance.json").read_bytes())
     context = ssl.create_default_context(cafile="/ca/browser-job.crt")
     client = urllib.request.build_opener(
@@ -115,6 +204,15 @@ def protocol(restart, pending=False):
         request("/me", expected=503)
         print("Appliance HTTPS pending setup and closed business entry passed.")
         return
+    if setup:
+        require(request("/setup/status")["state"] == "pending")
+        request("/me", expected=503)
+        require(
+            request("/setup/administrator", "POST", dict(credentials, display_name="Appliance CI"))[
+                "state"
+            ]
+            == "complete"
+        )
     require(request("/setup/status")["state"] == "complete")
     request(
         "/setup/administrator",
@@ -235,10 +333,12 @@ if __name__ == "__main__":
         action = sys.argv[1]
         if action == "seed":
             seed()
-        elif action == "config":
-            configuration()
-        elif action in {"verify", "restart", "pending"}:
-            protocol(action == "restart", action == "pending")
+        elif action == "tls":
+            tls()
+        elif action in {"config", "config-production"}:
+            configuration(action == "config-production")
+        elif action in {"verify", "restart", "pending", "first"}:
+            protocol(action == "restart", action == "pending", action == "first")
         elif action == "sql":
             asyncio.run(sql())
         else:

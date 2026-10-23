@@ -2,103 +2,46 @@
 
 ## Dockge 正式部署
 
-正式配置为 [deploy/dockge/compose.yaml](deploy/dockge/compose.yaml)，使用 `production` 环境、已构建的四镜像离线包、HTTPS 和独立持久化目录。目标主机为已有 Docker Engine / Compose v2 的 Linux/amd64；本节提供上线操作方式，不表示已经在你的主机执行或通过生产容量验收。
+新部署使用三镜像离线包：**应用（React + FastAPI）、PostgreSQL 17.11、Redis 7.4.7**。目标是已有 Docker/Compose v2 的 Linux/amd64。项目只提供内部 HTTP，使用你已有的外部 HTTPS 代理；产品没有内置 Nginx。
 
-全新部署采用三类数据库账户：`api_bootstrap` 仅负责 PostgreSQL 集群管理，`api_migrator` 仅供显式迁移，日常应用使用受限 `bundle` 账户。账户分离已按批准的 [ADR-035](docs/dockge-db-roles-plan.md)实现并通过隔离验收，真实权限与完整回归结果见[状态中心](PROJECT_STATUS.md)；实际主机的上线验收仍需完成。
+AUTO-01A已完整验收，AUTO-01B三镜像交付正在验收；可下载版本及实际证据见[项目状态](PROJECT_STATUS.md)。不要把旧四镜像安装包当作本节的直载包。
 
-按你提供的路径配置，**栈目录是 `/A/stacks/api`，数据目录是 `/A/stack/api/data`**，`stacks` 与 `stack` 的区别是有意保留的。PostgreSQL、Redis、密钥和证书均在后者；不是 Docker 默认匿名卷。Dockge 继续使用你现有的配置，不需要给 API 容器挂载 Docker socket，也不用增加 Dockge 对秘密目录的挂载。
+### 1. 下载附件并加载镜像
 
-### 1. 放置部署文件和离线镜像
-
-以下复制命令在已下载的本项目仓库根目录执行，仅适用于全新部署。旧库迁移先读[备份与更新说明](deploy/dockge/README.md)，不要重新生成密钥。
+在 GitLab 成功流水线的 `image_build` 任务下载附件，得到同一版本的镜像包、`compose.yaml`、`manifest.json`、`SHA256SUMS`、`README.md`。上传服务器后，按**附件 README 中已填好精确文件名的命令**校验并加载镜像：
 
 ```sh
-set -eu
-test ! -e /A/stacks/api/compose.yaml
-install -d -m 755 /A/stacks/api/dockge /A/stacks/api/release
-install -d -m 700 /A/stack/api/data /A/stack/api/data/tls
-cp deploy/dockge/compose.yaml /A/stacks/api/compose.yaml
-cp deploy/dockge/prepare.py deploy/dockge/run.py /A/stacks/api/dockge/
-chmod 644 /A/stacks/api/dockge/*.py
-```
-
-从[项目状态中心](PROJECT_STATUS.md)选择已验收的 `image_build` 附件，下载并核对附件中的外层 `SHA256SUMS`；将其中 `api-bundle-…-linux-amd64.tar.gz` 解压到 `/A/stacks/api/release`。目录内应直接有 `images.tar`、`release.env`、`release.json`、`runtime.py`、`control.py`、`nginx.conf`、`mime.types`，不能多嵌套一级目录。外层部署包不是 `docker load` 的输入，实际导入的是解压后的 `images.tar`：
-
-```sh
-set -eu
-cd /A/stacks/api/release
 sha256sum -c SHA256SUMS
-docker load -i images.tar
-test ! -e /A/stacks/api/.env
-cp release.env /A/stacks/api/.env
+docker load -i api-images-版本号-linux-amd64.tar.gz
 ```
 
-回到仓库根目录，将公开地址设置追加进去：
+上面的“版本号”须换成下载文件的完整版本，附件中的命令无需手抄版本。镜像压缩包可直接 `docker load`，不用先解压、不用服务器拉取镜像，也不用复制源码、初始化脚本或安装 Python/Node。
 
-```sh
-cat deploy/dockge/.env.example >> /A/stacks/api/.env
-chmod 600 /A/stacks/api/.env
-```
+### 2. 在 Dockge 编辑 YAML
 
-编辑 `/A/stacks/api/.env`：四个 `*_IMAGE` 保持同一包提供的精确版本；设置 `API_HOSTNAME` 为实际证书域名，`API_BIND_ADDRESS` 为主机提供访问的实际 IP，`API_HTTPS_PORT` 默认 `443`。绑定默认 `127.0.0.1` 时只可在本机访问，不能误当外网已经开放。若改端口，后续使用对应的 `https://域名:端口`。`.env` 只存这些公开参数，**不要把密码、Token 或私钥填进 Dockge 的环境变量编辑器**。
+建立名为 `api` 的栈，粘贴**同一附件的 compose.yaml**。附件已填写三个精确镜像版本；根目录[deploy/dockge/compose.yaml](deploy/dockge/compose.yaml)是它的源模板，含 `RELEASE_TAG` 占位符，不要原样部署模板标签。只需填写：
 
-`API_FEATURES` 默认空，保持所有可选功能关闭。如本次部署明确启用已完成的数据、领取、设备、心跳与任务，首次准备前设置 `API_FEATURES=data,claims,devices,presence,tasks`；领取依赖数据，心跳/任务依赖设备。不要在初始化后只修改这一公开字段期待自动换键或开启功能。
+| 字段 | 填写内容 |
+| --- | --- |
+| API_PUBLIC_ORIGIN | 真实公开HTTPS地址，如https://api.example.com，无末尾斜线；标准443不额外写端口 |
+| API_TRUSTED_PROXIES | 实际连接应用的代理IP/CIDR，逗号分隔；不能填浏览器IP或0.0.0.0/0 |
+| API_SETUP_CODE | 密码管理器生成的独立随机设置码，至少32字符；用于首次管理员设置，不是日常密码 |
 
-### 2. 配置证书并一次性生成秘密
+默认内部入口为 `127.0.0.1:8080`，外部代理转发整个站点并保留Host、HTTPS协议和真实来源。代理是另一个容器时，将它接入本栈edge网络，使用独立别名 `api-app:8000`；网络及可信来源说明见[自动部署运维](deploy/appliance/README.md#外部https代理)。PG/Redis不发布端口。
 
-将实际证书完整链放到 `/A/stack/api/data/tls/server.crt`，未加密 PEM 私钥放到同目录 `server.key`，私钥权限先设为 `600`。证书 SAN 必须明确包含 `API_HOSTNAME`；使用私有 CA 时再放入 `ca.crt`。不会自动签发证书或关闭 TLS 校验。
+你的Dockge栈目录是 `/A/stacks/api`，新布局的数据目录是 **`/A/stacks/api/data`**。根目录由Dockge/Docker建立，程序自动准备全部子目录与权限，不要求手工chmod/chown。旧 `/A/stack/api/data` 不会自动读取或搬迁；旧实例不能直接套用新布局。
 
-在**宿主机终端**执行以下一次性准备；此时不在 Dockge 中点击启动。脚本使用包内后端已有 Python/密码库，离线创建独立密码及历史密钥，并设置服务 UID/文件权限。它拒绝已存在配置和非空数据库目录，不运行迁移、不创建管理员。
+完整模板显式开启已完成的数据、领取、设备、心跳及任务能力。首次部署可按依赖删减功能；已有实例的域名、代理或功能变更需受控处理，不能删除密钥重新初始化。
 
-```sh
-set -eu
-cd /A/stacks/api
-backend_image=$(sed -n 's/^BACKEND_IMAGE=//p' .env)
-test -n "$backend_image"
-docker run --rm --pull never --network none --read-only --tmpfs /tmp \
-  --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE \
-  --security-opt no-new-privileges --memory 512m --cpus 1 \
-  --mount type=bind,source=/A/stacks/api,target=/stack,readonly \
-  --mount type=bind,source=/A/stack/api/data,target=/data \
-  --entrypoint python "$backend_image" /stack/dockge/prepare.py
-docker compose config --quiet
-```
+### 3. 点击部署并设置管理员
 
-真实数据库口令、Redis ACL、JWT/CSRF 和数据/任务密钥写入 `/A/stack/api/data/config`，不会写进镜像、公开 `.env` 或终端。准备中断时保留现场，不能删除配置后盲目重试；[详细目录及恢复限制](deploy/dockge/README.md)适用于本配置。
+程序依次自动准备目录/权限/秘密，启动PG/Redis，完成首次数据库迁移及历史密钥绑定，再启动管理页面。Dockge中 `prepare`、`initialize` 显示 **Exited(0)** 正常；`app`、`postgres`、`redis` 应健康运行。
 
-### 3. 显式初始化数据库与管理员
+打开真实公开HTTPS地址，输入一次性设置码并建立超级管理员，再正常登录。**没有默认账号密码，无需手动建表、执行迁移或绑定密钥。** 同版本同目录重建保留原账号、密钥和永久领取归属；首次设置成功后可从YAML移除设置码，它不能用来重置管理员。
 
-仍在宿主机 `/A/stacks/api` 中，按顺序执行；任一步失败就停下核对，不继续后续步骤：
+不要点击拉取来更新离线栈，不要删除config/control或数据库目录解决启动失败。异常核对、外部代理和持久目录说明见[运维指南](deploy/appliance/README.md)。`data/backups`与`data/restore/incoming`已准备，**后台全量备份/恢复仍在独立方案设计中，当前不能通过页面使用**。
 
-```sh
-set -eu
-docker compose up -d --wait --wait-timeout 180 postgres redis
-docker compose run --rm --no-deps ops empty
-docker compose run --rm --no-deps ops migrate
-features=$(sed -n 's/^API_FEATURES=//p' .env)
-case ",$features," in *,data,*) docker compose run --rm --no-deps ops bind-data ;; esac
-case ",$features," in *,tasks,*) docker compose run --rm --no-deps ops bind-task ;; esac
-docker compose run --rm --no-deps ops admin
-docker compose run --rm --no-deps ops verify
-```
-
-首次空 PostgreSQL 目录会创建管理、迁移和应用账户，并设置默认对象权限。`ops migrate` 使用独立迁移凭据；`admin`、`bind-*`、`verify` 及后端使用普通应用账户，后端与自动 `verify` 不挂载管理或迁移凭据。已有数据库不会自动调整账户，不得删除数据目录来套用新配置。
-
-`admin` 必须在交互终端输入管理员名称和隐藏密码，不提供默认账号密码，不把密码写入命令参数。上述迁移、绑定和建号都只由操作者显式执行；日常 Dockge 启动和重启不会再次运行。
-
-### 4. 在 Dockge 中接管与启动
-
-在 Dockge 中扫描磁盘上的栈，打开 `/A/stacks/api` 对应的 `api`，保留本文件内容并点击部署/启动。也可在宿主机该目录执行 `docker compose up -d`，Dockge 会管理同一项目。配置会先等待 PostgreSQL/Redis 健康，再由只读 `verify` 检查迁移头、初始化和历史密钥绑定，成功后才启动后端和 HTTPS 前端；`verify` 正常退出码为 `0`，它不是常驻服务。
-
-```sh
-cd /A/stacks/api
-docker compose ps -a
-docker compose run --rm --no-deps ops https
-```
-
-最后一项验证真实证书信任、Host、HTTPS Origin 和认证上下文；再在浏览器打开实际 HTTPS 地址并检查登录与已启用流程。仅看到容器运行或页面 `200` 不代表上线验收完成。数据库、Redis、后端均不映射宿主端口，API 项目只发布 HTTPS 入口。
-
-日常使用 Dockge 启停即可；**不要点击自动拉取镜像来更新这个离线栈**。更新需要新验收包、停写备份、镜像导入、兼容迁移审查及显式版本切换。请阅读[运维、日志、备份与恢复](deploy/dockge/README.md)。
+历史四镜像/显式初始化流程保留在[旧手动部署](deploy/dockge/manual-deployment.md)，不与新自动布局混用。本节配置及隔离验收不能替代实际主机、人工试用或生产容量验收。
 
 ---
 

@@ -52,7 +52,7 @@ export AUTO_SETUP_CODE
 sed -e "s|api-platform/app:RELEASE_TAG|$app_image|g" \
   -e 's|api-platform/postgres:RELEASE_TAG|postgres:17.11-bookworm|g' \
   -e 's|api-platform/redis:RELEASE_TAG|redis:7.4.7-alpine|g' \
-  -e "s|\./data|$data_path|g" deploy/appliance/compose.yaml > "$work/compose.yaml"
+  -e "s|\./data|$data_path|g" deploy/dockge/compose.yaml > "$work/compose.yaml"
 cat > "$work/ci.yaml" <<'YAML'
 services:
   prepare:

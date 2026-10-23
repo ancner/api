@@ -176,7 +176,7 @@ export POSTGRES_IMAGE="api-platform/postgres:$version" REDIS_IMAGE="api-platform
 export API_HOSTNAME=compose-validation.invalid API_DATA_DIR=/A/stack/api/data COMPOSE_PROJECT_NAME=api
 (
   set -o pipefail
-  docker compose --profile ops -f deploy/dockge/compose.yaml config --format json |
+  docker compose --profile ops -f deploy/dockge/manual-compose.yaml config --format json |
     docker run --rm -i --pull never --network none --log-driver none --read-only \
       --memory 256m --cpus 1 --entrypoint python "$backend" -c "$(cat ci/check_dockge_compose.py)"
 )

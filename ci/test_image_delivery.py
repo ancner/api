@@ -87,13 +87,18 @@ def scan_bytes(stream, needles):
 
 
 def scan_archive(source, env, expected_images=2):
-    require(expected_images in (2, 4))
-    values = [
-        env.get("API_AUTH_JWT_PRIVATE_KEY", ""),
-        env.get("API_AUTH_CSRF_KEY", ""),
-        env.get("CI_JOB_TOKEN", ""),
-    ]
+    require(expected_images in (2, 3, 4))
+    fields = (
+        ("APPLIANCE_SETUP_CODE", "APPLIANCE_ADMIN_PASSWORD")
+        if expected_images == 3
+        else ("API_AUTH_JWT_PRIVATE_KEY", "API_AUTH_CSRF_KEY")
+    )
+    values = [env.get(key, "") for key in (*fields, "CI_JOB_TOKEN")]
     require(all(len(value) >= 20 for value in values))
+    if expected_images == 3:
+        values.extend(
+            env[key] for key in ("API_AUTH_JWT_PRIVATE_KEY", "API_AUTH_CSRF_KEY") if env.get(key)
+        )
     needles = [
         raw for value in values for raw in (value.encode(), json.dumps(value)[1:-1].encode())
     ]

@@ -57,10 +57,10 @@ class FixtureProtocolTests(unittest.TestCase):
         records = 0
         cookie_calls = []
         bearer_calls = []
-        pending = False
+        pending = True
 
         def open_request(request, timeout):
-            nonlocal payload, request_id, records
+            nonlocal payload, request_id, records, pending
             url = urlsplit(request.full_url)
             path = url.path.removeprefix("/api/v1")
             value = json.loads(request.data) if request.data else None
@@ -77,7 +77,13 @@ class FixtureProtocolTests(unittest.TestCase):
             elif path == "/me":
                 status = 503
             elif path == "/setup/administrator":
-                status = 409
+                if pending:
+                    self.assertEqual(value["display_name"], "Appliance CI")
+                    self.assertIsNone(request.get_header("Authorization"))
+                    pending = False
+                    data = {"state": "complete"}
+                else:
+                    status = 409
             elif path == "/auth/context":
                 data = {"csrf_token": "synthetic-csrf"}
             elif path == "/auth/login":
@@ -131,7 +137,7 @@ class FixtureProtocolTests(unittest.TestCase):
                     }
                 )
             )
-            fixture.protocol(False)
+            fixture.protocol(False, setup=True)
             fixture.protocol(True)
             pending = True
             fixture.protocol(False, True)

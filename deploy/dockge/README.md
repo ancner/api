@@ -1,6 +1,6 @@
-# Dockge 运维约定
+# 历史四镜像 Dockge 运维约定
 
-部署步骤位于[根 README 顶部](../../README.md#dockge-正式部署)。本目录是正式 `production` 配置，复用已交付应用、离线镜像和现有显式迁移/密钥绑定/隐藏密码管理员流程，不启动测试夹具或合成账号。
+本文件仅对应[manual-compose.yaml](manual-compose.yaml)和[历史手动步骤](manual-deployment.md)。新部署使用[根README](../../README.md)与[自动运维](../appliance/README.md)，不能混用两种布局。以下为已签收旧版 `production` 配置，复用已交付应用、离线镜像和现有显式迁移/密钥绑定/隐藏密码管理员流程，不启动测试夹具或合成账号。
 
 ## 路径与权限
 
