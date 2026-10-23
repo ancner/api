@@ -223,6 +223,9 @@ export default class SafeReporter implements Reporter {
       ? stage
       : 'unclassified';
     const failure = result.errors[0];
+    const applianceStatus = test.annotations.find(
+      (item) => item.type === 'appliance-http-status',
+    )?.description;
     const raw = `${failure?.message ?? ''} ${failure?.stack ?? ''}`;
     const location =
       /(?:definition-assistant\.ts|(?:setup|tasks|presence|devices|claims|data|management|security|authority|concurrency|identity|resilience|outages|password-delivery|rate-limit|reauth-expiry|logout-race|response-race|routes|cookie-order)\.spec\.ts):(\d+)/.exec(
@@ -236,10 +239,16 @@ export default class SafeReporter implements Reporter {
               ? 'locator-ambiguity'
               : /[Tt]imeout|[Tt]imed out/.test(raw)
                 ? 'timeout'
-                : raw.includes('net::ERR')
+                : /net::ERR|ECONNREFUSED|ECONNRESET|EAI_AGAIN|ENOTFOUND|socket hang up/.test(
+                      raw,
+                    )
                   ? 'network'
                   : 'assertion',
             line: location ? Number(location[1]) : 0,
+            ...(id === 'B24-AUTO' &&
+            /^[1-5][0-9]{2}$/.test(applianceStatus ?? '')
+              ? { httpStatus: Number(applianceStatus) }
+              : {}),
           };
     console.log(
       JSON.stringify({ case: id, status: result.status, phase, diagnostic }),

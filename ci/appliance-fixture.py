@@ -70,7 +70,7 @@ def seed():
     )
 
 
-def protocol(restart):
+def protocol(restart, pending=False):
     credentials = json.loads((DIRECTORY / "appliance.json").read_bytes())
     context = ssl.create_default_context(cafile="/ca/browser-job.crt")
     client = urllib.request.build_opener(
@@ -110,6 +110,11 @@ def protocol(restart):
         require(response.headers.get("Cache-Control") == "no-store")
         return json.load(response)["data"]
 
+    if pending:
+        require(request("/setup/status")["state"] == "pending")
+        request("/me", expected=503)
+        print("Appliance HTTPS pending setup and closed business entry passed.")
+        return
     require(request("/setup/status")["state"] == "complete")
     request(
         "/setup/administrator",
@@ -232,8 +237,8 @@ if __name__ == "__main__":
             seed()
         elif action == "config":
             configuration()
-        elif action in {"verify", "restart"}:
-            protocol(action == "restart")
+        elif action in {"verify", "restart", "pending"}:
+            protocol(action == "restart", action == "pending")
         elif action == "sql":
             asyncio.run(sql())
         else:

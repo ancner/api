@@ -82,6 +82,11 @@ start_proxy() {
   docker run --detach --name "$project-entry" --network "${project}_edge" --network-alias api.test \
     --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
     --memory 256m --cpus 0.5 --log-driver none -v "${old_project}_tls:/tls:ro" "$proxy_image" >/dev/null
+  # Check the real unprivileged/read-only proxy before browser assertions.
+  if ! docker exec "$project-entry" nginx -t >/dev/null 2>&1; then
+    echo 'Appliance external test HTTPS proxy did not start; private details suppressed.' >&2
+    exit 1
+  fi
 }
 start_proxy
 browser() {
@@ -97,6 +102,7 @@ protocol() {
     --cap-drop ALL --security-opt no-new-privileges --memory 256m --cpus 1 \
     -v "${old_project}_ca:/ca:ro" -v "$credentials_volume:/credentials" "$fixture_image" "$1"
 }
+protocol pending
 browser first
 protocol verify
 app_id=$(compose ps -q app)

@@ -16,7 +16,12 @@ test('B24-AUTO automatic first setup unknown commit HTTPS and restart', async ({
   } = JSON.parse(readFileSync('/credentials/appliance.json', 'utf8'));
   phase('appliance-setup');
   if (process.env.AUTO_PHASE !== 'restart') {
-    expect((await context.request.get('/api/v1/me')).status()).toBe(503);
+    const closed = await context.request.get('/api/v1/me');
+    test.info().annotations.push({
+      type: 'appliance-http-status',
+      description: String(closed.status()),
+    });
+    expect(closed.status()).toBe(503);
     await page.goto('/setup');
     await expect(
       page.getByRole('heading', { name: '初始化 API 工作空间' }),
