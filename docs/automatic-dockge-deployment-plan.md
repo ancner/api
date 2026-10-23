@@ -93,3 +93,15 @@ YAML中仅需设置公开地址、端口/绑定、可信代理及一次性设置
 回退保留旧镜像/旧布局和新实例全部数据/密钥，不自动将新数据转回旧布局、清目录或降级DB。原ADR-035三账户原则保持；本方案若获批，仅替代旧手动启动、新交付内置Nginx和固定双根路径要求。实际主机、旧库转换、备份覆盖恢复、P8发布仍各有独立前置。
 
 参考：[FastAPI静态资源](https://fastapi.tiangolo.com/tutorial/static-files/)、[代理后的HTTPS部署](https://fastapi.tiangolo.com/advanced/behind-a-proxy/)、[Compose启动依赖](https://docs.docker.com/compose/how-tos/startup-order/)。上述是能力依据，不代表新实现已通过。
+
+### AUTO-01B实施准备清单（仍须A完整退出）
+
+下列为已批准§7–9的交付细化，不改变实施顺序或扩大范围；当前A结果见状态中心，B尚未切换。
+
+- 根deploy/dockge/compose.yaml成为自动布局的唯一源模板；旧正式布局保存为明确标注的manual-compose.yaml，原账户/配置/恢复演练继续针对旧布局执行，保留全部断言，不把旧包证明冒充新包验收。
+- image_build保留原成功屏障及旧交付协议/生命周期/恢复检查，再生成最终三镜像直载包。新清单使用独立schema版本，绑定提交/流水线/任务、3个tag/实际ID、linux/amd64、归档大小/SHA及同源成品compose.yaml大小/SHA。只在新包验证完成后替换本任务最终输出；失败清除本任务候选，不交付半成品。
+- 成品YAML填入三个精确release tag，README仅保留加载镜像、填写公开HTTPS/可信代理/一次性设置码、Dockge部署/网页设管理员的操作；不需要.env、源码或宿主工具。保留外部代理的说明和相对数据根的真实位置，不误称已有备份恢复页面。
+- CI删除交付tag后从原tar.gz加载，逐一核对ID与平台；随后使用原制品YAML解析和启动空目标。远程Docker的测试路径通过明确project-directory映射到同引擎任务卷，不改产品内的/data目标；公开测试地址/设置码/取消端口映射仅存在于CI覆盖文件，不进入制品。
+- 验证首次设置/登录、普通DB账户业务、拒绝重复、永久领取、同目录重建后原ID/原文及清理。浏览器继续由A的真实HTTPS用例覆盖；最终镜像包另做原生HTTPS协议核对。外部测试代理和CA仅CI使用，不混入产品镜像；不为测试绑定宿主socket或降低TLS验证。
+- 同时排除各部署布局的运行data目录及.apibak等私有文件进入Git/构建上下文，尤其合并镜像会复制deploy/appliance代码目录；不采用会误排除前端features/data源码的宽泛规则。共享代理网络文档使用安装名对应的独立别名，避免不同栈的默认app服务名混淆。
+- 实际下载并核对小型清单、YAML、SHA与说明，归档再导入/运行证据来自隔离Linux；若Windows只读HEAD，不称已在Windows下载运行整包。Maintainer、仅成功、7天请求保留与SHA/秘密扫描不变。实际Dockge主机、旧实例升级、人工试用和P8依旧未自动获准。

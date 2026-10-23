@@ -2,6 +2,8 @@
 
 import asyncio
 import hashlib
+import importlib.util
+import io
 import json
 import os
 import sys
@@ -11,6 +13,7 @@ from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+from urllib.parse import urlsplit
 
 import httpx
 from starlette.responses import JSONResponse
@@ -24,6 +27,100 @@ from appliance.storage import atomic, locked, parse_state, read  # noqa: E402
 from appliance.web import Boundary  # noqa: E402
 
 PUBLIC = {"origin": "https://api.test:8443", "proxies": ["127.0.0.1/32"], "features": []}
+
+
+class FixtureProtocolTests(unittest.TestCase):
+    def test_full_fixture_flow_preserves_cookie_only_and_bearer_transport_contracts(self):
+        spec = importlib.util.spec_from_file_location(
+            "appliance_probe", ROOT / "ci/appliance-fixture.py"
+        )
+        fixture = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fixture)
+        payload = None
+        request_id = None
+        records = 0
+        cookie_calls = []
+        bearer_calls = []
+        pending = False
+
+        def open_request(request, timeout):
+            nonlocal payload, request_id, records
+            url = urlsplit(request.full_url)
+            path = url.path.removeprefix("/api/v1")
+            value = json.loads(request.data) if request.data else None
+            cookie = path in {"/auth/context", "/auth/login", "/auth/refresh", "/auth/logout"}
+            if cookie:
+                self.assertIsNone(request.get_header("Authorization"), "Cookie action mixed Bearer")
+                cookie_calls.append(path)
+            elif path.startswith(("/data-", "/auth/reauthenticate")):
+                self.assertEqual(request.get_header("Authorization"), "Bearer synthetic-access")
+                bearer_calls.append(path)
+            status, data = 200, {}
+            if path == "/setup/status":
+                data = {"state": "pending" if pending else "complete"}
+            elif path == "/me":
+                status = 503
+            elif path == "/setup/administrator":
+                status = 409
+            elif path == "/auth/context":
+                data = {"csrf_token": "synthetic-csrf"}
+            elif path == "/auth/login":
+                data = {"access_token": "synthetic-access", "csrf_token": "synthetic-csrf"}
+            elif path == "/data-types":
+                status, data = 201, {"id": "type"}
+            elif path == "/data-records":
+                records += 1
+                if records == 1:
+                    payload = value["payload"]
+                    status, data = 201, {"id": "record"}
+                else:
+                    status = 409
+            elif path == "/data-publications/record":
+                status = 201
+            elif path == "/data-claims" and request.get_method() == "POST":
+                request_id = value["request_id"]
+                status, data = 201, {"id": "claim"}
+            elif path == "/data-claims/claim/payload":
+                data = payload
+            elif path == "/data-claims":
+                self.assertEqual(url.query, "request_id=" + request_id)
+                data = {"items": [{"id": "claim"}]}
+            else:
+                self.assertIn(
+                    path, {"/auth/reauthenticate", "/auth/logout", "/data-types/type/status"}
+                )
+            response = io.BytesIO(json.dumps({"data": data}).encode())
+            response.status = status
+            response.headers = {"Cache-Control": "no-store"}
+            return response
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(fixture, "DIRECTORY", Path(tmp)),
+            patch.object(fixture.ssl, "create_default_context", return_value=None),
+            patch.object(
+                fixture.urllib.request,
+                "build_opener",
+                return_value=SimpleNamespace(open=open_request),
+            ),
+            patch.object(fixture, "atomic", side_effect=lambda p, v: p.write_text(json.dumps(v))),
+        ):
+            (Path(tmp) / "appliance.json").write_text(
+                json.dumps(
+                    {
+                        "username": "synthetic",
+                        "password": "synthetic-password",
+                        "setup_code": "synthetic-code",
+                    }
+                )
+            )
+            fixture.protocol(False)
+            fixture.protocol(True)
+            pending = True
+            fixture.protocol(False, True)
+        self.assertEqual(cookie_calls.count("/auth/logout"), 2)
+        self.assertEqual(bearer_calls.count("/auth/reauthenticate"), 2)
+        self.assertEqual(records, 2)
 
 
 class ConfigurationTests(unittest.TestCase):

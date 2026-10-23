@@ -86,7 +86,7 @@ def protocol(restart, pending=False):
         headers = {"Origin": "https://api.test:8443", "Content-Type": "application/json"}
         if path == "/auth/context":
             headers["X-CSRF-Bootstrap"] = "1"
-        if token:
+        if token and path not in {"/auth/context", "/auth/login", "/auth/refresh", "/auth/logout"}:
             headers["Authorization"] = "Bearer " + token
         if csrf:
             headers["X-CSRF-Token"] = csrf
