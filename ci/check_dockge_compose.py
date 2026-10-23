@@ -7,6 +7,16 @@ config = json.load(sys.stdin)
 services = config["services"]
 assert config["name"] == "api"
 assert services["postgres"]["environment"]["POSTGRES_USER"] == "api_bootstrap"
+assert services["postgres"]["healthcheck"]["test"] == [
+    "CMD",
+    "pg_isready",
+    "-h",
+    "127.0.0.1",
+    "-U",
+    "api_bootstrap",
+    "-d",
+    "bundle",
+]
 for name in ("backend", "verify", "ops"):
     service = services[name]
     assert service["environment"] == {"API_ENVIRONMENT": "production"}
