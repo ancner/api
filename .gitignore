@@ -21,3 +21,7 @@ test-results/
 Thumbs.db
 *.dump
 *.backup
+/data/
+/deploy/appliance/data/
+/deploy/dockge/data/
+*.apibak

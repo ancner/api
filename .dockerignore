@@ -7,3 +7,7 @@
 .git
 .cache
 **/*.log
+/data/
+/deploy/appliance/data/
+/deploy/dockge/data/
+**/*.apibak

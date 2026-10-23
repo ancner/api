@@ -104,6 +104,7 @@ class FixtureProtocolTests(unittest.TestCase):
                 return_value=SimpleNamespace(open=open_request),
             ),
             patch.object(fixture, "atomic", side_effect=lambda p, v: p.write_text(json.dumps(v))),
+            patch("sys.stdout", new_callable=io.StringIO),
         ):
             (Path(tmp) / "appliance.json").write_text(
                 json.dumps(
@@ -415,6 +416,25 @@ class InitializationTests(unittest.IsolatedAsyncioTestCase):
     os.name == "posix" and os.geteuid() == 0, "Linux root prepare only; disposable CI"
 )
 class PrivateFilesystemTests(unittest.TestCase):
+    def test_precreated_operator_owned_root_is_adopted_without_recursive_changes(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(
+                os.environ,
+                {
+                    "API_PUBLIC_ORIGIN": PUBLIC["origin"],
+                    "API_SETUP_CODE": "test-only-0123456789abcdefghijklmnopqrstuv",
+                },
+                clear=True,
+            ),
+        ):
+            root = Path(tmp)
+            os.chown(root, 1000, 1000)
+            config.prepare(root)
+            self.assertEqual(root.stat().st_uid, 0)
+            self.assertEqual(root.stat().st_mode & 0o777, 0o700)
+            self.assertEqual((root / "config/app/environment.json").stat().st_uid, 10001)
+
     def test_interrupted_file_population_resumes_with_the_exact_original_material(self):
         with (
             tempfile.TemporaryDirectory() as tmp,

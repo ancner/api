@@ -39,6 +39,10 @@ docker volume create "$data_volume" >/dev/null
 docker volume create "$credentials_volume" >/dev/null
 data_path=$(docker volume inspect --format '{{.Mountpoint}}' "$data_volume")
 case "$data_path" in */"$data_volume"/_data) ;; *) exit 1 ;; esac
+# Simulate a precreated directory owned by the Dockge operator, under the same two capabilities.
+docker run --rm --network none --read-only --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE \
+  --user 0:0 -v "$data_volume:/adoption" --entrypoint python "$fixture_image" -c \
+  'import os; os.chmod("/adoption",0o700); os.chown("/adoption",1000,1000)'
 docker run --rm --network none --read-only --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE \
   --user 0:0 --memory 256m --cpus 1 -v "$credentials_volume:/credentials" "$fixture_image" seed
 AUTO_SETUP_CODE=$(docker run --rm --network none --read-only --cap-drop ALL --user 1000:1000 \
@@ -102,15 +106,20 @@ protocol() {
     --cap-drop ALL --security-opt no-new-privileges --memory 256m --cpus 1 \
     -v "${old_project}_ca:/ca:ro" -v "$credentials_volume:/credentials" "$fixture_image" "$1"
 }
+verify_sql() {
+  app_id=$(compose ps -q app)
+  # Stream trusted test code to Python; Docker archive-copy rejects a read-only rootfs.
+  docker exec --interactive "$app_id" python -c \
+    'import sys; exec(compile(sys.stdin.buffer.read(), "appliance-fixture.py", "exec"))' sql \
+    < ci/appliance-fixture.py
+}
 protocol pending
 browser first
 protocol verify
 app_id=$(compose ps -q app)
 test "$(docker inspect --format '{{.Config.User}}' "$app_id")" = 10001:10001
 test "$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$app_id")" = true
-# Inject only the already built CI fixture script; no production image modification.
-docker cp ci/appliance-fixture.py "$app_id:/tmp/appliance-fixture.py"
-docker exec "$app_id" python /tmp/appliance-fixture.py sql
+verify_sql
 echo 'Appliance acceptance: stop/recreate with the same data; no reset, re-key or migration.'
 docker rm -f "$project-entry" >/dev/null
 compose down --timeout 30
@@ -119,9 +128,7 @@ compose up --detach --wait --wait-timeout 180
 start_proxy
 browser restart
 protocol restart
-app_id=$(compose ps -q app)
-docker cp ci/appliance-fixture.py "$app_id:/tmp/appliance-fixture.py"
-docker exec "$app_id" python /tmp/appliance-fixture.py sql
+verify_sql
 cleanup
 test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")"
 test -z "$(docker network ls -q --filter "label=com.docker.compose.project=$project")"

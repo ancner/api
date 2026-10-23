@@ -216,6 +216,7 @@ def prepare(root: Path = Path("/data")) -> None:
             }
         )
         validate_environment(json.loads(value["files"]["config/app/environment.json"]))
+        os.chown(root, 0, 0)
         os.chmod(root, 0o700)
         for name, owner in DIRECTORIES.items():
             path = root / name
