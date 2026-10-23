@@ -4,7 +4,7 @@
 
 新部署使用三镜像离线包：**应用（React + FastAPI）、PostgreSQL 17.11、Redis 7.4.7**。目标是已有 Docker/Compose v2 的 Linux/amd64。项目只提供内部 HTTP，使用你已有的外部 HTTPS 代理；产品没有内置 Nginx。
 
-AUTO-01A已完整验收，AUTO-01B三镜像交付正在验收；可下载版本及实际证据见[项目状态](PROJECT_STATUS.md)。不要把旧四镜像安装包当作本节的直载包。
+AUTO-01A→B已完整验收，[下载已验证的三镜像附件](https://git.anid.cn/ancner/api/-/jobs/2162/artifacts/download)；准确版本、SHA及实际证据见[项目状态](PROJECT_STATUS.md)。不要把旧四镜像安装包当作本节的直载包。
 
 ### 1. 下载附件并加载镜像
 
@@ -15,7 +15,7 @@ sha256sum -c SHA256SUMS
 docker load -i api-images-版本号-linux-amd64.tar.gz
 ```
 
-上面的“版本号”须换成下载文件的完整版本，附件中的命令无需手抄版本。镜像压缩包可直接 `docker load`，不用先解压、不用服务器拉取镜像，也不用复制源码、初始化脚本或安装 Python/Node。
+下载整个任务附件得到的是ZIP，先解开ZIP取得上述五个文件；也可在GitLab附件浏览页分别下载。`docker load`接收其中的`api-images-…tar.gz`，不能直接加载外层ZIP。上面的“版本号”须换成下载文件的完整版本，附件中的命令无需手抄版本。镜像压缩包可直接 `docker load`，不用先解压、不用服务器拉取镜像，也不用复制源码、初始化脚本或安装 Python/Node。附件请求保留7天，需长期留存时请离线保存这五个配套文件，或由有权限人员在GitLab选择保留。
 
 ### 2. 在 Dockge 编辑 YAML
 
@@ -26,6 +26,8 @@ docker load -i api-images-版本号-linux-amd64.tar.gz
 | API_PUBLIC_ORIGIN | 真实公开HTTPS地址，如https://api.example.com，无末尾斜线；标准443不额外写端口 |
 | API_TRUSTED_PROXIES | 实际连接应用的代理IP/CIDR，逗号分隔；不能填浏览器IP或0.0.0.0/0 |
 | API_SETUP_CODE | 密码管理器生成的独立随机设置码，至少32字符；用于首次管理员设置，不是日常密码 |
+
+设置码建议使用随机英文字母、数字、`-`和`_`，避免Compose对`$`等特殊字符的插值；不要使用示例文字或管理员密码。
 
 默认内部入口为 `127.0.0.1:8080`，外部代理转发整个站点并保留Host、HTTPS协议和真实来源。代理是另一个容器时，将它接入本栈edge网络，使用独立别名 `api-app:8000`；网络及可信来源说明见[自动部署运维](deploy/appliance/README.md#外部https代理)。PG/Redis不发布端口。
 
@@ -61,9 +63,9 @@ UX-01列表体验已由#207签收，ADR-024统计增量已由#220完整验收。
 
 尚无隔离环境时，参阅[隔离试用环境搭建方案](docs/internal-trial-environment-plan.md)与ADR-030。TRIAL-02A配置与隔离CI已完整签收，实现在[试用配置目录](deploy/trial/README.md)，实际证据见状态中心；TRIAL-02B实际搭建仍须具体环境及独立授权，不直接把本地HTTP Compose或CI短时栈当团队试用入口。
 
-镜像交付已按用户指定的[ADR-032离线方案](docs/image-delivery-plan.md)完整签收：受保护main的原九项通过后，最终任务导出前后端Docker镜像tar.gz，重新导入/核对ID并附SHA-256与版本清单，作为GitLab流水线附件供直接下载，无需Container Registry。准确下载入口/版本及实际证据见[状态中心](PROJECT_STATUS.md)，操作见[镜像包说明](docs/image-delivery-usage.md)；交付不自动部署服务器。
+镜像交付沿用用户指定的GitLab离线附件方式，无需Container Registry。[ADR-032离线方案](docs/image-delivery-plan.md)及[原镜像包说明](docs/image-delivery-usage.md)记录历史交付；当前三镜像自动布局使用本文顶部步骤，准确可下载版本及实际证据见[状态中心](PROJECT_STATUS.md)。交付不自动部署服务器。
 
-用户已批准[ADR-033自包含部署方案](docs/self-contained-deployment-plan.md)，按A配置初始化→B四镜像完整包→C停写恢复演练推进；新增工具源码见[部署入口说明](deploy/bundle/README.md)。目标是一次初始化、单命令启动整套前后端/PG/Redis，真实秘密与数据保持独立持久化。源码存在不等于新包已交付，实际阶段只见状态中心；不自动搭建实际主机。
+[ADR-033自包含部署方案](docs/self-contained-deployment-plan.md)的四镜像/显式初始化及停写恢复演练已完整签收，[旧部署入口](deploy/bundle/README.md)保留历史。新交付按ADR-036改为三镜像、自动首次初始化及本文顶部的Dockge操作；旧恢复演练不代表后台全量备份恢复已经实现。真实秘密与数据保持独立持久化，不自动搭建实际主机。
 
 程序接入从[程序数据闭环接入指南](docs/program-data-integration.md)开始：涵盖Token范围、提交/领取编号、未知结果核对和独立原文读取。该指南只说明现有契约，不提供SDK或自动重试实现。
 
@@ -75,7 +77,7 @@ UX-01列表体验已由#207签收，ADR-024统计增量已由#220完整验收。
 
 - `backend/`：Python src 布局，FastAPI 应用工厂、配置校验、资源生命周期、应用事务端口与 SQLAlchemy 实现、协议错误处理和测试。
 - `frontend/`：React + TypeScript + Vite + TailwindCSS，包含身份、用户/Token管理及数据类型、接收、查询和显式原文页面。操作说明见[数据功能指南](docs/data-platform-usage.md)。
-- `deploy/`：非 root 容器构建文件、Compose 与本地 Nginx 代理配置；当前不是生产可直接发布配置。
+- `deploy/`：容器构建、Dockge自动部署源模板及运维说明；旧手动布局、本地/试用与CI代理配置分别保留，不与新产品交付混用。
 - `mise.toml`：项目范围内固定 Python 3.11.16、Node.js 20.20.2、uv 0.12.15 与质量检查任务。
 
 后端只有 `backend/.venv` 一个项目环境。没有根目录 Python 环境，也没有全局依赖安装。npm 使用随指定 Node 安装的 10.8.2，依赖锁定在 `frontend/package-lock.json`。Node 20 的生命周期风险已记录，生产前仍需处理。

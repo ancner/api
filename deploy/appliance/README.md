@@ -1,6 +1,6 @@
-# Dockge 自动部署与运维（AUTO-01B交付验收中）
+# Dockge 自动部署与运维（AUTO-01A→B已完整交付）
 
-这是ADR-036的新自动布局。AUTO-01A/#567全部验收通过，B正在验证三镜像直载交付；准确下载与结果见[状态中心](../../PROJECT_STATUS.md)。部署步骤见[根README](../../README.md)，唯一源模板是[Dockge Compose](../dockge/compose.yaml)，制品中的同源YAML已填精确镜像tag。旧四镜像运维保留为[历史说明](../dockge/README.md)，不要混用。
+这是ADR-036的新自动布局。AUTO-01A/#567→B/#571全部验收通过，三镜像直载/同源YAML及冷导入/重建已交付；准确下载与结果见[状态中心](../../PROJECT_STATUS.md)。部署步骤见[根README](../../README.md)，唯一源模板是[Dockge Compose](../dockge/compose.yaml)，制品中的同源YAML已填精确镜像tag。旧四镜像运维保留为[历史说明](../dockge/README.md)，不要混用。
 
 ## 启动后由程序完成什么
 
@@ -9,6 +9,8 @@ prepare使用应用镜像短时准备目录、UID/权限、私有口令与历史
 在Dockge中，prepare和initialize成功后显示`Exited (0)`属于正常状态；app、postgres和redis才需要持续运行并通过健康检查。不需要反复启动两个已成功退出的准备任务，也不要求五个服务都保持Running。
 
 数据根是栈目录下的`./data`。例如Dockge的DOCKGE_STACKS_DIR为`/A/stacks`、栈名api，则为`/A/stacks/api/data`；由Dockge/Docker建立根，程序建立全部子目录。不会自动读取或搬迁历史`/A/stack/api/data`。不得把旧PGDATA直接放进新布局或删除config/control后尝试重装。
+
+持久数据就在栈目录内，迁移或清理前不要删除整个`/A/stacks/api`。停止或重建容器应保留这份目录；镜像包与当前数据不是同一份备份。GitLab整个任务附件为ZIP，先解开后加载其中的`api-images-…tar.gz`；外层ZIP不能交给`docker load`。长期保管时保存同一成功任务的全部五个文件。
 
 | 路径 | 用途 |
 | --- | --- |
@@ -26,6 +28,8 @@ prepare使用应用镜像短时准备目录、UID/权限、私有口令与历史
 - API_TRUSTED_PROXIES：真正连接app的代理IP或受控专用代理网段，逗号分隔，禁止`0.0.0.0/0`；不要把所有不受信任容器所在网段当可信代理。
 - API_SETUP_CODE：密码管理器生成的独立随机设置码，至少32字符，拒绝模板/弱值；不用管理员密码，不发送到聊天或放进URL。
 - API_FEATURES：完整模板显式启用data/claims/devices/presence/tasks；首部署可按依赖删减。claims需要data，presence/tasks需要devices；全局程序默认false不变。
+
+建议设置码只使用随机英文字母、数字、`-`和`_`，避免Compose/YAML特殊字符解释；不能把示例占位文字当真实设置码。
 
 首批仅支持全新实例及原公开参数/功能组合的同版本重建，不能通过修改参数让已有实例重新初始化。设置码成功消费后不再接受建号，可以从prepare环境中移除该码；修改或重新填写码不会重置账号。域名、代理范围和功能组合的后续受控变更，以及旧实例迁移，要按相应方案处理，不能重新生成材料覆盖。
 
