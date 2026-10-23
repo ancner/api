@@ -4,7 +4,7 @@
 
 正式配置为 [deploy/dockge/compose.yaml](deploy/dockge/compose.yaml)，使用 `production` 环境、已构建的四镜像离线包、HTTPS 和独立持久化目录。目标主机为已有 Docker Engine / Compose v2 的 Linux/amd64；本节提供上线操作方式，不表示已经在你的主机执行或通过生产容量验收。
 
-全新部署采用三类数据库账户：`api_bootstrap` 仅负责 PostgreSQL 集群管理，`api_migrator` 仅供显式迁移，日常应用使用受限 `bundle` 账户。账户分离已按批准的 [ADR-035](docs/dockge-db-roles-plan.md)实现，真实权限与完整回归结果见[状态中心](PROJECT_STATUS.md)；实际主机的上线验收仍需完成。
+全新部署采用三类数据库账户：`api_bootstrap` 仅负责 PostgreSQL 集群管理，`api_migrator` 仅供显式迁移，日常应用使用受限 `bundle` 账户。账户分离已按批准的 [ADR-035](docs/dockge-db-roles-plan.md)实现并通过隔离验收，真实权限与完整回归结果见[状态中心](PROJECT_STATUS.md)；实际主机的上线验收仍需完成。
 
 按你提供的路径配置，**栈目录是 `/A/stacks/api`，数据目录是 `/A/stack/api/data`**，`stacks` 与 `stack` 的区别是有意保留的。PostgreSQL、Redis、密钥和证书均在后者；不是 Docker 默认匿名卷。Dockge 继续使用你现有的配置，不需要给 API 容器挂载 Docker socket，也不用增加 Dockge 对秘密目录的挂载。
 
