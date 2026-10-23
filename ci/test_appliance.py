@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -30,6 +31,21 @@ PUBLIC = {"origin": "https://api.test:8443", "proxies": ["127.0.0.1/32"], "featu
 
 
 class FixtureProtocolTests(unittest.TestCase):
+    def test_hard_exit_helper_refuses_execution_outside_its_ci_context(self):
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "ci/appliance-checkpoints.py"), "initialize", "READY"],
+            env=dict(os.environ, CI="false", PYTHONPATH=str(ROOT / "deploy")),
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(
+            result.stderr, "Appliance checkpoint refused; private values suppressed.\n"
+        )
+
     def test_full_fixture_flow_preserves_cookie_only_and_bearer_transport_contracts(self):
         spec = importlib.util.spec_from_file_location(
             "appliance_probe", ROOT / "ci/appliance-fixture.py"

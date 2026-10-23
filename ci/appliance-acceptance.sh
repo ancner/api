@@ -66,7 +66,36 @@ YAML
 compose config --quiet
 compose config --format json | docker run --rm --interactive --network none --read-only \
   --cap-drop ALL --user 1000:1000 "$fixture_image" config
-echo 'Appliance acceptance: empty Docker-created directories; image-only automatic initialization.'
+checkpoint_program=$(cat ci/appliance-checkpoints.py)
+checkpoint() {
+  service=$1
+  shift
+  if compose run --rm --no-deps -T -e CI -e CI_PROJECT_ID -e CI_SERVER_HOST \
+    --entrypoint python "$service" -c "$checkpoint_program" "$@"; then
+    echo 'Appliance checkpoint unexpectedly returned normally.' >&2
+    exit 1
+  else
+    result=$?
+    test "$result" = 137
+  fi
+}
+fingerprint() {
+  docker run --rm --network none --read-only --cap-drop ALL --user 0:0 --memory 256m --cpus 1 \
+    -e CI -e CI_PROJECT_ID -e CI_SERVER_HOST -v "$data_volume:/data:ro" \
+    --entrypoint python "$app_image" -c "$checkpoint_program" fingerprint
+}
+echo 'Appliance acceptance: empty operator-owned directories; actual hard-exit recovery.'
+checkpoint prepare prepare
+original_material=$(fingerprint)
+printf '%s\n' "$original_material" | grep -Eq '^[0-9a-f]{64}$'
+compose up --detach --wait --wait-timeout 240 postgres redis
+for stage in DEPENDENCIES_READY MIGRATION_COMMITTED SCHEMA_READY KEYS_COMMITTED KEYS_BOUND SETUP_PENDING; do
+  checkpoint initialize initialize "$stage"
+  compose run --rm --no-deps -T -e CI -e CI_PROJECT_ID -e CI_SERVER_HOST \
+    --entrypoint python initialize -c "$checkpoint_program" check "$stage"
+  test "$(fingerprint)" = "$original_material"
+done
+echo 'Appliance preparation and six initialization hard-exit windows preserved original material.'
 compose up --detach --wait --wait-timeout 240
 # The actual preparation image retains only its approved capabilities on restart.
 compose run --rm --no-deps prepare
@@ -120,6 +149,10 @@ app_id=$(compose ps -q app)
 test "$(docker inspect --format '{{.Config.User}}' "$app_id")" = 10001:10001
 test "$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$app_id")" = true
 verify_sql
+checkpoint initialize initialize READY
+compose run --rm --no-deps -T -e CI -e CI_PROJECT_ID -e CI_SERVER_HOST \
+  --entrypoint python initialize -c "$checkpoint_program" check READY
+test "$(fingerprint)" = "$original_material"
 echo 'Appliance acceptance: stop/recreate with the same data; no reset, re-key or migration.'
 docker rm -f "$project-entry" >/dev/null
 compose down --timeout 30
