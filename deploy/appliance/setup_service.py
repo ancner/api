@@ -59,6 +59,12 @@ class SetupService:
         return "pending"
 
     async def status(self) -> Literal["pending", "complete", "initializing"]:
+        state = parse_state(await asyncio.to_thread(read, self.directory / "state.json", 10001))
+        if state == {"phase": "READY", "consumed": True}:
+            # Completed status reads must not contend on the setup writer lock.
+            # Still verify the database: a lost/unavailable database never reopens setup.
+            require(await self.database_initialized())
+            return "complete"
         try:
             with locked(self.directory, ".setup.lock"):
                 return await self.reconcile()

@@ -18,6 +18,7 @@ test('B24-AUTO automatic first setup unknown commit HTTPS and restart', async ({
   const landing = await page.goto('/');
   expect(landing?.status()).toBe(200);
   if (process.env.AUTO_PHASE !== 'restart') {
+    await expect(page.getByLabel('一次性设置码')).toBeVisible();
     const closed = await context.request.get('/api/v1/me');
     test.info().annotations.push({
       type: 'appliance-http-status',
@@ -50,6 +51,9 @@ test('B24-AUTO automatic first setup unknown commit HTTPS and restart', async ({
     await page.getByRole('button', { name: '核对初始化状态' }).click();
     await page.unroute('**/api/v1/setup/administrator');
   } else {
+    await expect(
+      page.getByRole('button', { name: '登录', exact: true }),
+    ).toBeEnabled();
     await page.goto('/login');
     await expect(
       page.getByRole('heading', { name: '初始化 API 工作空间' }),

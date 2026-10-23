@@ -344,6 +344,24 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
             context.stop()
         self.directory.cleanup()
 
+    async def test_completed_readiness_never_becomes_initializing_on_read_lock_contention(self):
+        self.state = {"phase": "READY", "consumed": True}
+        self.service.database_initialized = AsyncMock(
+            side_effect=[True, False, ConnectionError("synthetic database unavailable")]
+        )
+        with (
+            patch.object(setup, "locked", side_effect=BlockingIOError) as lock,
+            patch.object(setup, "atomic") as write,
+        ):
+            self.assertEqual(await self.service.status(), "complete")
+            with self.assertRaises(ValueError):
+                await self.service.status()
+            with self.assertRaises(ConnectionError):
+                await self.service.status()
+            lock.assert_not_called()
+            write.assert_not_called()
+        self.assertEqual(self.service.database_initialized.await_count, 3)
+
     @unittest.skipUnless(os.name == "posix", "Linux flock required; CI executes this case")
     async def test_lost_commit_is_reconciled_without_repeating_administrator_creation(self):
         async def commit_then_disconnect(*args, **kwargs):

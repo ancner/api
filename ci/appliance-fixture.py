@@ -322,6 +322,8 @@ def protocol(restart, pending=False, setup=False):
 async def sql():
     import sqlalchemy as sa
     from appliance.configuration import load
+    from appliance.setup_service import SetupService
+    from appliance.storage import locked
 
     from api_platform.bootstrap.resources import open_resources
     from api_platform.bootstrap.settings import Settings
@@ -342,7 +344,10 @@ async def sql():
         require(await session.scalar(sa.text("SELECT count(*) FROM data_claim_requests")) == 1)
         require(not await asyncio.to_thread(Path("/run/migration").exists))
         require(not await asyncio.to_thread(Path("/run/private").exists))
+        with locked(Path("/run/control"), ".setup.lock"):
+            require(await SetupService(resources).status() == "complete")
     print("Appliance ordinary database role and single administrator/claim facts passed.")
+    print("Appliance real database completed status passed while setup writer lock was held.")
 
 
 if __name__ == "__main__":
