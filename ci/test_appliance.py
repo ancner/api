@@ -291,8 +291,11 @@ class SetupHttpTests(unittest.IsolatedAsyncioTestCase):
                 reply = await client.get("/api/v1/me")
                 self.assertEqual(reply.status_code, 503)
                 self.assertEqual(reply.json()["data"]["error_code"], "SETUP_REQUIRED")
-                for path in ("/setup", "/users/test-only", "/data-types"):
-                    self.assertEqual((await client.get(path)).status_code, 200, path)
+                for path in ("/", "/setup", "/users/test-only", "/data-types"):
+                    reply = await client.get(path)
+                    self.assertEqual(reply.status_code, 200, path)
+                    self.assertEqual(reply.text, "<html>test-only</html>")
+                    self.assertEqual(reply.headers["cache-control"], "no-cache")
                 for path in ("/docs", "/openapi.json", "/config/private", "/.env"):
                     self.assertEqual((await client.get(path)).status_code, 404)
                 self.assertEqual((await client.get("/healthz")).status_code, 200)

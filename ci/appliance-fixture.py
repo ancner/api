@@ -159,6 +159,23 @@ def tls():
     print("Appliance disposable trusted HTTPS material prepared outside release images.")
 
 
+def landing():
+    context = ssl.create_default_context(cafile="/ca/browser-job.crt")
+    with urllib.request.urlopen(
+        urllib.request.Request(
+            "https://api.test:8443/", headers={"Origin": "https://api.test:8443"}
+        ),
+        context=context,
+        timeout=20,
+    ) as response:
+        require(response.status == 200)
+        require(response.headers.get("Content-Type", "").startswith("text/html"))
+        require(response.headers.get("Cache-Control") == "no-cache")
+        body = response.read(1048577)
+        require(len(body) <= 1048576 and b"/assets/" in body)
+    print("Appliance root HTTPS landing and compiled SPA passed.")
+
+
 def protocol(restart, pending=False, setup=False):
     credentials = json.loads((DIRECTORY / "appliance.json").read_bytes())
     context = ssl.create_default_context(cafile="/ca/browser-job.crt")
@@ -338,6 +355,7 @@ if __name__ == "__main__":
         elif action in {"config", "config-production"}:
             configuration(action == "config-production")
         elif action in {"verify", "restart", "pending", "first"}:
+            landing()
             protocol(action == "restart", action == "pending", action == "first")
         elif action == "sql":
             asyncio.run(sql())

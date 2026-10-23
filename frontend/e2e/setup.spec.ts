@@ -15,6 +15,8 @@ test('B24-AUTO automatic first setup unknown commit HTTPS and restart', async ({
     password: string;
   } = JSON.parse(readFileSync('/credentials/appliance.json', 'utf8'));
   phase('appliance-setup');
+  const landing = await page.goto('/');
+  expect(landing?.status()).toBe(200);
   if (process.env.AUTO_PHASE !== 'restart') {
     const closed = await context.request.get('/api/v1/me');
     test.info().annotations.push({

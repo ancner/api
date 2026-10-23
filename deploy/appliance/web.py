@@ -51,6 +51,8 @@ class SetupRequest(BaseModel):
 class Spa(StaticFiles):
     async def get_response(self, path: str, scope: Scope) -> Response:
         path = path.replace(os.sep, "/")
+        if path in {"", "."}:
+            path = "index.html"
         if any(part.startswith(".") for part in path.split("/")):
             raise HTTPException(404)
         try:
