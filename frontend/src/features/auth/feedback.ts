@@ -32,6 +32,7 @@ export function publicError(error: unknown): string {
     SERVICE_BUSY: '服务繁忙，请稍后再试。',
     INVALID_RESPONSE: '未能确认服务返回的结果，请重新登录核对。',
     REQUEST_CANCELLED: '操作已取消。',
+    REAUTH_CANCELLED: '已取消密码验证，操作未执行。',
   };
   return messages[error.code] ?? '操作未完成，请稍后再试。';
 }

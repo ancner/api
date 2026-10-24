@@ -22,3 +22,13 @@ run = ["npm run check", "npm run build"]
 [tasks."frontend:dev"]
 dir = "frontend"
 run = "npm run dev"
+
+[tasks."backend:dev-local"]
+description = "Local backend on SQLite + in-memory Redis (no PostgreSQL/Redis needed); admin / ChangeMe-Dev-2026"
+dir = "backend"
+run = "uv run python -m api_platform.dev"
+
+[tasks."backend:dev-local-reset"]
+description = "Same as backend:dev-local but starts from an empty local database"
+dir = "backend"
+run = "uv run python -m api_platform.dev --reset"

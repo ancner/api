@@ -37,6 +37,7 @@ dev = [
   "httpx>=0.28,<1",
   "ruff>=0.12,<1",
   "mypy>=1.15,<3",
+  "aiosqlite>=0.20,<1",
 ]
 
 [tool.hatch.build.targets.wheel]

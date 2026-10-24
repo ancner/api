@@ -23,7 +23,7 @@ export function LoginPage() {
     resolver: zodResolver(loginForm),
     defaultValues: { username: '', password: '' },
   });
-  if (status === 'authenticated') return <Navigate to="/account" replace />;
+  if (status === 'authenticated') return <Navigate to="/dashboard" replace />;
   if (status === 'password_change_required')
     return <Navigate to="/password" replace />;
 

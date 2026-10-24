@@ -76,7 +76,9 @@ class SqlTaskRepository:
         return result is not None
 
     async def now(self) -> datetime:
-        now = await self._work.session.scalar(sa.select(sa.func.clock_timestamp()))
+        now = await self._work.session.scalar(
+            sa.select(sa.func.clock_timestamp(type_=sa.DateTime(timezone=True)))
+        )
         assert isinstance(now, datetime)
         return now
 
@@ -85,7 +87,7 @@ class SqlTaskRepository:
             *(device_tasks.c[key] for key in FACT_COLUMNS),
             users.c.status.label("device_status"),
             users.c.auth_epoch.label("current_epoch"),
-            sa.func.statement_timestamp().label("checked_at"),
+            sa.func.statement_timestamp(type_=sa.DateTime(timezone=True)).label("checked_at"),
         ).select_from(device_tasks.join(users, users.c.id == device_tasks.c.device_id))
 
     async def task(self, key: UUID, *, lock: bool = False) -> TaskView | None:

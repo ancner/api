@@ -1,5 +1,25 @@
 # API
 
+## 本地开发（SQLite，免装 PostgreSQL / Redis）
+
+本地调试时后端使用 SQLite 与进程内 Redis 替身，一条命令即可看到完整界面；**打包 Docker 镜像和线上部署仍然使用 PostgreSQL 17 与 Redis**，SQLite 代码路径只在 `API_ENVIRONMENT=development` 且数据库 URL 为 `sqlite+aiosqlite://` 时启用。
+
+```sh
+# 终端 1：后端（首次运行自动建库、写入角色权限、创建管理员，端口 8000）
+cd backend
+uv sync
+uv run python -m api_platform.dev            # 加 --reset 可清空本地数据库重来
+
+# 终端 2：前端（自动代理 /api 到 127.0.0.1:8000，端口 5173）
+cd frontend
+npm ci
+npm run dev
+```
+
+打开 <http://127.0.0.1:5173>，账号 `admin`，密码 `ChangeMe-Dev-2026`（可用环境变量 `API_DEV_ADMIN_PASSWORD` 覆盖）。本地数据与自动生成的开发密钥都在 `backend/.dev/`（已被 git 忽略）。也可以用 mise：`mise run backend:dev-local` 与 `mise run frontend:dev`。
+
+本地模式已开启数据与领取功能，设备/心跳/任务默认关闭。SQLite 没有行锁，**不能代替 PostgreSQL 的并发/一致性验收**（高并发领取不重复等仍以 CI 的真实 PG 集成测试为准）。
+
 ## Dockge 正式部署
 
 离线包包含三个镜像：**应用（React + FastAPI）、PostgreSQL 17.11、Redis 7.4.7**，适用于已有 Docker/Compose v2 的 Linux/amd64。产品提供一个 HTTP 端口，没有内置 Nginx；可以直接 HTTP 访问，也可以通过你自己的代理提供 HTTPS。

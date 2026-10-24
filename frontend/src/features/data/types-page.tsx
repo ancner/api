@@ -1,425 +1,508 @@
-import { useDataBoundary } from './use-data-boundary';
-import { useEffect, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { useOutletContext } from 'react-router';
-import { useForm, useWatch } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
+import { useState } from 'react';
+import { Link, useOutletContext } from 'react-router';
 import { useApplication } from '@/app/context';
 import type { Profile } from '@/features/auth/profile';
-import { publicError, uncertainWrite } from '@/features/auth/feedback';
-import { useSecretOperation } from '@/features/auth/use-secret-operation';
+import { publicError } from '@/features/auth/feedback';
+import { useReauth } from '@/features/auth/reauth';
 import { Button } from '@/components/ui/button';
-import { Field } from '@/components/field';
+import { Icon } from '@/components/layout/icons';
+import { Modal } from '@/components/ui/dialog';
 import { ApiError } from '@/lib/http';
-import { MetadataPagination } from '@/features/identity/metadata-pagination';
 import {
   allows,
   dataError,
-  jsonObject,
   rawEnvelope,
-  typePageSchema,
   typeSchema,
   type DataType,
 } from './contracts';
-import { JsonField } from './json-field';
-import { DefinitionAssistant } from './definition-assistant';
-const createForm = z.object({
-  code: z
-    .string()
-    .regex(
-      /^[a-z][a-z0-9_-]{2,63}$/,
-      '代码需3至64位小写字母、数字、短横线或下划线',
-    ),
-  name: z
-    .string()
-    .refine(
-      (v) => v.trim().length > 0 && Array.from(v).length <= 100,
-      '请填写名称，最多100个字符',
-    ),
-  definition: z.string().refine(jsonObject, '请填写JSON对象定义'),
-  confirmed: z.literal(true, { error: '请确认去重范围及冻结规则' }),
-});
+import { formatTime, statusClass, statusLabels, useAllTypes } from './hooks';
+import { ModelDesigner } from './model-designer';
+import {
+  emptyDesign,
+  fromType,
+  validateDesign,
+  type DesignerValue,
+  kindLabels,
+  toDefinition,
+  typeColumns,
+  type FieldKind,
+} from './model';
+import { useDataBoundary } from './use-data-boundary';
+
+function failure(error: unknown) {
+  if (error instanceof ApiError && error.code === 'REAUTH_CANCELLED')
+    return '已取消密码验证，操作未执行。';
+  if (error instanceof ApiError && error.status === 409)
+    return '模型代码已存在，或版本已变化，请刷新后重试。';
+  return dataError(error) ?? publicError(error);
+}
+
 export function TypesPage() {
   const profile = useOutletContext<Profile>();
   const authority = useDataBoundary(profile);
-  const { session, busy } = useApplication();
-  const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<DataType>();
-  const allowed = allows(profile, 'data.type.read');
-  const types = useQuery({
-    queryKey: ['data', authority, 'types', page],
-    enabled: allowed,
-    queryFn: ({ signal }) =>
-      session.request({
-        method: 'GET',
-        path: '/data-types',
-        params: { page, page_size: 20 },
-        signal,
-        schema: typePageSchema.refine(
-          (v) => v.page === page && v.page_size === 20,
-        ),
-      }),
-  });
-  if (!allowed) return <p role="alert">当前账号没有数据类型查看权限。</p>;
+  const { queries } = useApplication();
+  const types = useAllTypes(profile);
+  const [creating, setCreating] = useState<DesignerValue>();
+  const [viewing, setViewing] = useState<string>();
+  const [notice, setNotice] = useState<string>();
+  const manage = allows(profile, 'data.type.manage');
+  const refresh = () =>
+    queries.invalidateQueries({ queryKey: ['data', authority, 'types'] });
+  if (!allows(profile, 'data.type.read'))
+    return <p role="alert">当前账号没有数据模型查看权限。</p>;
+  const selected = types.data?.find((t) => t.id === viewing);
   return (
-    <main className="mt-8 space-y-6">
-      <h1 className="text-3xl font-semibold">数据类型</h1>
-      <p className="notice">
-        类型定义校验、去重和可见投影。首次激活后定义冻结；请勿把密码或Token写入类型配置或低敏投影。
-      </p>
-      <section className="panel space-y-4" aria-busy={types.isFetching}>
-        <Button
-          disabled={busy || types.isFetching}
-          onClick={() => {
-            setSelected(undefined);
-            void types.refetch();
-          }}
-        >
-          刷新类型目录
-        </Button>
-        {types.isPending || types.isFetching ? (
-          <p role="status">正在读取类型目录…</p>
-        ) : types.isError ? (
-          <p role="alert">
-            {dataError(types.error) ?? publicError(types.error)}
+    <main className="space-y-5">
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">数据模型</h1>
+          <p className="page-desc">
+            先定义“要收集什么数据”：有哪些字段、怎样判断重复、列表里显示哪些列。启用后即可接收数据。
           </p>
+        </div>
+        {manage && (
+          <Button onClick={() => setCreating({ ...emptyDesign })}>
+            <Icon name="plus" />
+            新建数据模型
+          </Button>
+        )}
+      </div>
+      {notice && (
+        <p role="status" className="notice">
+          {notice}
+        </p>
+      )}
+      <section className="panel space-y-4 !p-0 overflow-hidden">
+        {types.isPending ? (
+          <p role="status" className="p-6 text-sm text-muted-foreground">
+            正在读取数据模型…
+          </p>
+        ) : types.isError ? (
+          <div className="space-y-3 p-6">
+            <p role="alert">
+              {dataError(types.error) ?? publicError(types.error)}
+            </p>
+            <Button variant="outline" onClick={() => void types.refetch()}>
+              重新读取
+            </Button>
+          </div>
+        ) : types.data.length === 0 ? (
+          <div className="space-y-3 p-10 text-center">
+            <p className="font-medium">还没有数据模型</p>
+            <p className="text-sm text-muted-foreground">
+              {manage
+                ? '点击右上角“新建数据模型”开始，通常几十秒即可完成。'
+                : '请联系超级管理员创建数据模型。'}
+            </p>
+          </div>
         ) : (
-          <>
-            {types.data.items.length === 0 && (
-              <p>
-                {types.data.total === 0
-                  ? '还没有数据类型。'
-                  : '当前页没有数据类型，请翻页或刷新目录核对。'}
-              </p>
-            )}
-            <ul className="space-y-3">
-              {types.data.items.map((v) => (
-                <li key={v.id} className="rounded-md border p-3">
-                  <Button
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() => setSelected(v)}
+          <div className="table-wrap !rounded-none !border-0">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>名称</th>
+                  <th>代码</th>
+                  <th>状态</th>
+                  <th>字段</th>
+                  <th>去重</th>
+                  <th>更新时间</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {types.data.map((type) => (
+                  <tr
+                    key={type.id}
+                    data-clickable="true"
+                    onClick={() => setViewing(type.id)}
                   >
-                    {v.name} · {v.status} · 版本{v.revision}
-                  </Button>
-                  <p className="break-all text-xs">
-                    {v.id} · {v.code} · 去重范围：
-                    {v.definition.scope === 'owner'
-                      ? '同提交者'
-                      : '同类型全部提交者'}
-                  </p>
-                </li>
-              ))}
-            </ul>
-            <MetadataPagination
-              label="类型分页"
-              page={page}
-              pageSize={20}
-              total={types.data.total}
-              disabled={busy || types.isFetching}
-              onPage={(v) => {
-                setSelected(undefined);
-                setPage(v);
-              }}
-            />
-          </>
+                    <td className="font-medium">{type.name}</td>
+                    <td className="font-mono text-xs text-muted-foreground">
+                      {type.code}
+                    </td>
+                    <td>
+                      <span className={statusClass[type.status]}>
+                        {statusLabels[type.status]}
+                      </span>
+                    </td>
+                    <td>{type.definition.fields.length}</td>
+                    <td className="text-muted-foreground">
+                      {type.definition.mode === 'fields'
+                        ? `按 ${type.definition.pointers.map((p) => p.slice(1)).join('+')}`
+                        : '整条内容'}
+                    </td>
+                    <td className="whitespace-nowrap text-muted-foreground">
+                      {formatTime(type.updated_at)}
+                    </td>
+                    <td className="whitespace-nowrap text-right">
+                      {type.status === 'active' && (
+                        <Link
+                          to={`/data?type=${type.id}`}
+                          className="text-primary hover:underline"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          查看数据
+                        </Link>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
-      {selected && !types.isFetching && !types.isError && (
-        <TypeDetail
-          key={`${selected.id}:${selected.revision}`}
-          value={selected}
-          profile={profile}
-          refresh={() => {
-            setSelected(undefined);
-            void types.refetch();
+      {creating && (
+        <CreateDialog
+          initial={creating}
+          onClose={() => setCreating(undefined)}
+          onCreated={(type) => {
+            setCreating(undefined);
+            setNotice(
+              `数据模型“${type.name}”已创建为草稿，启用后才能接收数据。`,
+            );
+            void refresh();
+            setViewing(type.id);
           }}
         />
       )}
-      {allows(profile, 'data.type.manage') && (
-        <CreateType
-          refresh={() => {
-            setSelected(undefined);
-            void types.refetch();
+      {selected && (
+        <TypeDrawer
+          key={`${selected.id}:${selected.revision}`}
+          type={selected}
+          manage={manage}
+          onClose={() => setViewing(undefined)}
+          onChanged={(message) => {
+            setNotice(message);
+            void refresh();
+          }}
+          onClone={(draft) => {
+            setViewing(undefined);
+            setCreating(draft);
           }}
         />
       )}
     </main>
   );
 }
-function CreateType({ refresh }: { refresh: () => void }) {
-  const { session, busy } = useApplication();
-  const operation = useSecretOperation();
-  const [blocked, setBlocked] = useState(false);
+
+function CreateDialog({
+  initial,
+  onClose,
+  onCreated,
+}: {
+  initial: DesignerValue;
+  onClose: () => void;
+  onCreated: (type: DataType) => void;
+}) {
+  const { session } = useApplication();
+  const { withReauth, dialog } = useReauth();
+  const [value, setValue] = useState(initial);
+  const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string>();
-  const [definitionEpoch, setDefinitionEpoch] = useState(0);
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
-  const form = useForm<z.infer<typeof createForm>>({
-    resolver: zodResolver(createForm),
-    defaultValues: { code: '', name: '', definition: '' },
-  });
-  const definition = useWatch({ control: form.control, name: 'definition' });
-  async function submit(values: z.infer<typeof createForm>) {
-    if (blocked) return;
-    await operation.run(async () => {
-      try {
-        const result = await session.request({
+  const problem = validateDesign(value, false);
+  async function create() {
+    if (problem) return setMessage(problem);
+    setPending(true);
+    setMessage(undefined);
+    try {
+      const body = rawEnvelope(
+        { code: value.code, name: value.name.trim() },
+        'definition',
+        JSON.stringify(toDefinition(value)),
+      );
+      const type = await withReauth(() =>
+        session.request({
           method: 'POST',
           path: '/data-types',
-          body: rawEnvelope(
-            { code: values.code, name: values.name },
-            'definition',
-            values.definition,
-          ),
-          schema: typeSchema.refine(
-            (v) =>
-              v.code === values.code &&
-              v.name === values.name &&
-              v.status === 'draft' &&
-              v.revision === 1,
-          ),
-        });
-        if (alive.current) {
-          form.reset();
-          setMessage(`草稿已创建：${result.id}`);
-          refresh();
-        }
-      } catch (error) {
-        if (alive.current) {
-          const cancelled =
-            error instanceof ApiError && error.code === 'REQUEST_CANCELLED';
-          setBlocked(uncertainWrite(error) || cancelled);
-          setMessage(
-            cancelled
-              ? '创建请求已中断，结果尚未确认。请按原类型代码只读核对。'
-              : (dataError(error) ?? publicError(error)),
-          );
-        }
-      }
-    });
-  }
-  return (
-    <section className="panel space-y-4">
-      <h2 className="text-xl font-semibold">创建类型草稿</h2>
-      <p>
-        请先在个人资料验证当前密码。定义必须明确包含mode（fields/content）和scope（owner/type）；fields模式用pointers指定判重字段。未列业务字段仍完整加密保存。
-      </p>
-      {(message ?? operation.message) && (
-        <p role="alert">{message ?? operation.message}</p>
-      )}
-      {blocked ? (
-        <p className="notice">
-          创建结果尚未确认。请按代码刷新目录核对，不要直接重复创建。
-        </p>
-      ) : (
-        <form
-          className="space-y-4"
-          noValidate
-          onSubmit={(e) => {
-            void form.handleSubmit(submit)(e);
-          }}
-        >
-          <Field
-            id="type-code"
-            label="类型代码"
-            disabled={busy}
-            error={form.formState.errors.code?.message}
-            {...form.register('code')}
-          />
-          <Field
-            id="type-name"
-            label="类型名称"
-            disabled={busy}
-            error={form.formState.errors.name?.message}
-            {...form.register('name')}
-          />
-          <JsonField
-            id="type-definition"
-            label="类型定义（JSON对象）"
-            disabled={busy}
-            error={form.formState.errors.definition?.message}
-            {...form.register('definition', {
-              onChange: () => setDefinitionEpoch((v) => v + 1),
-            })}
-          />
-          <DefinitionAssistant
-            key={definitionEpoch}
-            id="create-definition-assistant"
-            value={definition}
-            disabled={busy}
-            onApply={(text) => {
-              form.setValue('definition', text, {
-                shouldDirty: true,
-                shouldValidate: true,
-              });
-              form.resetField('confirmed');
-              setMessage(undefined);
-            }}
-          />
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              disabled={busy}
-              {...form.register('confirmed')}
-            />
-            已确认去重范围及激活后冻结；type范围跨提交者拒重可能透露数据已存在
-          </label>
-          {form.formState.errors.confirmed && (
-            <p role="alert">{form.formState.errors.confirmed.message}</p>
-          )}
-          <Button type="submit" disabled={busy}>
-            创建草稿
-          </Button>
-        </form>
-      )}
-    </section>
-  );
-}
-function TypeDetail({
-  value,
-  profile,
-  refresh,
-}: {
-  value: DataType;
-  profile: Profile;
-  refresh: () => void;
-}) {
-  const { session, busy } = useApplication();
-  const operation = useSecretOperation();
-  const [definition, setDefinition] = useState(
-    JSON.stringify(value.definition, null, 2),
-  );
-  const [definitionEpoch, setDefinitionEpoch] = useState(0);
-  const [confirmed, setConfirmed] = useState(false);
-  const [blocked, setBlocked] = useState(false);
-  const [message, setMessage] = useState<string>();
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
-  async function change(target: 'definition' | 'status') {
-    if (blocked || !confirmed) return;
-    await operation.run(async () => {
-      try {
-        const status = value.status === 'active' ? 'paused' : 'active';
-        const body =
-          target === 'definition'
-            ? rawEnvelope(
-                { expected_revision: value.revision },
-                'definition',
-                definition,
-              )
-            : { expected_revision: value.revision, status };
-        await session.request({
-          method: 'PUT',
-          path: `/data-types/${value.id}/${target}`,
           body,
           schema: typeSchema.refine(
-            (v) =>
-              v.id === value.id &&
-              v.revision === value.revision + 1 &&
-              (target !== 'status' || v.status === status),
+            (v) => v.code === value.code && v.status === 'draft',
           ),
-        });
-        if (alive.current) refresh();
-      } catch (error) {
-        if (alive.current) {
-          const cancelled =
-            error instanceof ApiError && error.code === 'REQUEST_CANCELLED';
-          setBlocked(uncertainWrite(error) || cancelled);
-          setMessage(
-            cancelled
-              ? '修改请求已中断，结果尚未确认。请刷新目录核对当前版本。'
-              : (dataError(error) ?? publicError(error)),
-          );
-        }
-      }
-    });
+        }),
+      );
+      onCreated(type);
+    } catch (error) {
+      setMessage(failure(error));
+    } finally {
+      setPending(false);
+    }
   }
   return (
-    <section className="panel space-y-4">
-      <h2 className="text-xl font-semibold">类型定义：{value.name}</h2>
-      <pre className="overflow-auto whitespace-pre-wrap break-all">
-        {JSON.stringify(value.definition, null, 2)}
-      </pre>
-      {allows(profile, 'data.type.manage') && (
-        <>
-          <p>
-            首次激活会永久冻结定义；暂停只停止接收，已授权历史读取仍可用。type范围跨提交者拒重可能透露数据已存在，请确认共享用途。
-          </p>
-          {(message ?? operation.message) && (
-            <p role="alert">{message ?? operation.message}</p>
+    <>
+      <Modal title="新建数据模型" onClose={onClose} wide>
+        <div className="space-y-5">
+          <ModelDesigner value={value} onChange={setValue} disabled={pending} />
+          {message && (
+            <p role="alert" className="notice text-destructive">
+              {message}
+            </p>
           )}
-          {blocked ? (
-            <p>结果未知，请刷新目录核对，禁止直接重复写入。</p>
+          <div className="flex justify-end gap-2 border-t border-border pt-4">
+            <Button variant="outline" onClick={onClose} disabled={pending}>
+              取消
+            </Button>
+            <Button
+              onClick={() => void create()}
+              disabled={pending || Boolean(problem)}
+            >
+              {pending ? '正在创建…' : '创建数据模型'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+      {dialog}
+    </>
+  );
+}
+
+function TypeDrawer({
+  type,
+  manage,
+  onClose,
+  onChanged,
+  onClone,
+}: {
+  type: DataType;
+  manage: boolean;
+  onClose: () => void;
+  onChanged: (message: string) => void;
+  onClone: (draft: DesignerValue) => void;
+}) {
+  const { session } = useApplication();
+  const { withReauth, dialog } = useReauth();
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState<string>();
+  const [editing, setEditing] = useState<DesignerValue>();
+  const columns = typeColumns(type);
+  const draft = fromType(type);
+
+  async function setStatus(status: 'active' | 'paused') {
+    setPending(true);
+    setMessage(undefined);
+    try {
+      await withReauth(() =>
+        session.request({
+          method: 'PUT',
+          path: `/data-types/${type.id}/status`,
+          body: { expected_revision: type.revision, status },
+          schema: typeSchema.refine(
+            (v) => v.id === type.id && v.status === status,
+          ),
+        }),
+      );
+      onChanged(
+        status === 'active'
+          ? `“${type.name}”已启用，现在可以接收数据。`
+          : `“${type.name}”已暂停接收，已有数据不受影响。`,
+      );
+      onClose();
+    } catch (error) {
+      setMessage(failure(error));
+    } finally {
+      setPending(false);
+    }
+  }
+  async function saveDraft() {
+    if (!editing) return;
+    const problem = validateDesign(editing, true);
+    if (problem) return setMessage(problem);
+    setPending(true);
+    setMessage(undefined);
+    try {
+      await withReauth(() =>
+        session.request({
+          method: 'PUT',
+          path: `/data-types/${type.id}/definition`,
+          body: rawEnvelope(
+            { expected_revision: type.revision },
+            'definition',
+            JSON.stringify(toDefinition(editing)),
+          ),
+          schema: typeSchema.refine((v) => v.id === type.id),
+        }),
+      );
+      onChanged(`“${type.name}”的草稿已保存。`);
+      onClose();
+    } catch (error) {
+      setMessage(failure(error));
+    } finally {
+      setPending(false);
+    }
+  }
+  const cloneName = `${type.name}（新版本）`;
+  const cloneCode = `${type.code}_v2`.slice(0, 64);
+  return (
+    <>
+      <Modal
+        variant="drawer"
+        title={type.name}
+        description={`代码 ${type.code} · 版本 ${type.revision}`}
+        onClose={onClose}
+        wide={Boolean(editing)}
+      >
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={statusClass[type.status]}>
+              {statusLabels[type.status]}
+            </span>
+            <span className="text-xs text-muted-foreground">
+              创建于 {formatTime(type.created_at)}
+              {type.frozen_at && ` · 启用后配置已固定`}
+            </span>
+          </div>
+          {message && (
+            <p role="alert" className="notice text-destructive">
+              {message}
+            </p>
+          )}
+          {editing ? (
+            <>
+              <ModelDesigner
+                value={editing}
+                onChange={setEditing}
+                codeLocked
+                disabled={pending}
+              />
+              <div className="flex justify-end gap-2">
+                <Button
+                  variant="outline"
+                  disabled={pending}
+                  onClick={() => setEditing(undefined)}
+                >
+                  放弃修改
+                </Button>
+                <Button disabled={pending} onClick={() => void saveDraft()}>
+                  保存草稿
+                </Button>
+              </div>
+            </>
           ) : (
             <>
-              {value.status === 'draft' && (
-                <>
-                  <JsonField
-                    id="edit-definition"
-                    label="修订草稿定义"
-                    value={definition}
-                    disabled={busy}
-                    onChange={(e) => {
-                      setDefinition(e.target.value);
-                      setDefinitionEpoch((v) => v + 1);
-                    }}
-                  />
-                  <DefinitionAssistant
-                    key={definitionEpoch}
-                    id={`edit-definition-assistant-${value.id}`}
-                    value={definition}
-                    disabled={busy}
-                    onApply={(text) => {
-                      setDefinition(text);
-                      setConfirmed(false);
-                      setMessage(undefined);
-                    }}
-                  />
-                </>
+              <section>
+                <h3 className="mb-2 text-sm font-semibold">字段</h3>
+                {columns.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    该模型没有声明字段，数据以任意 JSON 对象提交。
+                  </p>
+                ) : (
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>字段</th>
+                          <th>类型</th>
+                          <th>必填</th>
+                          <th>去重</th>
+                          <th>列表显示</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {columns.map((c) => (
+                          <tr key={c.pointer}>
+                            <td className="font-mono text-xs">
+                              {c.pointer.slice(1)}
+                            </td>
+                            <td>
+                              {c.kind === 'json'
+                                ? '多类型'
+                                : kindLabels[c.kind as FieldKind]}
+                            </td>
+                            <td>{c.required ? '是' : ''}</td>
+                            <td>{c.unique ? '是' : ''}</td>
+                            <td>{c.shown ? '是' : ''}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+              <p className="text-sm text-muted-foreground">
+                去重：
+                {type.definition.mode === 'fields'
+                  ? `按字段 ${type.definition.pointers.map((p) => p.slice(1)).join('、')} 判断`
+                  : '整条内容完全一致才算重复'}
+                ，范围为
+                {type.definition.scope === 'type'
+                  ? '所有提交者之间'
+                  : '同一提交者自己的数据'}
+                。
+              </p>
+              {manage && (
+                <div className="flex flex-wrap gap-2 border-t border-border pt-4">
+                  {type.status === 'draft' && (
+                    <>
+                      <Button
+                        disabled={pending}
+                        onClick={() => void setStatus('active')}
+                      >
+                        启用并开始接收
+                      </Button>
+                      <Button
+                        variant="outline"
+                        disabled={pending || !draft}
+                        title={
+                          draft
+                            ? undefined
+                            : '该草稿使用了设计器不支持的高级配置'
+                        }
+                        onClick={() =>
+                          draft &&
+                          setEditing({
+                            ...draft,
+                            name: type.name,
+                            code: type.code,
+                          })
+                        }
+                      >
+                        修改草稿
+                      </Button>
+                    </>
+                  )}
+                  {type.status === 'active' && (
+                    <Button
+                      variant="outline"
+                      disabled={pending}
+                      onClick={() => void setStatus('paused')}
+                    >
+                      暂停接收
+                    </Button>
+                  )}
+                  {type.status === 'paused' && (
+                    <Button
+                      disabled={pending}
+                      onClick={() => void setStatus('active')}
+                    >
+                      恢复接收
+                    </Button>
+                  )}
+                  <Button
+                    variant="outline"
+                    disabled={pending || !draft}
+                    title={
+                      draft ? undefined : '该模型使用了设计器不支持的高级配置'
+                    }
+                    onClick={() =>
+                      draft &&
+                      onClone({ ...draft, name: cloneName, code: cloneCode })
+                    }
+                  >
+                    <Icon name="copy" />
+                    复制为新模型
+                  </Button>
+                </div>
               )}
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={confirmed}
-                  disabled={busy}
-                  onChange={(e) => setConfirmed(e.target.checked)}
-                />
-                确认当前版本、去重范围和本次状态变更影响
-              </label>
-              {value.status === 'draft' && (
-                <Button
-                  disabled={busy || !confirmed || !jsonObject(definition)}
-                  onClick={() => void change('definition')}
-                >
-                  保存草稿定义
-                </Button>
+              {type.status !== 'draft' && (
+                <p className="text-xs leading-5 text-muted-foreground">
+                  启用后字段与去重规则不可再改（保证历史数据判重一致）。需要调整时，请“复制为新模型”，修改后启用新模型并暂停旧模型。
+                </p>
               )}
-              <Button
-                disabled={busy || !confirmed}
-                onClick={() => void change('status')}
-              >
-                {value.status === 'active'
-                  ? '暂停接收'
-                  : value.status === 'paused'
-                    ? '恢复接收'
-                    : '激活并冻结类型'}
-              </Button>
             </>
           )}
-        </>
-      )}
-    </section>
+        </div>
+      </Modal>
+      {dialog}
+    </>
   );
 }

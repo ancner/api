@@ -47,7 +47,9 @@ class SqlPresenceRepository:
         return user, credential
 
     async def now(self) -> datetime:
-        value = await self._work.session.scalar(sa.select(sa.func.clock_timestamp()))
+        value = await self._work.session.scalar(
+            sa.select(sa.func.clock_timestamp(type_=sa.DateTime(timezone=True)))
+        )
         assert isinstance(value, datetime)
         return value
 
@@ -85,7 +87,9 @@ class SqlPresenceRepository:
                     users.c.auth_epoch,
                     device_presence.c.auth_epoch.label("heartbeat_epoch"),
                     device_presence.c.last_heartbeat_at,
-                    sa.func.statement_timestamp().label("checked_at"),
+                    sa.func.statement_timestamp(type_=sa.DateTime(timezone=True)).label(
+                        "checked_at"
+                    ),
                 )
                 .select_from(
                     devices.join(users, users.c.id == devices.c.id).outerjoin(

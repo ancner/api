@@ -6,7 +6,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from redis.asyncio import Redis
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from api_platform.bootstrap.settings import Settings
 from api_platform.infrastructure.database import SqlAlchemyUnitOfWork
@@ -57,33 +62,56 @@ class Resources:
         return SqlManagementWork(self.sessions)
 
 
+def _create_engine(settings: Settings) -> AsyncEngine:
+    url = settings.database_url.get_secret_value()
+    if url.startswith("sqlite+aiosqlite:"):
+        # Development only (validated by Settings): see api_platform.dev.
+        from api_platform.dev.sqlite_compat import install_connection_hooks
+
+        engine = create_async_engine(
+            url, echo=False, hide_parameters=True, connect_args={"timeout": 15}
+        )
+        install_connection_hooks(engine.sync_engine)
+        return engine
+    return create_async_engine(
+        url,
+        echo=False,
+        hide_parameters=True,
+        pool_pre_ping=True,
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
+        pool_timeout=settings.db_pool_timeout_seconds,
+        connect_args={
+            "timeout": settings.db_connect_timeout_seconds,
+            "server_settings": {
+                "statement_timeout": str(settings.db_statement_timeout_ms),
+                "lock_timeout": str(settings.db_lock_timeout_ms),
+                "timezone": "UTC",
+            },
+        },
+    )
+
+
+def _create_redis(settings: Settings) -> Redis:
+    url = settings.redis_url.get_secret_value()
+    if url.startswith("memory:"):
+        from api_platform.dev.memory_redis import MemoryRedis
+
+        return MemoryRedis()  # type: ignore[return-value]
+    return Redis.from_url(
+        url,
+        socket_timeout=settings.redis_timeout_seconds,
+        socket_connect_timeout=settings.redis_timeout_seconds,
+        max_connections=settings.redis_max_connections,
+        decode_responses=True,
+    )
+
+
 @asynccontextmanager
 async def open_resources(settings: Settings) -> AsyncIterator[Resources]:
     async with AsyncExitStack() as stack:
-        engine = create_async_engine(
-            settings.database_url.get_secret_value(),
-            echo=False,
-            hide_parameters=True,
-            pool_pre_ping=True,
-            pool_size=settings.db_pool_size,
-            max_overflow=settings.db_max_overflow,
-            pool_timeout=settings.db_pool_timeout_seconds,
-            connect_args={
-                "timeout": settings.db_connect_timeout_seconds,
-                "server_settings": {
-                    "statement_timeout": str(settings.db_statement_timeout_ms),
-                    "lock_timeout": str(settings.db_lock_timeout_ms),
-                    "timezone": "UTC",
-                },
-            },
-        )
+        engine = _create_engine(settings)
         stack.push_async_callback(engine.dispose)
-        redis = Redis.from_url(
-            settings.redis_url.get_secret_value(),
-            socket_timeout=settings.redis_timeout_seconds,
-            socket_connect_timeout=settings.redis_timeout_seconds,
-            max_connections=settings.redis_max_connections,
-            decode_responses=True,
-        )
+        redis = _create_redis(settings)
         stack.push_async_callback(redis.aclose)
         yield Resources(async_sessionmaker(engine, expire_on_commit=False), redis)

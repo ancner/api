@@ -9,7 +9,9 @@ export default defineConfig(({ command, mode }) => {
   const target =
     command === 'serve'
       ? devProxyTarget(
-          loadEnv(mode, process.cwd(), 'API_DEV_').API_DEV_BACKEND_URL,
+          // Defaults to the local development backend (`python -m api_platform.dev`).
+          loadEnv(mode, process.cwd(), 'API_DEV_').API_DEV_BACKEND_URL ??
+            'http://127.0.0.1:8000',
         )
       : undefined;
   return {

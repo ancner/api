@@ -2567,7 +2567,7 @@ describe('identity pages with protocol adapter', () => {
     const { calls, application, user } = fixture();
     await fillLogin(user);
     await user.click(screen.getByRole('button', { name: '登录' }));
-    await screen.findByRole('heading', { name: '个人资料' });
+    await screen.findByRole('heading', { name: '概览' });
     const login = calls.find((call) => call.url === '/auth/login');
     expect(JSON.parse(login?.data as string)).toEqual({
       username: 'fixture',
@@ -2619,7 +2619,7 @@ describe('identity pages with protocol adapter', () => {
     await user.click(pending);
     expect(calls.filter((call) => call.url === '/auth/login')).toHaveLength(1);
     await act(async () => finish(ok({ ...tokens, csrf_token: 'csrf-test' })));
-    await screen.findByRole('heading', { name: '个人资料' });
+    await screen.findByRole('heading', { name: '概览' });
   });
 
   it('routes temporary login to password change and hides reauthentication', async () => {

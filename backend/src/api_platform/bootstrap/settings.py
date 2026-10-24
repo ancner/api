@@ -3,7 +3,7 @@
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -43,9 +43,14 @@ class Settings(BaseSettings):
 
     @field_validator("database_url")
     @classmethod
-    def validate_database_url(cls, value: SecretStr) -> SecretStr:
+    def validate_database_url(cls, value: SecretStr, info: ValidationInfo) -> SecretStr:
         try:
             url = make_url(value.get_secret_value())
+            if url.drivername == "sqlite+aiosqlite":
+                # Local development only: SQLite cannot reproduce PostgreSQL locking semantics.
+                if info.data.get("environment") == "development" and url.database:
+                    return value
+                raise ValueError
             valid = (
                 url.drivername == "postgresql+asyncpg"
                 and bool(url.host)
@@ -61,9 +66,14 @@ class Settings(BaseSettings):
 
     @field_validator("redis_url")
     @classmethod
-    def validate_redis_url(cls, value: SecretStr) -> SecretStr:
+    def validate_redis_url(cls, value: SecretStr, info: ValidationInfo) -> SecretStr:
         try:
             url = urlsplit(value.get_secret_value())
+            if url.scheme == "memory":
+                # Local development only: an in-process stand-in for Redis.
+                if info.data.get("environment") == "development":
+                    return value
+                raise ValueError
             valid = (
                 url.scheme in {"redis", "rediss"}
                 and bool(url.hostname)

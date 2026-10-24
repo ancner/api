@@ -25,3 +25,6 @@ Thumbs.db
 /deploy/appliance/data/
 /deploy/dockge/data/
 *.apibak
+
+# local development state (SQLite db, generated dev secrets)
+.dev/

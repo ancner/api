@@ -1,5 +1,6 @@
 """One SQL snapshot per aggregate; no payload reads or business row locks."""
 
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -28,7 +29,10 @@ def statistic_query(
         "publications": data_publications,
         "claims": data_claim_requests,
     }[kind]
-    columns = [sa.func.count().label("total"), sa.func.statement_timestamp().label("as_of")]
+    columns: list[sa.ColumnElement[Any]] = [
+        sa.func.count().label("total"),
+        sa.func.statement_timestamp(type_=sa.DateTime(timezone=True)).label("as_of"),
+    ]
     if kind != "records":
         field = table.c.status if kind == "publications" else table.c.outcome
         values = (
