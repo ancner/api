@@ -119,7 +119,10 @@ services:
       data: {}
       edge:
         aliases: ["${COMPOSE_PROJECT_NAME:-api}-app"]
-    ports: ["127.0.0.1:8080:8000"]
+    ports:
+      # Host address:host port:container port. Change 8080 to your chosen host port.
+      # For direct remote HTTP access, use "8080:8000" instead of the loopback binding.
+      - "127.0.0.1:8080:8000"
     depends_on:
       initialize: { condition: service_completed_successfully }
     restart: unless-stopped
