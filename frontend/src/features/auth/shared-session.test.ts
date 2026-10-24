@@ -97,6 +97,87 @@ afterEach(() => {
 });
 
 describe('HTTP shared session coordination', () => {
+  it('does not silently restore the same browser login after shared logout storage fails', async () => {
+    const f = fixture();
+    let blocked = false;
+    const storage: SharedStorage = {
+      ...f.storage,
+      async update(change) {
+        if (blocked) throw new ApiError(0, 'AUTH_STORAGE_UNAVAILABLE');
+        return f.storage.update(change);
+      },
+    };
+    const a = createSharedSession(f.api, vi.fn(), storage);
+    await a.initialize();
+    await a.login('synthetic', 'synthetic-password');
+    blocked = true;
+    await expect(a.logout()).rejects.toMatchObject({
+      code: 'AUTH_STORAGE_UNAVAILABLE',
+    });
+    expect(a.store.getState()).toMatchObject({
+      status: 'anonymous',
+      coordinationFailure: 'AUTH_SHARED_LOGOUT_INCOMPLETE',
+    });
+    blocked = false;
+    const attempts = f.calls.length;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(f.calls.length).toBe(attempts);
+    expect(a.store.getState().status).toBe('anonymous');
+    // The failure must not claim that other pages or the server were logged out.
+    expect((await f.storage.read()).phase).toBe('ready');
+  });
+
+  it('discards an old business response without clearing a newer explicit login', async () => {
+    const f = fixture();
+    let finish: ((value: unknown) => void) | undefined;
+    const result = new Promise<unknown>((resolve) => {
+      finish = resolve;
+    });
+    const api: ApiClient = {
+      async request(request) {
+        return request.path === '/me'
+          ? request.schema.parse(await result)
+          : f.api.request(request);
+      },
+    };
+    const a = createSharedSession(api, vi.fn(), f.storage);
+    await a.initialize();
+    await a.login('synthetic', 'synthetic-password');
+    const pending = a
+      .request({
+        method: 'GET',
+        path: '/me',
+        schema: z.object({ id: z.string() }),
+      })
+      .catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(0);
+    a.clear();
+    await a.login('synthetic', 'synthetic-password');
+    const generation = (await f.storage.read()).generation;
+    finish?.({ id: 'old-private-result' });
+    expect(await pending).toMatchObject({ code: 'REQUEST_CANCELLED' });
+    expect(a.store.getState().status).toBe('authenticated');
+    expect((await f.storage.read()).generation).toBe(generation);
+  });
+
+  it('preserves the original forced password change response behavior', async () => {
+    const f = fixture();
+    const api: ApiClient = {
+      async request(request) {
+        if (request.path === '/me')
+          throw new ApiError(403, 'AUTH_PASSWORD_CHANGE_REQUIRED');
+        return f.api.request(request);
+      },
+    };
+    const a = createSharedSession(api, vi.fn(), f.storage);
+    await a.initialize();
+    await a.login('synthetic', 'synthetic-password');
+    await expect(
+      a.request({ method: 'GET', path: '/me', schema: z.object({}) }),
+    ).rejects.toMatchObject({ code: 'AUTH_PASSWORD_CHANGE_REQUIRED' });
+    expect(a.store.getState().status).toBe('password_change_required');
+  });
+
   it('restores multiple pages serially without password replay or stale refresh reuse', async () => {
     const f = fixture();
     const a = createSharedSession(f.api, vi.fn(), f.storage);

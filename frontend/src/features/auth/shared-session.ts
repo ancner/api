@@ -48,6 +48,7 @@ export function createSharedSession(
   let epoch = 0;
   let access: string | undefined;
   let generation: string | undefined;
+  let suppressedGeneration: string | undefined;
   let controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let refreshPending: Promise<void> | undefined;
@@ -162,6 +163,7 @@ export function createSharedSession(
         invalidate('anonymous');
         return;
       }
+      if (version !== epoch) throw new ApiError(0, 'REQUEST_CANCELLED');
       lease = taken;
       const secret = credentials(lease);
       const tokens = await api.request({
@@ -202,6 +204,7 @@ export function createSharedSession(
     if (loginPending || closing || refreshPending)
       throw new ApiError(0, 'AUTH_OPERATION_PENDING');
     loginPending = true;
+    suppressedGeneration = undefined;
     invalidate('initializing');
     const version = epoch;
     let lease: SharedLease | undefined;
@@ -213,6 +216,7 @@ export function createSharedSession(
       }
       if (taken.phase !== 'working')
         throw new ApiError(0, 'AUTH_RECOVERY_UNKNOWN');
+      if (version !== epoch) throw new ApiError(0, 'REQUEST_CANCELLED');
       lease = taken;
       const context = await api.request({
         method: 'POST',
@@ -223,6 +227,7 @@ export function createSharedSession(
         bootstrap: true,
         signal: controller.signal,
       });
+      if (version !== epoch) throw new ApiError(0, 'REQUEST_CANCELLED');
       const tokens = await api.request({
         method: 'POST',
         path: '/auth/login',
@@ -250,6 +255,7 @@ export function createSharedSession(
   }
   async function end() {
     const expected = generation;
+    suppressedGeneration = expected;
     let captured: SharedSecrets | undefined;
     const deadline = Date.now() + 10_000;
     while (true) {
@@ -269,15 +275,19 @@ export function createSharedSession(
     invalidate('anonymous');
     notify();
     if (!captured) throw new ApiError(0, 'AUTH_LOGOUT_UNKNOWN');
-    await api.request({
-      method: 'POST',
-      path: '/auth/logout',
-      body: {},
-      schema: z.object({}),
-      sessionTransport: 'shared',
-      refreshToken: captured.refresh_token,
-      csrfToken: captured.csrf_token,
-    });
+    try {
+      await api.request({
+        method: 'POST',
+        path: '/auth/logout',
+        body: {},
+        schema: z.object({}),
+        sessionTransport: 'shared',
+        refreshToken: captured.refresh_token,
+        csrfToken: captured.csrf_token,
+      });
+    } catch {
+      throw new ApiError(0, 'AUTH_LOGOUT_UNKNOWN');
+    }
   }
   function logout() {
     if (!closing)
@@ -285,7 +295,9 @@ export function createSharedSession(
         .catch((error: unknown) => {
           invalidate(
             'anonymous',
-            error instanceof ApiError ? error.code : 'AUTH_STORAGE_UNAVAILABLE',
+            error instanceof ApiError && error.code === 'AUTH_LOGOUT_UNKNOWN'
+              ? error.code
+              : 'AUTH_SHARED_LOGOUT_INCOMPLETE',
           );
           throw error;
         })
@@ -295,6 +307,7 @@ export function createSharedSession(
     return closing;
   }
   async function request<T>(options: SharedRequest<T>): Promise<T> {
+    if (options.signal?.aborted) throw new ApiError(0, 'REQUEST_CANCELLED');
     if (!generation || !access) throw new ApiError(401, 'AUTH_INVALID');
     const expected = generation;
     const version = epoch;
@@ -320,6 +333,7 @@ export function createSharedSession(
         lease = taken;
       }
       await current(expected);
+      if (version !== epoch) throw new ApiError(0, 'REQUEST_CANCELLED');
       const result = await api.request({
         ...operation,
         accessToken: access,
@@ -334,7 +348,9 @@ export function createSharedSession(
           ? AbortSignal.any([signal, controller.signal])
           : controller.signal,
       });
+      if (version !== epoch) throw new ApiError(0, 'REQUEST_CANCELLED');
       await current(expected);
+      if (version !== epoch) throw new ApiError(0, 'REQUEST_CANCELLED');
       if (lease) {
         const ended =
           lease.operation_kind === 'password' ||
@@ -358,6 +374,13 @@ export function createSharedSession(
         invalidate('anonymous');
         notify();
       }
+      if (
+        error instanceof ApiError &&
+        error.code === 'AUTH_PASSWORD_CHANGE_REQUIRED'
+      ) {
+        store.setState({ status: 'password_change_required' });
+        clearQueries();
+      }
       throw error;
     }
   }
@@ -369,7 +392,12 @@ export function createSharedSession(
       const value = await storage.read();
       if (generation && value.generation !== generation)
         invalidate('anonymous');
-      if (!generation && value.phase === 'ready') await refresh();
+      if (
+        !generation &&
+        value.phase === 'ready' &&
+        value.generation !== suppressedGeneration
+      )
+        await refresh();
     } catch {
       invalidate('unavailable', 'AUTH_STORAGE_UNAVAILABLE');
     } finally {
@@ -404,6 +432,7 @@ export function createSharedSession(
   });
   function clear() {
     const expected = generation;
+    suppressedGeneration = expected;
     invalidate('anonymous');
     if (expected)
       void storage

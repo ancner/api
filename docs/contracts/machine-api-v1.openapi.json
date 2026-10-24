@@ -16,8 +16,8 @@
     }
   ],
   "x-source-ast-sha256": {
-    "presentation/auth.py": "9cd5602c8b27f74c717fab4372bd0d554e0a019a103361fadaa80f9649245dcd",
-    "presentation/identity.py": "2060a76e65dc8f0a097489fa47efdaec6877db3c81060a90be331d018b486fcb",
+    "presentation/auth.py": "93835d793fbaf981a34ef884c9a417f27560e98f37fa29c03b0c358e481f164d",
+    "presentation/identity.py": "4d35465224c4eeb00c75fd99c4e67ae13a3bf972c9963b8dd2fa076f0d656095",
     "presentation/http.py": "e691f5e499b28bfdb8ddb84c25267d104e14b6bfe49702085848e5c504ca9c57",
     "presentation/data_types.py": "1e750316b03c79646925c3fd0719156883c6f64f16ae10d6a8e2ccafc3506a41",
     "presentation/data_records.py": "70a9e048d0a89eafce889b424c44b2b3c8fc65b31058cd33feb3a2f8a34aaab3",
@@ -38,7 +38,7 @@
     "domain/task_rules.py": "67cfd0c1f8af471338fa2fbbdcca6de3db8855b389f4def5809e7e2fae2aeb80",
     "bootstrap/app.py": "0c71e9cf4ae0b22758a8d79bfdad3baa7de2d29e4695ae67bb1ad1c923e54daf",
     "bootstrap/settings.py": "e2863ec2d67b195369174b23caaea5b639db20ac924f562d155b0d4eff6fd656",
-    "bootstrap/auth_operations.py": "4ba5095a57bcacddb66472047a4298651c3450ea67e84031c92495fd93ce7aa4",
+    "bootstrap/auth_operations.py": "660e0df84cee3e2236eb4b2c6161fad74c722577fddf6b2e1573bdc3a949901a",
     "bootstrap/task_operations.py": "2c4d7da29642c5e9fa559778ed78d68cc3fedd29ddb4754ba503a414b5d8f993",
     "bootstrap/data_operations.py": "13f263b9af6ac8bf1db48a7536ba68c43c803b092e1169468dfa722c5e0d27f8",
     "infrastructure/credentials.py": "045805958dd17f85ab03bcfcfd204a8845a545bb13bd457d98719607ac4b0346",

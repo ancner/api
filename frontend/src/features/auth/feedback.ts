@@ -4,6 +4,8 @@ import { isCoordinationFailure } from './cookie-coordination';
 export function publicError(error: unknown): string {
   if (!(error instanceof ApiError)) return '操作未完成，请稍后再试。';
   const messages: Record<string, string> = {
+    AUTH_SHARED_LOGOUT_INCOMPLETE:
+      '仅当前页面已退出，共享登录存储未能清除；其他标签可能仍登录，请重试退出。',
     AUTH_STORAGE_UNAVAILABLE:
       '浏览器登录存储不可用，请检查浏览器设置后重新登录。',
     AUTH_RECOVERY_UNKNOWN: '登录恢复结果未知，请使用账号密码重新登录。',
