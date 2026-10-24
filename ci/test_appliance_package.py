@@ -87,6 +87,16 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(actual.returncode, 0)
         yaml = actual.stdout
         packed = gzip.compress(archive().read(), mtime=0)
+        self.assertEqual(run("verify", packed).returncode, 0)
+        self.assertEqual(run("verify-text", b"public release metadata").returncode, 0)
+        leaked = environment()["APPLIANCE_SETUP_CODE"].encode()
+        for action, content in (
+            ("verify", gzip.compress(archive(leaked).read(), mtime=0)),
+            ("verify-text", leaked),
+        ):
+            rejected = run(action, content)
+            self.assertEqual(rejected.returncode, 1)
+            self.assertEqual(rejected.stdout, b"")
         actual = run(
             "manifest",
             packed,
@@ -119,7 +129,7 @@ class PackageTests(unittest.TestCase):
         source = gzip.compress(archive().read(), mtime=0)
         result = package.manifest(env, record(), io.BytesIO(source), yaml)
         self.assertEqual(result["schema_version"], 4)
-        self.assertEqual(result["layout"], "dockge-auto-v2")
+        self.assertEqual(result["layout"], "dockge-auto-v3")
         self.assertEqual(set(result["images"]), set(package.SERVICES))
         self.assertEqual(result["archive"]["format"], "docker-save+gzip")
         self.assertEqual(result["archive"]["sha256"], hashlib.sha256(source).hexdigest())
@@ -136,6 +146,7 @@ class PackageTests(unittest.TestCase):
             ("source_commit", "d" * 40),
             ("schema_version", 3),
             ("layout", "dockge-auto-v1"),
+            ("layout", "dockge-auto-v2"),
         ):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 package.checked(environment(), dict(value, **{key: change}))
@@ -150,6 +161,7 @@ class PackageTests(unittest.TestCase):
             "api-platform/app:RELEASE_TAG\n" * 2,
             valid_template + "API_PUBLIC_ORIGIN: https://api.test\n",
             valid_template + "API_TRUSTED_PROXIES: 127.0.0.1\n",
+            valid_template + "API_SETUP_CODE: synthetic\n",
         ):
             with self.subTest(size=len(invalid)), self.assertRaises(ValueError):
                 package.compose(environment(), invalid)

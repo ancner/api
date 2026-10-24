@@ -23,7 +23,7 @@ COPY --from=build --chown=app:app /app/.venv /app/.venv
 COPY --from=frontend --chown=app:app /web/dist /app/frontend
 COPY --chown=app:app backend/logging.json backend/alembic.ini ./
 COPY --chown=app:app backend/migrations ./migrations
-COPY --chown=app:app deploy/appliance/__init__.py deploy/appliance/storage.py deploy/appliance/configuration.py deploy/appliance/initialization.py deploy/appliance/setup_service.py deploy/appliance/origins.py deploy/appliance/web.py deploy/appliance/launch.py /opt/appliance/
+COPY --chown=app:app deploy/appliance/__init__.py deploy/appliance/storage.py deploy/appliance/configuration.py deploy/appliance/initialization.py deploy/appliance/setup_service.py deploy/appliance/setup_code.py deploy/appliance/origins.py deploy/appliance/web.py deploy/appliance/launch.py /opt/appliance/
 COPY --chown=app:app deploy/bundle/control.py deploy/bundle/runtime.py /opt/bundle/
 COPY deploy/bundle/REDIS-LICENSE.txt deploy/bundle/POSTGRES-LICENSE.txt /usr/share/doc/api-platform/
 USER 10001:10001

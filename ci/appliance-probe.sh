@@ -1,6 +1,7 @@
 #!/bin/sh
 # Exact delivered YAML and reloaded images; no build/pull or product-side tooling.
 set -eu
+set -o pipefail
 set +x
 test "${CI:-}" = true && test "${CI_PROJECT_ID:-}" = 4
 test "${DOCKER_HOST:-}" = tcp://docker:2376 && test "${DOCKER_TLS_VERIFY:-}" = 1
@@ -12,7 +13,7 @@ proxy_image="${APPLIANCE_PROXY_IMAGE:?}"
 work="${CI_PROJECT_DIR:?}/.cache/appliance-delivery-$CI_JOB_ID"
 source_yaml="$work/compose.yaml"
 test -f "$source_yaml" && test ! -e "$work/ci.yaml"
-if grep -Eq 'API_PUBLIC_ORIGIN|API_TRUSTED_PROXIES' "$source_yaml"; then
+if grep -Eq 'API_PUBLIC_ORIGIN|API_TRUSTED_PROXIES|API_SETUP_CODE' "$source_yaml"; then
   echo 'Delivered port-only YAML unexpectedly contains legacy network inputs.' >&2
   exit 1
 fi
@@ -42,13 +43,8 @@ docker run --rm --pull never --network none --read-only --cap-drop ALL \
 docker run --rm --pull never --network none --read-only --cap-drop ALL \
   --cap-add CHOWN --cap-add DAC_OVERRIDE --user 0:0 --memory 256m --cpus 1 \
   -e CI -e CI_PROJECT_ID -v "$project-tls:/tls" -v "$project-ca:/ca" "$fixture_image" tls
-AUTO_SETUP_CODE="${APPLIANCE_SETUP_CODE:?}"
-export AUTO_SETUP_CODE
 cat > "$work/ci.yaml" <<'YAML'
 services:
-  prepare:
-    environment:
-      API_SETUP_CODE: ${AUTO_SETUP_CODE:?}
   app:
     ports: !reset []
 YAML
@@ -60,6 +56,12 @@ test "$(compose ps -q --status running | wc -l | tr -d ' ')" = 3
 for service in prepare initialize; do
   test "$(docker inspect --format '{{.State.ExitCode}}' "$(compose ps -aq "$service")")" = 0
 done
+capture() {
+  docker logs "$(compose ps -aq prepare)" 2>&1 |
+    docker run --rm --interactive --pull never --network none --read-only --tmpfs /tmp \
+      --user 1000:1000 --cap-drop ALL -v "$credentials_volume:/credentials" "$fixture_image" "$1"
+}
+capture capture-code
 proxy() {
   docker run --detach --pull never --name "$project-entry" --network "${project}_edge" \
     --network-alias api.test --read-only --tmpfs /tmp --cap-drop ALL \
@@ -88,10 +90,12 @@ sql
 docker rm -f "$project-entry" >/dev/null
 compose down --timeout 30
 compose up --detach --wait --wait-timeout 240
+capture no-code-log
 proxy
 protocol delivered-restart
 protocol restart
 sql
+sh ci/automatic-code-faults.sh "$project" "$source_yaml" "$work" "$credentials_volume"
 cleanup
 trap - EXIT
 test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")"

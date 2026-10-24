@@ -15,6 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import httpx
 from starlette.responses import JSONResponse
@@ -22,7 +23,11 @@ from starlette.responses import JSONResponse
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "deploy"))
 from appliance import configuration as config  # noqa: E402
-from appliance import initialization, web  # noqa: E402
+from appliance import (  # noqa: E402
+    initialization,
+    setup_code,  # noqa: E402
+    web,
+)
 from appliance import setup_service as setup  # noqa: E402
 from appliance.storage import atomic, locked, parse_state, read  # noqa: E402
 from appliance.web import Boundary  # noqa: E402
@@ -31,6 +36,75 @@ PUBLIC = {"origin": "https://api.test:8443", "proxies": ["127.0.0.1/32"], "featu
 
 
 class FixtureProtocolTests(unittest.TestCase):
+    def test_private_log_capture_never_echoes_codes_and_rejects_ambiguous_input(self):
+        spec = importlib.util.spec_from_file_location(
+            "automatic_capture", ROOT / "ci/appliance-fixture.py"
+        )
+        fixture = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fixture)
+        code = "abcdefgh01234567" * 4
+        line = (setup_code.PREFIX + code + "\n").encode()
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(fixture, "DIRECTORY", Path(tmp)),
+            patch.object(
+                fixture, "atomic", side_effect=lambda p, v, owner: p.write_text(json.dumps(v))
+            ),
+        ):
+            credentials = Path(tmp) / "appliance.json"
+            credentials.write_text(
+                json.dumps(
+                    dict(username="synthetic", password="synthetic-password", setup_code="old")
+                )
+            )
+            for _ in range(2):
+                with (
+                    patch("sys.stdin", SimpleNamespace(buffer=io.BytesIO(line))),
+                    patch("sys.stdout", io.StringIO()) as log,
+                ):
+                    fixture.capture_code()
+                self.assertTrue(code not in log.getvalue(), "Capture echoed credential")
+            self.assertTrue(
+                json.loads(credentials.read_text())["setup_code"] == code, "Capture lost credential"
+            )
+            self.assertTrue(
+                json.loads((Path(tmp) / "generated-codes.json").read_text()) == [code],
+                "Capture duplicated history",
+            )
+            for raw in (b"", line + line, b"x" * 65537, b"API_INITIAL_SETUP_CODE=bad\n"):
+                with (
+                    patch("sys.stdin", SimpleNamespace(buffer=io.BytesIO(raw))),
+                    patch("sys.stdout", io.StringIO()) as log,
+                    self.assertRaises(ValueError),
+                ):
+                    fixture.capture_code()
+                self.assertTrue(code not in log.getvalue(), "Failure echoed credential")
+            with (
+                patch("sys.stdin", SimpleNamespace(buffer=io.BytesIO(line))),
+                self.assertRaises(ValueError),
+            ):
+                fixture.capture_code(absent=True)
+
+    def test_automatic_administrator_fault_refuses_non_ci_execution_without_reading_secrets(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "ci/automatic-code-checkpoint.py"),
+                "crash",
+                "AFTER_COMMIT",
+            ],
+            env=dict(os.environ, CI="false", PYTHONPATH=str(ROOT / "deploy")),
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(
+            result.stderr, "Automatic setup checkpoint refused; private values suppressed.\n"
+        )
+
     def test_runtime_module_inventory_is_included_in_the_product_image(self):
         expected = {
             p.relative_to(ROOT).as_posix() for p in (ROOT / "deploy/appliance").glob("*.py")
@@ -380,6 +454,22 @@ class SetupHttpTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SetupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cleanup_waits_for_database_confirmation_and_failure_does_not_reopen_setup(self):
+        with (
+            patch.object(setup, "cleanup", return_value=False) as cleanup,
+            patch.object(setup, "locked", side_effect=lambda *args: nullcontext()),
+        ):
+            self.assertEqual(await self.service.status(), "pending")
+            cleanup.assert_not_called()
+            self.initialized = True
+            self.state = {"phase": "READY", "consumed": True}
+            self.assertEqual(await self.service.status(), "complete")
+            cleanup.assert_called_once()
+            self.initialized = False
+            with self.assertRaises(ValueError):
+                await self.service.status()
+            self.assertEqual(cleanup.call_count, 1)
+
     async def asyncSetUp(self):
         self.state = {"phase": "SETUP_PENDING", "consumed": False}
         self.initialized = False
@@ -535,6 +625,188 @@ class InitializationTests(unittest.IsolatedAsyncioTestCase):
     os.name == "posix" and os.geteuid() == 0, "Linux root prepare only; disposable CI"
 )
 class PrivateFilesystemTests(unittest.TestCase):
+    def test_automatic_code_is_bound_reused_not_in_bootstrap_and_removed_only_after_ready(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            root = Path(tmp)
+            log = io.StringIO()
+            with patch("sys.stdout", log):
+                config.prepare(root)
+            directory = root / "control"
+            public = json.loads(read(directory / "public.json", 10001))
+            original = setup_code.read_code(directory)
+            self.assertEqual(public["setup_source"], setup_code.SOURCE)
+            self.assertEqual(public["installation_id"], original["installation_id"])
+            self.assertTrue(
+                setup_code.PREFIX + original["code"] in log.getvalue(), "Delivery missing"
+            )
+            bootstrap = read(root / "config/bootstrap.json", 0)
+            self.assertTrue(original["code"].encode() not in bootstrap, "Private code in bootstrap")
+            with patch("sys.stdout", io.StringIO()):
+                config.prepare(root)
+            self.assertTrue(
+                read(root / "config/bootstrap.json", 0) == bootstrap, "Bootstrap changed"
+            )
+            self.assertTrue(setup_code.read_code(directory) == original, "Credential changed")
+            self.assertEqual((directory / ".setup.lock").stat().st_uid, 10001)
+            with (
+                locked(directory, ".setup.lock", owner=10001),
+                patch("sys.stdout", io.StringIO()) as busy,
+            ):
+                config.prepare(root)
+            self.assertTrue(setup_code.PREFIX not in busy.getvalue(), "Unexpected setup delivery")
+            for phase in ("CREATING_ADMIN", "READY"):
+                atomic(
+                    directory / "state.json", {"phase": phase, "consumed": phase == "READY"}, 10001
+                )
+                with patch("sys.stdout", io.StringIO()) as quiet:
+                    config.prepare(root)
+                self.assertTrue(
+                    setup_code.PREFIX not in quiet.getvalue(), "Unexpected setup delivery"
+                )
+            self.assertTrue(setup_code.cleanup(directory, public))
+            self.assertFalse((directory / setup_code.FILENAME).exists())
+            self.assertTrue(setup_code.cleanup(directory, public))
+            with patch("sys.stdout", io.StringIO()):
+                config.prepare(root)
+            self.assertTrue(
+                read(root / "config/bootstrap.json", 0) == bootstrap, "Bootstrap changed"
+            )
+
+    def test_automatic_code_commit_interruption_resumes_without_new_code_or_logging(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            root = Path(tmp)
+            with (
+                patch.object(config, "material", side_effect=OSError("synthetic interruption")),
+                patch("sys.stdout", io.StringIO()) as log,
+            ):
+                with self.assertRaises(OSError):
+                    config.prepare(root)
+            original = setup_code.read_code(root / "control")
+            self.assertTrue(setup_code.PREFIX not in log.getvalue(), "Unexpected setup delivery")
+            self.assertFalse((root / "config/bootstrap.json").exists())
+            with patch("sys.stdout", io.StringIO()):
+                config.prepare(root)
+            self.assertTrue(
+                setup_code.read_code(root / "control") == original, "Credential changed"
+            )
+            (root / "control" / setup_code.FILENAME).unlink()
+            with self.assertRaises(FileNotFoundError), patch("sys.stdout", io.StringIO()) as log:
+                config.prepare(root)
+            self.assertTrue(setup_code.PREFIX not in log.getvalue(), "Unexpected setup delivery")
+
+    def test_automatic_private_code_refuses_bad_shape_permissions_links_and_binding(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            root = Path(tmp)
+            with patch("sys.stdout", io.StringIO()):
+                config.prepare(root)
+            directory, path = root / "control", root / "control" / setup_code.FILENAME
+            original = setup_code.read_code(directory)
+            public = json.loads(read(directory / "public.json", 10001))
+            for invalid in (
+                dict(original, extra=1),
+                dict(original, version=True),
+                dict(original, code="x" * 64),
+                dict(original, installation_id=str(uuid4())),
+                dict(original, code="a" * 1024),
+            ):
+                atomic(path, invalid, 10001)
+                with self.assertRaises(ValueError):
+                    setup_code.bound_code(directory, public)
+            atomic(path, original, 10001)
+            os.chmod(path, 0o600)
+            with self.assertRaises(ValueError):
+                setup_code.read_code(directory)
+            os.chmod(path, 0o400)
+            os.link(path, directory / "linked")
+            with self.assertRaises(ValueError):
+                setup_code.read_code(directory)
+            (directory / "linked").unlink()
+            path.unlink()
+            path.symlink_to(directory / "public.json")
+            with self.assertRaises(OSError):
+                setup_code.read_code(directory)
+            path.unlink()
+            os.mkfifo(path, 0o600)
+            with self.assertRaises(ValueError):
+                setup_code.read_code(directory)
+            path.unlink()
+            atomic(path, original, 10001)
+            os.chmod(path, 0o600)
+            path.write_text('{"version":1,"version":1}')
+            os.chmod(path, 0o400)
+            with self.assertRaises(ValueError):
+                setup_code.read_code(directory)
+
+    def test_explicit_empty_code_does_not_opt_into_automatic_generation(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, {"API_SETUP_CODE": ""}, clear=True),
+        ):
+            with self.assertRaises(ValueError), patch("sys.stdout", io.StringIO()) as log:
+                config.prepare(Path(tmp))
+            self.assertFalse((Path(tmp) / "control" / setup_code.FILENAME).exists())
+            self.assertTrue(setup_code.PREFIX not in log.getvalue(), "Unexpected setup delivery")
+
+    def test_real_process_exits_before_after_code_binding_and_delivery_preserve_identity(self):
+        program = """
+import builtins, os, signal, sys
+from pathlib import Path
+from appliance import configuration as c, setup_code as s
+stage=sys.argv[2]
+save=s.atomic
+bind=c.atomic
+def stop(): os.kill(os.getpid(), signal.SIGKILL)
+def write_code(*args):
+    if stage=="BEFORE_SAVE": stop()
+    save(*args)
+    if stage=="AFTER_SAVE": stop()
+def write_bound(*args):
+    bind(*args)
+    if str(args[0]).endswith("bootstrap.json") and stage=="AFTER_BIND": stop()
+def deliver(*args, **kwargs):
+    builtins.print(*args, **kwargs)
+    if args and str(args[0]).startswith(s.PREFIX) and stage=="AFTER_LOG": stop()
+s.atomic=write_code
+c.atomic=write_bound
+s.print=deliver
+c.prepare(Path(sys.argv[1]))
+"""
+        for stage in ("BEFORE_SAVE", "AFTER_SAVE", "AFTER_BIND", "AFTER_LOG"):
+            with (
+                self.subTest(stage=stage),
+                tempfile.TemporaryDirectory() as tmp,
+                patch.dict(os.environ, {}, clear=True),
+            ):
+                root = Path(tmp)
+                result = subprocess.run(
+                    [sys.executable, "-c", program, tmp, stage],
+                    env=dict(os.environ, PYTHONPATH=str(ROOT / "deploy")),
+                    capture_output=True,
+                    timeout=20,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, -9, "Hard exit checkpoint not reached")
+                original = (
+                    setup_code.read_code(root / "control") if stage != "BEFORE_SAVE" else None
+                )
+                bootstrap_path = root / "config/bootstrap.json"
+                snapshot = read(bootstrap_path, 0) if bootstrap_path.exists() else None
+                if stage != "AFTER_LOG":
+                    self.assertTrue(
+                        setup_code.PREFIX.encode() not in result.stdout, "Unbound delivery"
+                    )
+                with patch("sys.stdout", io.StringIO()):
+                    config.prepare(root)
+                if original is not None:
+                    self.assertTrue(
+                        setup_code.read_code(root / "control") == original,
+                        "Credential changed after exit",
+                    )
+                if snapshot is not None:
+                    self.assertTrue(
+                        read(bootstrap_path, 0) == snapshot, "Bootstrap changed after exit"
+                    )
+
     def test_precreated_operator_owned_root_is_adopted_without_recursive_changes(self):
         with (
             tempfile.TemporaryDirectory() as tmp,

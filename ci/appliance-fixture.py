@@ -4,6 +4,7 @@ import asyncio
 import http.cookiejar
 import json
 import os
+import re
 import secrets
 import ssl
 import sys
@@ -43,7 +44,11 @@ def configuration(production=False):
     require(set(services) == set(expected))
     if production:
         environment = services["prepare"]["environment"]
-        require(not {"API_PUBLIC_ORIGIN", "API_TRUSTED_PROXIES"}.intersection(environment))
+        require(
+            not {"API_PUBLIC_ORIGIN", "API_TRUSTED_PROXIES", "API_SETUP_CODE"}.intersection(
+                environment
+            )
+        )
     base = services["prepare"]["volumes"][0]["source"]
     require(base.startswith("/"))
     require(base.endswith("/data") if production else base.endswith(("/_data", "/_data/data")))
@@ -101,6 +106,32 @@ def seed():
         },
         1000,
     )
+
+
+def capture_code(absent=False):
+    # Raw Docker logs only enter this bounded private reader, never CI stdout.
+    raw = sys.stdin.buffer.read(65537)
+    require(len(raw) <= 65536)
+    codes = re.findall(rb"(?m)^API_INITIAL_SETUP_CODE=([A-Za-z0-9_-]{64})\r?$", raw)
+    if absent:
+        require(b"API_INITIAL_SETUP_CODE=" not in raw)
+        print("Automatic setup logs contain no credential after consumption or unknown commit.")
+        return
+    require(len(codes) == 1 and raw.count(b"API_INITIAL_SETUP_CODE=") == 1)
+    code = codes[0].decode()
+    credentials = json.loads((DIRECTORY / "appliance.json").read_bytes())
+    credentials["setup_code"] = code
+    atomic(DIRECTORY / "appliance.json", credentials, 1000)
+    history = DIRECTORY / "generated-codes.json"
+    saved = json.loads(history.read_bytes()) if history.exists() else []
+    require(isinstance(saved, list) and len(saved) < 8)
+    require(
+        all(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{64}", value) for value in saved)
+    )
+    if code not in saved:
+        saved.append(code)
+    atomic(history, saved, 1000)
+    print("Automatic generated setup credential captured privately from initialization logs.")
 
 
 def tls():
@@ -358,7 +389,7 @@ async def sql():
     from api_platform.bootstrap.resources import open_resources
     from api_platform.bootstrap.settings import Settings
 
-    load()
+    _, public = load()
     async with open_resources(Settings()) as resources, resources.sessions() as session:
         row = (
             await session.execute(
@@ -374,6 +405,8 @@ async def sql():
         require(await session.scalar(sa.text("SELECT count(*) FROM data_claim_requests")) == 1)
         require(not await asyncio.to_thread(Path("/run/migration").exists))
         require(not await asyncio.to_thread(Path("/run/private").exists))
+        if public.get("setup_source") == "generated_v1":
+            require(not await asyncio.to_thread(Path("/run/control/setup-code.json").exists))
         with locked(Path("/run/control"), ".setup.lock"):
             require(await SetupService(resources).status() == "complete")
     print("Appliance ordinary database role and single administrator/claim facts passed.")
@@ -387,6 +420,8 @@ if __name__ == "__main__":
             seed()
         elif action == "tls":
             tls()
+        elif action in {"capture-code", "no-code-log"}:
+            capture_code(action == "no-code-log")
         elif action in {"config", "config-production"}:
             configuration(action == "config-production")
         elif action in {"verify", "restart", "pending", "first"}:
@@ -394,7 +429,7 @@ if __name__ == "__main__":
             protocol(action == "restart", action == "pending", action == "first")
         elif action in {"shared-verify", "shared-restart"}:
             protocol(action == "shared-restart", shared=True)
-        elif action in {"delivered-first", "delivered-restart"}:
+        elif action in {"delivered-first", "delivered-restart", "delivered-verify"}:
             protocol(
                 action == "delivered-restart",
                 setup=action == "delivered-first",

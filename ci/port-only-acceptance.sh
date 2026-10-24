@@ -1,6 +1,7 @@
 #!/bin/sh
 # Additional isolated format2 deployment; the original format1 acceptance is retained.
 set -eu
+set -o pipefail
 set +x
 test "${CI:-}" = true && test "${CI_PROJECT_ID:-}" = 4
 test "${DOCKER_HOST:-}" = tcp://docker:2376 && test "${DOCKER_TLS_VERIFY:-}" = 1
@@ -34,14 +35,17 @@ sed -e '/API_PUBLIC_ORIGIN:/d' -e '/API_TRUSTED_PROXIES:/d' \
   -e "s|\./data|$data_path|g" deploy/dockge/compose.yaml > "$work/compose.yaml"
 cat > "$work/ci.yaml" <<'YAML'
 services:
-  prepare:
-    environment:
-      API_SETUP_CODE: ${AUTO_SETUP_CODE:?}
   app:
     ports: !reset []
 YAML
 compose config --quiet
 compose up --detach --wait --wait-timeout 240
+capture() {
+  docker logs "$(compose ps -aq prepare)" 2>&1 |
+    docker run --rm --interactive --pull never --network none --read-only --tmpfs /tmp \
+      --user 1000:1000 --cap-drop ALL -v "$credentials:/credentials" "$fixture_image" "$1"
+}
+capture capture-code
 proxy() {
   docker run --detach --name "$project-entry" --network "${project}_edge" --network-alias api.test \
     --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
@@ -73,6 +77,7 @@ verify_sql
 docker rm -f "$project-entry" >/dev/null
 compose down --timeout 30
 compose up --detach --wait --wait-timeout 180
+capture no-code-log
 proxy
 browser restart
 protocol shared-restart

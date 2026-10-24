@@ -161,8 +161,8 @@ backend_check:
     - export TEST_REDIS_URL="redis://test-redis:6379/15"
     - cd backend
     - uv sync --locked
-    - uv run --locked ruff check ../deploy/appliance ../ci/test_appliance.py ../ci/appliance-fixture.py ../ci/appliance-checkpoints.py ../ci/appliance-package.py ../ci/test_appliance_package.py ../ci/test_image_delivery.py
-    - uv run --locked ruff format --check ../deploy/appliance ../ci/test_appliance.py ../ci/appliance-fixture.py ../ci/appliance-checkpoints.py ../ci/appliance-package.py ../ci/test_appliance_package.py ../ci/test_image_delivery.py
+    - uv run --locked ruff check ../deploy/appliance ../ci/test_appliance.py ../ci/appliance-fixture.py ../ci/appliance-checkpoints.py ../ci/automatic-code-checkpoint.py ../ci/appliance-package.py ../ci/test_appliance_package.py ../ci/test_image_delivery.py
+    - uv run --locked ruff format --check ../deploy/appliance ../ci/test_appliance.py ../ci/appliance-fixture.py ../ci/appliance-checkpoints.py ../ci/automatic-code-checkpoint.py ../ci/appliance-package.py ../ci/test_appliance_package.py ../ci/test_image_delivery.py
     - MYPYPATH=src uv run --locked mypy --platform linux --follow-imports=silent --ignore-missing-imports ../deploy/appliance
     - uv run --locked python -m unittest discover -s ../ci -p test_appliance.py
     - uv run --locked python -m unittest discover -s ../ci -p test_appliance_package.py

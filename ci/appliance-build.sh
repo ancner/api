@@ -74,7 +74,7 @@ docker run --rm --pull never --network none --read-only --cap-drop ALL --cap-add
 credential() {
   docker run --rm --pull never --network none --read-only --cap-drop ALL --user 1000:1000 \
     -v "$project-credentials:/credentials:ro" --entrypoint python "$APPLIANCE_FIXTURE_IMAGE" -c \
-    'import json,sys; print(json.load(open("/credentials/appliance.json"))[sys.argv[1]])' "$1"
+    'import json,sys; key=sys.argv[1]; print(json.load(open("/credentials/generated-codes.json"))[int(key[5:])] if key.startswith("code:") else json.load(open("/credentials/appliance.json"))[key])' "$1"
 }
 APPLIANCE_SETUP_CODE=$(credential setup_code)
 APPLIANCE_ADMIN_PASSWORD=$(credential password)
@@ -122,6 +122,17 @@ for service in app postgres redis; do
 done
 echo 'Appliance original direct archive reloaded; three exact image IDs and platforms match.'
 sh ci/appliance-probe.sh
+# Codes were generated only at runtime, after the archive existed. Verify every
+# captured real code against unchanged archive bytes and every small artifact.
+for index in 0 1 2 3 4; do
+  APPLIANCE_SETUP_CODE=$(credential "code:$index")
+  export APPLIANCE_SETUP_CODE
+  APPLIANCE_PACKAGE_ACTION=verify package < "$work/$filename"
+  for file in compose.yaml manifest.json SHA256SUMS README.md; do
+    APPLIANCE_PACKAGE_ACTION=verify-text package < "$work/$file"
+  done
+done
+echo 'All five runtime-generated setup credentials excluded from original archive and small artifacts.'
 (cd "$work" && sha256sum -c SHA256SUMS >/dev/null)
 rm -f "$directory/output/api-bundle-$version-linux-amd64.tar.gz"
 for file in "$filename" compose.yaml manifest.json SHA256SUMS README.md; do mv "$work/$file" "$directory/output/$file"; done

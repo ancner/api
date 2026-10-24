@@ -76,17 +76,23 @@ def atomic(path: str | Path, value: object, owner: int | None = None) -> None:
 
 
 @contextmanager
-def locked(directory: Path, name: str = ".lock") -> Iterator[None]:
+def locked(directory: Path, name: str = ".lock", owner: int | None = None) -> Iterator[None]:
     import fcntl
 
-    descriptor = os.open(
-        Path(directory) / name,
-        os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0),
-        0o600,
-    )
+    flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
+        descriptor = os.open(Path(directory) / name, flags | os.O_CREAT | os.O_EXCL, 0o600)
+        created = True
+    except FileExistsError:
+        descriptor = os.open(Path(directory) / name, flags)
+        created = False
+    try:
+        if created and owner is not None:
+            os.fchown(descriptor, owner, owner)
         info = os.fstat(descriptor)
         require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_mode & 0o077 == 0)
+        if owner is not None:
+            require(info.st_uid == owner and stat.S_IMODE(info.st_mode) == 0o600)
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
     finally:

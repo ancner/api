@@ -4,7 +4,7 @@
 
 离线包包含三个镜像：**应用（React + FastAPI）、PostgreSQL 17.11、Redis 7.4.7**，适用于已有 Docker/Compose v2 的 Linux/amd64。产品提供一个 HTTP 端口，没有内置 Nginx；可以直接 HTTP 访问，也可以通过你自己的代理提供 HTTPS。
 
-新版不需要填写公开地址、域名或代理 IP。HTTP 正常刷新及同源新标签会自动恢复登录，HTTPS 沿用安全 Cookie。AUTO-02A→B已完整验收，[下载已验证的三镜像附件](https://git.anid.cn/ancner/api/-/jobs/2222/artifacts/download)（`dockge-auto-v2`）；准确版本、校验和与证据见[项目状态](PROJECT_STATUS.md)。旧 `dockge-auto-v1` 包不具备本节的新模式。
+新版不需要填写公开地址、域名或代理 IP。HTTP 正常刷新及同源新标签会自动恢复登录，HTTPS 沿用安全 Cookie。新版自动设置码按已批准ADR-039集中实施/验收，最终`dockge-auto-v3`包尚待完整验证；准确下载与证据见[项目状态](PROJECT_STATUS.md)。已签收#583/v2仍是手填设置码流程，不能当作本节的新自动码包。
 
 ### 1. 下载附件并加载镜像
 
@@ -21,14 +21,14 @@ docker load -i api-images-版本号-linux-amd64.tar.gz
 
 建立 `api` 栈，粘贴**同一附件的 compose.yaml**；三个镜像标签已经填写。根目录 [deploy/dockge/compose.yaml](deploy/dockge/compose.yaml) 是源模板，含 `RELEASE_TAG` 占位符，不能原样部署。
 
-只需要选择入口端口，并填写一次性设置码：
+只需要选择入口端口，设置码由程序首次启动生成：
 
 | 配置 | 使用方式 |
 | --- | --- |
 | services.app.ports | 在 YAML 的 `services` → `app` → `ports` 下设置；默认 `127.0.0.1:8080:8000` 供同机代理访问；需要直接访问 `http://服务器IP:8080` 时改成 `8080:8000`，按需选择其他宿主端口 |
-| API_SETUP_CODE | 密码管理器生成的独立随机设置码，至少 32 字符，用于首次创建管理员；不是日常登录密码 |
+| 首次设置码 | 不填写 YAML；部署后在 Dockge 的 `prepare` 日志中查看 `API_INITIAL_SETUP_CODE=` 后的值，用于首次创建管理员 |
 
-设置码建议使用随机英文字母、数字、`-` 和 `_`，避免 `$` 等字符被 Compose 插值；不要填示例文字或管理员密码。**不需要 `API_PUBLIC_ORIGIN`、`API_TRUSTED_PROXIES` 或额外协议开关。**
+**无需填写 `API_SETUP_CODE`、`API_PUBLIC_ORIGIN`、`API_TRUSTED_PROXIES` 或额外协议开关。** 初始化日志中的设置码属于管理凭据，只允许本安装管理员查看，不要公开、转发或发送到聊天。
 
 已有 Nginx 只需转发整个站点并保留原 `Host`（包括非标准端口），不依赖转发身份头。代理在其他容器时，可将 app 的 edge 网络接入既有代理网络，使用独立别名 `api-app:8000`；详见[外部代理说明](deploy/appliance/README.md#外部代理与端口)。PG/Redis 不发布端口。
 
@@ -40,7 +40,7 @@ docker load -i api-images-版本号-linux-amd64.tar.gz
 
 程序自动准备目录、权限、随机口令和密钥，等待 PG/Redis 就绪，执行首次数据库迁移和密钥绑定，再启动页面。`prepare`、`initialize` 显示 **Exited(0)** 正常；`app`、`postgres`、`redis` 应健康运行。
 
-打开所选 HTTP 或 HTTPS 入口，输入设置码并建立超级管理员，再正常登录。**没有默认账号密码，无需手工建表、迁移或绑定密钥。** 同版本同目录重建保留原账号、密钥和永久领取归属；首次设置成功后可从 YAML 移除设置码，它不能重置管理员。
+在 Dockge 查看 `prepare` 初始化日志，复制 `API_INITIAL_SETUP_CODE=` 后的64字符设置码；打开所选 HTTP 或 HTTPS 入口，输入该码并建立超级管理员，再正常登录。**没有默认账号密码，无需手工建表、迁移或绑定密钥。** 同版本同目录重建保留原账号、密钥和永久领取归属；首次设置经数据库确认后，码永久失效并清理临时文件；日志中的旧码不能重置管理员。待初始化时重新运行prepare可显示同一码，普通app重启不打印；不要删文件让程序重新生成。
 
 HTTP 会将有限的恢复凭据保存在同源浏览器 IndexedDB 中，使刷新和新标签自动登录；同一浏览器同源共用一个账号，退出会影响全部标签。密码和访问 JWT 不持久保存。HTTP 为明文传输，且页面脚本可以读取恢复凭据，建议正式访问使用 HTTPS。过期、撤销、未知消费或存储故障仍需重新登录；原 24 小时空闲和 7 天绝对期限不变。HTTPS 保留 Secure/HttpOnly Cookie 和原跨标签协调，两协议不共享浏览器凭据。
 

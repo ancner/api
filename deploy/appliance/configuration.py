@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from appliance import setup_code
 from appliance.storage import atomic, locked, read, require
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bundle"))
@@ -112,7 +113,9 @@ COMMIT;
 """
 
 
-def material(parameters: dict[str, Any], digest: str) -> dict[str, Any]:
+def material(
+    parameters: dict[str, Any], digest: str, installation_id: str | None = None
+) -> dict[str, Any]:
     values, application, cache = control.generated_environment(
         dict(
             project="appliance",
@@ -134,7 +137,7 @@ def material(parameters: dict[str, Any], digest: str) -> dict[str, Any]:
     require(len({bootstrap, migration, application}) == 3)
     return {
         "format": 2 if parameters.get("policy") == "request_host" else 1,
-        "installation_id": str(uuid4()),
+        "installation_id": installation_id or str(uuid4()),
         "parameters": parameters,
         "setup_hash": digest,
         "files": {
@@ -202,13 +205,33 @@ def prepare(root: Path = Path("/data")) -> None:
     with locked(config):
         bootstrap = config / "bootstrap.json"
         if not bootstrap.exists():
+            generated = (
+                "API_SETUP_CODE" not in os.environ and parameters.get("policy") == "request_host"
+            )
             for path in root.rglob("*"):
                 require(not path.is_symlink())
-                require(path.is_dir() or path == config / ".lock")
-                require(path == config / ".lock" or str(path.relative_to(root)) in DIRECTORIES)
-            value = material(parameters, setup_digest(os.environ.get("API_SETUP_CODE", "")))
+                special = path == config / ".lock" or (
+                    generated and path == root / "control" / setup_code.FILENAME
+                )
+                require(path.is_dir() or special)
+                require(special or str(path.relative_to(root)) in DIRECTORIES)
+            if generated:
+                directory = root / "control"
+                directory.mkdir(mode=0o700, exist_ok=True)
+                os.chown(directory, 0, 0)
+                os.chmod(directory, 0o700)
+                os.chown(directory, 10001, 10001)
+                credential = setup_code.create_or_recover(directory)
+                value = material(
+                    parameters, setup_digest(credential["code"]), credential["installation_id"]
+                )
+                value["setup_source"] = setup_code.SOURCE
+            else:
+                value = material(parameters, setup_digest(os.environ.get("API_SETUP_CODE", "")))
             atomic(bootstrap, value, 0)
         value = json.loads(read(bootstrap, 0))
+        require("setup_source" not in value or value["setup_source"] == setup_code.SOURCE)
+        require("setup_source" not in value or parameters.get("policy") == "request_host")
         require(value["format"] == (2 if parameters.get("policy") == "request_host" else 1))
         require(value["parameters"] == parameters)
         require(
@@ -244,6 +267,8 @@ def prepare(root: Path = Path("/data")) -> None:
         details = dict(
             parameters, installation_id=value["installation_id"], setup_hash=value["setup_hash"]
         )
+        if "setup_source" in value:
+            details["setup_source"] = value["setup_source"]
         if public.exists():
             require(json.loads(read(public, 10001)) == details)
         else:
@@ -251,6 +276,7 @@ def prepare(root: Path = Path("/data")) -> None:
         state = root / "control/state.json"
         if not state.exists():
             atomic(state, {"phase": "CONFIGURED", "consumed": False}, 10001)
+        setup_code.deliver(root / "control", details)
     print("Automatic deployment configuration verified; private material suppressed.")
 
 
@@ -262,6 +288,7 @@ def load(
     values: dict[str, str] = json.loads(read(app / "environment.json", 10001))
     validate_environment(values)
     public: dict[str, Any] = json.loads(read(control_root / "public.json", 10001))
+    setup_code.validate_pending(control_root, public)
     require(
         values["API_AUTH_ALLOWED_ORIGINS"]
         == json.dumps([public.get("origin", "https://request-host.invalid")])

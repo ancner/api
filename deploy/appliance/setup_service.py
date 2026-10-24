@@ -13,6 +13,7 @@ import sqlalchemy as sa
 from api_platform.application.identity_bootstrap import initialize_administrator
 from api_platform.bootstrap.resources import Resources
 from api_platform.infrastructure.identity_schema import identity_guard
+from appliance.setup_code import cleanup
 from appliance.storage import atomic, locked, parse_state, read, require
 
 
@@ -50,6 +51,7 @@ class SetupService:
                 await asyncio.to_thread(
                     atomic, self.directory / "state.json", {"phase": "READY", "consumed": True}
                 )
+            await asyncio.to_thread(cleanup, self.directory, self.public)
             return "complete"
         require(state["phase"] in {"SETUP_PENDING", "CREATING_ADMIN"})
         if state != {"phase": "SETUP_PENDING", "consumed": False}:
@@ -64,6 +66,7 @@ class SetupService:
             # Completed status reads must not contend on the setup writer lock.
             # Still verify the database: a lost/unavailable database never reopens setup.
             require(await self.database_initialized())
+            await asyncio.to_thread(cleanup, self.directory, self.public)
             return "complete"
         try:
             with locked(self.directory, ".setup.lock"):
@@ -114,5 +117,6 @@ class SetupService:
                 await asyncio.to_thread(
                     atomic, self.directory / "state.json", {"phase": "READY", "consumed": True}
                 )
+                await asyncio.to_thread(cleanup, self.directory, self.public)
         except BlockingIOError:
             raise SetupFailure(409, "SETUP_IN_PROGRESS") from None

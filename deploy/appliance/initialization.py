@@ -15,6 +15,7 @@ from api_platform.bootstrap.resources import open_resources
 from api_platform.bootstrap.settings import Settings
 from api_platform.infrastructure.identity_schema import identity_guard
 from appliance.configuration import load
+from appliance.setup_code import cleanup
 from appliance.storage import atomic, locked, parse_state, read, require
 
 
@@ -46,7 +47,7 @@ async def schema_state() -> tuple[str | None, bool]:
 
 
 async def initialize(directory: Path = Path("/run/control")) -> None:
-    values, _ = load(control_root=directory)
+    values, public = load(control_root=directory)
     with locked(directory), locked(directory, ".setup.lock"):
         state = parse_state(read(directory / "state.json", 10001))
         require(
@@ -107,4 +108,6 @@ async def initialize(directory: Path = Path("/run/control")) -> None:
                 "consumed": initialized,
             },
         )
+        if initialized:
+            cleanup(directory, public)
     print("Automatic migration and key bindings verified; administrator setup state preserved.")
