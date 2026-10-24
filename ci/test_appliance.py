@@ -31,6 +31,16 @@ PUBLIC = {"origin": "https://api.test:8443", "proxies": ["127.0.0.1/32"], "featu
 
 
 class FixtureProtocolTests(unittest.TestCase):
+    def test_runtime_module_inventory_is_included_in_the_product_image(self):
+        expected = {
+            p.relative_to(ROOT).as_posix() for p in (ROOT / "deploy/appliance").glob("*.py")
+        }
+        copied = set()
+        for line in (ROOT / "deploy/appliance.Dockerfile").read_text().splitlines():
+            if line.startswith("COPY ") and line.endswith(" /opt/appliance/"):
+                copied.update(part for part in line.split() if part.endswith(".py"))
+        self.assertEqual(copied, expected)
+
     def test_hard_exit_helper_refuses_execution_outside_its_ci_context(self):
         result = subprocess.run(
             [sys.executable, str(ROOT / "ci/appliance-checkpoints.py"), "initialize", "READY"],
