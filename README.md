@@ -4,7 +4,7 @@
 
 离线包包含三个镜像：**应用（React + FastAPI）、PostgreSQL 17.11、Redis 7.4.7**，适用于已有 Docker/Compose v2 的 Linux/amd64。产品提供一个 HTTP 端口，没有内置 Nginx；可以直接 HTTP 访问，也可以通过你自己的代理提供 HTTPS。
 
-新版不需要填写公开地址、域名或代理 IP。HTTP 正常刷新及同源新标签会自动恢复登录，HTTPS 沿用安全 Cookie。认证实现已完成验收，最终 `dockge-auto-v2` 包正在独立验收；准确可下载版本以[项目状态](PROJECT_STATUS.md)为准，旧 `dockge-auto-v1` 包不具备本节的新模式。
+新版不需要填写公开地址、域名或代理 IP。HTTP 正常刷新及同源新标签会自动恢复登录，HTTPS 沿用安全 Cookie。AUTO-02A→B已完整验收，[下载已验证的三镜像附件](https://git.anid.cn/ancner/api/-/jobs/2222/artifacts/download)（`dockge-auto-v2`）；准确版本、校验和与证据见[项目状态](PROJECT_STATUS.md)。旧 `dockge-auto-v1` 包不具备本节的新模式。
 
 ### 1. 下载附件并加载镜像
 

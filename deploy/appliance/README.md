@@ -1,6 +1,6 @@
 # Dockge 自动部署与运维
 
-本文说明ADR-037的新format2/端口部署布局。A/#582已完整通过，最终B/layout dockge-auto-v2制品正在验收；准确下载与结果见[状态中心](../../PROJECT_STATUS.md)。ADR-036旧format1签收保留，不能用旧附件部署新模式。部署步骤见[根README](../../README.md)，唯一源模板是[Dockge Compose](../dockge/compose.yaml)，制品中的同源YAML已填精确镜像tag。旧四镜像运维保留为[历史说明](../dockge/README.md)，不要混用。
+本文说明ADR-037的新format2/端口部署布局。A/#582→B/#583均原十项全部通过，最终layout dockge-auto-v2已完整交付；准确下载与结果见[状态中心](../../PROJECT_STATUS.md)。ADR-036旧format1签收保留，不能用旧附件部署新模式。部署步骤见[根README](../../README.md)，唯一源模板是[Dockge Compose](../dockge/compose.yaml)，制品中的同源YAML已填精确镜像tag。旧四镜像运维保留为[历史说明](../dockge/README.md)，不要混用。
 
 ## 启动后由程序完成什么
 
