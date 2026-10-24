@@ -1,6 +1,6 @@
 # Dockge 自动部署与运维
 
-本文说明ADR-039的自动设置码流程（layout dockge-auto-v3，集中验收中）。原ADR-037/AUTO-02A/#582→B/#583已完整签收，但v2包仍需手填设置码，不能当新版；准确下载与结果见[状态中心](../../PROJECT_STATUS.md)。ADR-036旧format1签收保留，不能用旧附件部署新模式。部署步骤见[根README](../../README.md)，唯一源模板是[Dockge Compose](../dockge/compose.yaml)，制品中的同源YAML已填精确镜像tag。旧四镜像运维保留为[历史说明](../dockge/README.md)，不要混用。
+本文说明已完整验收的ADR-039自动设置码流程（AUTO-03/#587，layout dockge-auto-v3）。原ADR-037/AUTO-02A/#582→B/#583已完整签收，但v2包仍需手填设置码，不能当新版；准确下载与结果见[状态中心](../../PROJECT_STATUS.md)。ADR-036旧format1签收保留，不能用旧附件部署新模式。部署步骤见[根README](../../README.md)，唯一源模板是[Dockge Compose](../dockge/compose.yaml)，制品中的同源YAML已填精确镜像tag。旧四镜像运维保留为[历史说明](../dockge/README.md)，不要混用。
 
 ## 启动后由程序完成什么
 
