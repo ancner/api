@@ -8,6 +8,7 @@ app_image=$1
 proxy_image=$2
 credentials=$3
 original=$4
+fixture_image=$5
 project="api-port-${CI_PIPELINE_ID:?}-${CI_JOB_ID:?}"
 volume="$project-data"
 work="${CI_PROJECT_DIR:?}/.cache/port-only-$CI_JOB_ID"
@@ -55,11 +56,30 @@ browser() {
     -v "${original}_ca:/ca:ro" -v "${original}_trust:/etc/ssl/certs:ro" \
     -v "$credentials:/credentials:ro" "${BROWSER_TEST_IMAGE:?}"
 }
+protocol() {
+  docker run --rm --network "${project}_edge" --read-only --tmpfs /tmp --user 1000:1000 \
+    --cap-drop ALL --security-opt no-new-privileges --memory 256m --cpus 1 \
+    -v "${original}_ca:/ca:ro" -v "$credentials:/credentials" "$fixture_image" "$1"
+}
+verify_sql() {
+  docker exec --interactive "$(compose ps -q app)" python -c \
+    'import sys; exec(compile(sys.stdin.buffer.read(), "appliance-fixture.py", "exec"))' sql \
+    < ci/appliance-fixture.py
+}
 proxy
 browser first
+protocol shared-verify
+verify_sql
 docker rm -f "$project-entry" >/dev/null
 compose down --timeout 30
 compose up --detach --wait --wait-timeout 180
 proxy
 browser restart
+protocol shared-restart
+verify_sql
 echo 'Port-only format2 actual HTTP shared authentication, HTTPS isolation and same-directory restart passed.'
+cleanup
+test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")"
+test -z "$(docker network ls -q --filter "label=com.docker.compose.project=$project")"
+test -z "$(docker volume ls -q --filter "name=^$volume$")"
+echo 'Port-only disposable containers, networks and data volume cleanup passed.'

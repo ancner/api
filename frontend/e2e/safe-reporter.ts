@@ -27,6 +27,7 @@ export default class SafeReporter implements Reporter {
     const phase = [
       'http-shared-baseline',
       'http-shared-interruption',
+      'http-shared-storage',
       'appliance-setup',
       'appliance-login',
       'appliance-protocol',

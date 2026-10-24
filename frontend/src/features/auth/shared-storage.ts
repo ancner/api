@@ -64,14 +64,30 @@ export function createSharedStorage(
   function open() {
     if (!opening)
       opening = new Promise<IDBDatabase>((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+          settled = true;
+          reject(unavailable());
+        }, 10_000);
+        const fail = () => {
+          settled = true;
+          clearTimeout(timer);
+          reject(unavailable());
+        };
         try {
           const request = indexedDB.open('api-platform-http-auth-v1', 1);
           request.onupgradeneeded = () =>
             request.result.createObjectStore('auth');
-          request.onblocked = () => reject(unavailable());
-          request.onerror = () => reject(unavailable());
+          request.onblocked = fail;
+          request.onerror = fail;
           request.onsuccess = () => {
             const db = request.result;
+            if (settled) {
+              db.close();
+              return;
+            }
+            settled = true;
+            clearTimeout(timer);
             db.onversionchange = () => {
               db.close();
               opening = undefined;
@@ -79,7 +95,7 @@ export function createSharedStorage(
             resolve(db);
           };
         } catch {
-          reject(unavailable());
+          fail();
         }
       });
     return opening;

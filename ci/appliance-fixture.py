@@ -176,7 +176,7 @@ def landing():
     print("Appliance root HTTPS landing and compiled SPA passed.")
 
 
-def protocol(restart, pending=False, setup=False):
+def protocol(restart, pending=False, setup=False, shared=False):
     credentials = json.loads((DIRECTORY / "appliance.json").read_bytes())
     context = ssl.create_default_context(cafile="/ca/browser-job.crt")
     client = urllib.request.build_opener(
@@ -184,12 +184,26 @@ def protocol(restart, pending=False, setup=False):
         urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
     )
     token = csrf = None
+    refresh = prelogin = None
+    origin = "http://api.test:8080" if shared else "https://api.test:8443"
     number = 0
 
     def request(path, method="GET", values=None, expected=200):
-        nonlocal number
+        nonlocal number, refresh, prelogin
         number += 1
-        headers = {"Origin": "https://api.test:8443", "Content-Type": "application/json"}
+        headers = {"Origin": origin, "Content-Type": "application/json"}
+        if shared and path in {
+            "/auth/context",
+            "/auth/login",
+            "/auth/refresh",
+            "/auth/logout",
+            "/auth/reauthenticate",
+        }:
+            headers["X-Session-Transport"] = "shared"
+            if path == "/auth/login" and prelogin:
+                headers["X-Prelogin-Token"] = prelogin
+            elif refresh:
+                headers["X-Refresh-Token"] = refresh
         if path == "/auth/context":
             headers["X-CSRF-Bootstrap"] = "1"
         if token and path not in {"/auth/context", "/auth/login", "/auth/refresh", "/auth/logout"}:
@@ -200,7 +214,7 @@ def protocol(restart, pending=False, setup=False):
         try:
             response = client.open(
                 urllib.request.Request(
-                    "https://api.test:8443/api/v1" + path,
+                    origin + "/api/v1" + path,
                     data=data,
                     headers=headers,
                     method=method,
@@ -214,7 +228,14 @@ def protocol(restart, pending=False, setup=False):
                 f"Appliance HTTP step={number} expected={expected} actual={response.status}"
             )
         require(response.headers.get("Cache-Control") == "no-store")
-        return json.load(response)["data"]
+        result = json.load(response)["data"]
+        if shared:
+            require(not response.headers.get("Set-Cookie"))
+            if "prelogin_token" in result:
+                prelogin = result["prelogin_token"]
+            if "refresh_token" in result:
+                refresh = result["refresh_token"]
+        return result
 
     if pending:
         require(request("/setup/status")["state"] == "pending")
@@ -252,8 +273,10 @@ def protocol(restart, pending=False, setup=False):
         },
     )
     token, csrf = login["access_token"], login["csrf_token"]
+    if shared:
+        token = request("/auth/refresh", "POST", {})["access_token"]
     request("/auth/reauthenticate", "POST", {"password": credentials["password"]})
-    proof = DIRECTORY / "proof.json"
+    proof = DIRECTORY / ("proof-shared.json" if shared else "proof.json")
     if restart:
         record = json.loads(proof.read_bytes())
         require(request("/data-claims/" + record["claim_id"] + "/payload") == record["payload"])
@@ -316,7 +339,11 @@ def protocol(restart, pending=False, setup=False):
         require(request("/data-claims/" + claim["id"] + "/payload") == payload)
         atomic(proof, {"claim_id": claim["id"], "request_id": request_id, "payload": payload})
     request("/auth/logout", "POST", {})
-    print("Appliance HTTPS protocol and permanent claim persistence passed.")
+    print(
+        "Appliance "
+        + ("HTTP shared" if shared else "HTTPS")
+        + " protocol and permanent claim persistence passed."
+    )
 
 
 async def sql():
@@ -362,6 +389,8 @@ if __name__ == "__main__":
         elif action in {"verify", "restart", "pending", "first"}:
             landing()
             protocol(action == "restart", action == "pending", action == "first")
+        elif action in {"shared-verify", "shared-restart"}:
+            protocol(action == "shared-restart", shared=True)
         elif action == "sql":
             asyncio.run(sql())
         else:

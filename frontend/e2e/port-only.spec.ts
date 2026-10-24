@@ -58,6 +58,9 @@ test('B25-HTTP shared refresh new pages logout and HTTPS separation', async ({
     }
   });
   await login(page);
+  await page.getByLabel('当前密码', { exact: true }).fill(credentials.password);
+  await page.getByRole('button', { name: '验证密码', exact: true }).click();
+  await expect(page.getByText('密码验证完成，可以继续操作。')).toBeVisible();
   async function currentSession() {
     const response = await context.request.get(base + '/api/v1/me/sessions', {
       headers: { Authorization: access },
@@ -124,6 +127,94 @@ test('B25-HTTP shared refresh new pages logout and HTTPS separation', async ({
   ).toBe(true);
   await secure.getByRole('button', { name: '退出登录', exact: true }).click();
   await Promise.all([a.close(), b.close(), secure.close()]);
+});
+
+test('B27-HTTP storage whitelist invalid binding and unavailable storage refuse fallback', async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(120_000);
+  test
+    .info()
+    .annotations.push({ type: 'phase', description: 'http-shared-storage' });
+  await page.goto(base + '/login');
+  await login(page);
+  expect(
+    await page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve) => {
+        const request = indexedDB.open('api-platform-http-auth-v1', 1);
+        request.onsuccess = () => resolve(request.result);
+      });
+      return await new Promise<boolean>((resolve, reject) => {
+        const tx = db.transaction('auth', 'readwrite');
+        const store = tx.objectStore('auth');
+        const request = store.get('current');
+        let valid = false;
+        request.onsuccess = () => {
+          const record = request.result as Record<string, unknown>;
+          const keys = [
+            'version',
+            'installation_id',
+            'origin',
+            'generation',
+            'revision',
+            'phase',
+            'refresh_token',
+            'csrf_token',
+            'refresh_expires_at',
+          ];
+          valid =
+            record.phase === 'ready' &&
+            Object.keys(record).every((key) => keys.includes(key)) &&
+            new TextEncoder().encode(JSON.stringify(record)).length <= 4096;
+          store.put(
+            {
+              ...record,
+              installation_id: '00000000-0000-4000-8000-000000000000',
+            },
+            'current',
+          );
+        };
+        tx.oncomplete = () => {
+          db.close();
+          resolve(valid);
+        };
+        tx.onerror = () => {
+          db.close();
+          reject(new Error('fixed storage probe failed'));
+        };
+      });
+    }),
+  ).toBe(true);
+  let attempts = 0;
+  page.on('request', (request) => {
+    if (request.url().endsWith('/auth/refresh')) attempts += 1;
+  });
+  await page.reload();
+  await expect(
+    page.getByRole('button', { name: '登录', exact: true }),
+  ).toBeEnabled();
+  expect(attempts).toBe(0);
+  await login(page);
+  await page.getByRole('button', { name: '退出登录', exact: true }).click();
+  const blocked = await context.newPage();
+  await blocked.addInitScript(() => {
+    Object.defineProperty(indexedDB, 'open', {
+      value: () => {
+        throw new Error('synthetic blocked storage');
+      },
+    });
+  });
+  let secretCalls = 0;
+  blocked.on('request', (request) => {
+    if (request.url().includes('/api/v1/auth/')) secretCalls += 1;
+  });
+  await blocked.goto(base + '/login');
+  await expect(
+    blocked.getByText('浏览器登录存储不可用，请检查浏览器设置后重新登录。'),
+  ).toBeVisible();
+  expect(secretCalls).toBe(0);
+  await blocked.close();
 });
 
 test('B26-HTTP consumed response loss cannot be replayed by another page', async ({

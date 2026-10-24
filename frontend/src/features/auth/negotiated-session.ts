@@ -57,7 +57,10 @@ export function createNegotiatedSession(
               );
         chosen.store.subscribe((state) => store.setState(state, true));
         return chosen;
-      })();
+      })().catch((error: unknown) => {
+        selecting = undefined;
+        throw error;
+      });
     return selecting;
   }
   return {
@@ -66,7 +69,13 @@ export function createNegotiatedSession(
       try {
         await (await select()).initialize();
       } catch (error) {
-        store.setState({ status: 'unavailable', expiresAt: null }, true);
+        store.setState(
+          chosen?.store.getState() ?? {
+            status: 'unavailable',
+            expiresAt: null,
+          },
+          true,
+        );
         throw error;
       }
     },

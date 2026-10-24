@@ -254,6 +254,72 @@ class BoundaryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.json()["data"]["error_code"], code)
 
 
+class PortOnlyBoundaryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_same_origin_peer_and_request_context_are_isolated(self):
+        async def echo(scope, receive, send):
+            await JSONResponse(
+                {
+                    "origin": scope.get("api_platform.verified_origin"),
+                    "peer": scope["client"][0],
+                    "forwarded": [
+                        k.decode()
+                        for k, _ in scope["headers"]
+                        if k.lower().startswith(b"x-forwarded")
+                    ],
+                }
+            )(scope, receive, send)
+
+        app = Boundary(echo, {"policy": "request_host", "features": []})
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app, client=("10.1.2.3", 100)),
+            base_url="http://api.test:8080",
+        ) as client:
+            results = await asyncio.gather(
+                *[
+                    client.post(
+                        "/api/v1/auth/context",
+                        json={},
+                        headers={
+                            "Host": host,
+                            "Origin": origin,
+                            "X-Forwarded-For": "8.8.8.8",
+                            "X-Forwarded-Proto": "https",
+                        },
+                    )
+                    for host, origin in [
+                        ("api.test:8080", "http://api.test:8080"),
+                        ("OTHER.test:443", "https://other.test"),
+                        ("[::1]:80", "http://[::1]"),
+                    ]
+                ]
+            )
+            for response in results:
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["peer"], "10.1.2.3")
+                self.assertEqual(response.json()["forwarded"], [])
+            for host, origin in [
+                ("api.test:8080", "http://api.test"),
+                ("api.test", "null"),
+                ("api.test", "http://api.test/"),
+                ("api.test", "http://api.test@evil.test"),
+                ("api.test,evil.test", "http://api.test"),
+                ("api.test:0", "http://api.test"),
+            ]:
+                response = await client.post(
+                    "/api/v1/auth/context", json={}, headers={"Host": host, "Origin": origin}
+                )
+                self.assertEqual(response.status_code, 403)
+
+    def test_port_only_material_has_no_network_binding_and_retains_private_keys(self):
+        parameters = config.public_settings({"API_FEATURES": "data,claims"})
+        self.assertEqual(parameters, {"policy": "request_host", "features": ["data", "claims"]})
+        value = config.material(parameters, "synthetic")
+        self.assertEqual(value["format"], 2)
+        self.assertNotIn("origin", value["parameters"])
+        self.assertNotIn("proxies", value["parameters"])
+        config.validate_environment(json.loads(value["files"]["config/app/environment.json"]))
+
+
 class SetupHttpTests(unittest.IsolatedAsyncioTestCase):
     async def test_setup_validation_does_not_echo_inputs_and_uninitialized_business_is_closed(self):
         values = json.loads(
