@@ -2,48 +2,51 @@
 
 ## Dockge 正式部署
 
-新部署使用三镜像离线包：**应用（React + FastAPI）、PostgreSQL 17.11、Redis 7.4.7**。目标是已有 Docker/Compose v2 的 Linux/amd64。项目只提供内部 HTTP，使用你已有的外部 HTTPS 代理；产品没有内置 Nginx。
+离线包包含三个镜像：**应用（React + FastAPI）、PostgreSQL 17.11、Redis 7.4.7**，适用于已有 Docker/Compose v2 的 Linux/amd64。产品提供一个 HTTP 端口，没有内置 Nginx；可以直接 HTTP 访问，也可以通过你自己的代理提供 HTTPS。
 
-AUTO-01A→B已完整验收，[下载已验证的三镜像附件](https://git.anid.cn/ancner/api/-/jobs/2162/artifacts/download)；准确版本、SHA及实际证据见[项目状态](PROJECT_STATUS.md)。不要把旧四镜像安装包当作本节的直载包。
+新版不需要填写公开地址、域名或代理 IP。HTTP 正常刷新及同源新标签会自动恢复登录，HTTPS 沿用安全 Cookie。认证实现已完成验收，最终 `dockge-auto-v2` 包正在独立验收；准确可下载版本以[项目状态](PROJECT_STATUS.md)为准，旧 `dockge-auto-v1` 包不具备本节的新模式。
 
 ### 1. 下载附件并加载镜像
 
-在 GitLab 成功流水线的 `image_build` 任务下载附件，得到同一版本的镜像包、`compose.yaml`、`manifest.json`、`SHA256SUMS`、`README.md`。上传服务器后，按**附件 README 中已填好精确文件名的命令**校验并加载镜像：
+在 GitLab **成功流水线**的 `image_build` 任务下载附件。保存同一任务的五个文件：镜像包、`compose.yaml`、`manifest.json`、`SHA256SUMS`、`README.md`。上传服务器，按**附件 README 已填好精确文件名的命令**校验和加载：
 
 ```sh
 sha256sum -c SHA256SUMS
 docker load -i api-images-版本号-linux-amd64.tar.gz
 ```
 
-下载整个任务附件得到的是ZIP，先解开ZIP取得上述五个文件；也可在GitLab附件浏览页分别下载。`docker load`接收其中的`api-images-…tar.gz`，不能直接加载外层ZIP。上面的“版本号”须换成下载文件的完整版本，附件中的命令无需手抄版本。镜像压缩包可直接 `docker load`，不用先解压、不用服务器拉取镜像，也不用复制源码、初始化脚本或安装 Python/Node。附件请求保留7天，需长期留存时请离线保存这五个配套文件，或由有权限人员在GitLab选择保留。
+整个任务附件是 ZIP，先解开 ZIP 再加载其中的 `api-images-…tar.gz`；不能将外层 ZIP 交给 `docker load`。上面的“版本号”需换成完整文件名，附件命令已填写。镜像压缩包可直接加载，不用解压、不用服务器拉取，不用复制源码、初始化脚本或安装 Python/Node。附件请求保留 7 天，长期留存请保存配套五文件，或由有权限人员在 GitLab 选择保留。
 
 ### 2. 在 Dockge 编辑 YAML
 
-建立名为 `api` 的栈，粘贴**同一附件的 compose.yaml**。附件已填写三个精确镜像版本；根目录[deploy/dockge/compose.yaml](deploy/dockge/compose.yaml)是它的源模板，含 `RELEASE_TAG` 占位符，不要原样部署模板标签。只需填写：
+建立 `api` 栈，粘贴**同一附件的 compose.yaml**；三个镜像标签已经填写。根目录 [deploy/dockge/compose.yaml](deploy/dockge/compose.yaml) 是源模板，含 `RELEASE_TAG` 占位符，不能原样部署。
 
-| 字段 | 填写内容 |
+只需要选择入口端口，并填写一次性设置码：
+
+| 配置 | 使用方式 |
 | --- | --- |
-| API_PUBLIC_ORIGIN | 真实公开HTTPS地址，如https://api.example.com，无末尾斜线；标准443不额外写端口 |
-| API_TRUSTED_PROXIES | 实际连接应用的代理IP/CIDR，逗号分隔；不能填浏览器IP或0.0.0.0/0 |
-| API_SETUP_CODE | 密码管理器生成的独立随机设置码，至少32字符；用于首次管理员设置，不是日常密码 |
+| app.ports | 默认 `127.0.0.1:8080:8000` 供同机代理访问；需要直接访问 `http://服务器IP:8080` 时改成 `8080:8000`，按需选择其他宿主端口 |
+| API_SETUP_CODE | 密码管理器生成的独立随机设置码，至少 32 字符，用于首次创建管理员；不是日常登录密码 |
 
-设置码建议使用随机英文字母、数字、`-`和`_`，避免Compose对`$`等特殊字符的插值；不要使用示例文字或管理员密码。
+设置码建议使用随机英文字母、数字、`-` 和 `_`，避免 `$` 等字符被 Compose 插值；不要填示例文字或管理员密码。**不需要 `API_PUBLIC_ORIGIN`、`API_TRUSTED_PROXIES` 或额外协议开关。**
 
-默认内部入口为 `127.0.0.1:8080`，外部代理转发整个站点并保留Host、HTTPS协议和真实来源。代理是另一个容器时，将它接入本栈edge网络，使用独立别名 `api-app:8000`；网络及可信来源说明见[自动部署运维](deploy/appliance/README.md#外部https代理)。PG/Redis不发布端口。
+已有 Nginx 只需转发整个站点并保留原 `Host`（包括非标准端口），不依赖转发身份头。代理在其他容器时，可将 app 的 edge 网络接入既有代理网络，使用独立别名 `api-app:8000`；详见[外部代理说明](deploy/appliance/README.md#外部代理与端口)。PG/Redis 不发布端口。
 
-你的Dockge栈目录是 `/A/stacks/api`，新布局的数据目录是 **`/A/stacks/api/data`**。根目录由Dockge/Docker建立，程序自动准备全部子目录与权限，不要求手工chmod/chown。旧 `/A/stack/api/data` 不会自动读取或搬迁；旧实例不能直接套用新布局。
+你的栈目录为 `/A/stacks/api`，数据目录为 **`/A/stacks/api/data`**。Dockge/Docker 创建根目录，程序自动准备全部子目录和权限，不需手工 chmod/chown。旧 `/A/stack/api/data` 不会自动读取或搬迁，旧实例不能直接套入新布局。
 
-完整模板显式开启已完成的数据、领取、设备、心跳及任务能力。首次部署可按依赖删减功能；已有实例的域名、代理或功能变更需受控处理，不能删除密钥重新初始化。
+完整模板显式开启数据、领取、设备、心跳和任务能力；全局程序默认关闭不变。首次部署可按依赖删减功能，已有实例的功能组合和版本变更另行处理，不能通过删除密钥重新初始化。
 
 ### 3. 点击部署并设置管理员
 
-程序依次自动准备目录/权限/秘密，启动PG/Redis，完成首次数据库迁移及历史密钥绑定，再启动管理页面。Dockge中 `prepare`、`initialize` 显示 **Exited(0)** 正常；`app`、`postgres`、`redis` 应健康运行。
+程序自动准备目录、权限、随机口令和密钥，等待 PG/Redis 就绪，执行首次数据库迁移和密钥绑定，再启动页面。`prepare`、`initialize` 显示 **Exited(0)** 正常；`app`、`postgres`、`redis` 应健康运行。
 
-打开真实公开HTTPS地址，输入一次性设置码并建立超级管理员，再正常登录。**没有默认账号密码，无需手动建表、执行迁移或绑定密钥。** 同版本同目录重建保留原账号、密钥和永久领取归属；首次设置成功后可从YAML移除设置码，它不能用来重置管理员。
+打开所选 HTTP 或 HTTPS 入口，输入设置码并建立超级管理员，再正常登录。**没有默认账号密码，无需手工建表、迁移或绑定密钥。** 同版本同目录重建保留原账号、密钥和永久领取归属；首次设置成功后可从 YAML 移除设置码，它不能重置管理员。
 
-不要点击拉取来更新离线栈，不要删除config/control或数据库目录解决启动失败。异常核对、外部代理和持久目录说明见[运维指南](deploy/appliance/README.md)。`data/backups`与`data/restore/incoming`已准备，**后台全量备份/恢复仍在独立方案设计中，当前不能通过页面使用**。
+HTTP 会将有限的恢复凭据保存在同源浏览器 IndexedDB 中，使刷新和新标签自动登录；同一浏览器同源共用一个账号，退出会影响全部标签。密码和访问 JWT 不持久保存。HTTP 为明文传输，且页面脚本可以读取恢复凭据，建议正式访问使用 HTTPS。过期、撤销、未知消费或存储故障仍需重新登录；原 24 小时空闲和 7 天绝对期限不变。HTTPS 保留 Secure/HttpOnly Cookie 和原跨标签协调，两协议不共享浏览器凭据。
 
-历史四镜像/显式初始化流程保留在[旧手动部署](deploy/dockge/manual-deployment.md)，不与新自动布局混用。本节配置及隔离验收不能替代实际主机、人工试用或生产容量验收。
+不要点击“拉取”更新离线栈，不要删除 config/control 或数据库目录解决失败。旧 format1 实例保留原严格 HTTPS 策略，本包不自动转换其材料；format2 不能直接降级到旧镜像。异常核对、代理、限流和持久目录见[运维指南](deploy/appliance/README.md)。`data/backups`、`data/restore/incoming` 已准备，**后台全量备份/恢复仍在独立方案设计中，暂不能通过页面使用**。
+
+历史四镜像/显式初始化流程见[旧手动部署](deploy/dockge/manual-deployment.md)。隔离验收不能代替实际主机、人工试用或生产容量验收。
 
 ---
 

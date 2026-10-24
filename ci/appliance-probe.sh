@@ -12,6 +12,10 @@ proxy_image="${APPLIANCE_PROXY_IMAGE:?}"
 work="${CI_PROJECT_DIR:?}/.cache/appliance-delivery-$CI_JOB_ID"
 source_yaml="$work/compose.yaml"
 test -f "$source_yaml" && test ! -e "$work/ci.yaml"
+if grep -Eq 'API_PUBLIC_ORIGIN|API_TRUSTED_PROXIES' "$source_yaml"; then
+  echo 'Delivered port-only YAML unexpectedly contains legacy network inputs.' >&2
+  exit 1
+fi
 docker volume create --label "com.docker.compose.project=$project" "$data_volume" >/dev/null
 for suffix in tls ca; do
   docker volume create --label "com.docker.compose.project=$project" "$project-$suffix" >/dev/null
@@ -44,8 +48,6 @@ cat > "$work/ci.yaml" <<'YAML'
 services:
   prepare:
     environment:
-      API_PUBLIC_ORIGIN: https://api.test:8443
-      API_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
       API_SETUP_CODE: ${AUTO_SETUP_CODE:?}
   app:
     ports: !reset []
@@ -79,12 +81,15 @@ sql() {
     < ci/appliance-fixture.py
 }
 proxy
-protocol first
+protocol pending
+protocol delivered-first
+protocol restart
 sql
 docker rm -f "$project-entry" >/dev/null
 compose down --timeout 30
 compose up --detach --wait --wait-timeout 240
 proxy
+protocol delivered-restart
 protocol restart
 sql
 cleanup
@@ -92,4 +97,4 @@ trap - EXIT
 test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")"
 test -z "$(docker network ls -q --filter "label=com.docker.compose.project=$project")"
 for suffix in data tls ca; do test -z "$(docker volume ls -q --filter "name=^$project-$suffix$")"; done
-echo 'Appliance delivered YAML, offline first setup, ordinary SQL, original receipt and restart passed.'
+echo 'Appliance delivered port-only YAML, HTTP/HTTPS offline setup, ordinary SQL, original receipt and restart passed.'

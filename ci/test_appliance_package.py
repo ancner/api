@@ -119,7 +119,7 @@ class PackageTests(unittest.TestCase):
         source = gzip.compress(archive().read(), mtime=0)
         result = package.manifest(env, record(), io.BytesIO(source), yaml)
         self.assertEqual(result["schema_version"], 4)
-        self.assertEqual(result["layout"], "dockge-auto-v1")
+        self.assertEqual(result["layout"], "dockge-auto-v2")
         self.assertEqual(set(result["images"]), set(package.SERVICES))
         self.assertEqual(result["archive"]["format"], "docker-save+gzip")
         self.assertEqual(result["archive"]["sha256"], hashlib.sha256(source).hexdigest())
@@ -135,13 +135,22 @@ class PackageTests(unittest.TestCase):
             ("version", "other"),
             ("source_commit", "d" * 40),
             ("schema_version", 3),
+            ("layout", "dockge-auto-v1"),
         ):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 package.checked(environment(), dict(value, **{key: change}))
         duplicate = "\n".join(name + "\tsha256:" + "a" * 64 for name in package.SERVICES)
         with self.assertRaises(ValueError):
             package.release(environment(), duplicate)
-        for invalid in ("", "api-platform/app:latest", "api-platform/app:RELEASE_TAG\n" * 2):
+        valid_template = "\n".join(f"api-platform/{name}:RELEASE_TAG" for name in package.SERVICES)
+        valid_template += "\n./data:/data\npull_policy: never\n"
+        for invalid in (
+            "",
+            "api-platform/app:latest",
+            "api-platform/app:RELEASE_TAG\n" * 2,
+            valid_template + "API_PUBLIC_ORIGIN: https://api.test\n",
+            valid_template + "API_TRUSTED_PROXIES: 127.0.0.1\n",
+        ):
             with self.subTest(size=len(invalid)), self.assertRaises(ValueError):
                 package.compose(environment(), invalid)
         with self.assertRaises(ValueError):

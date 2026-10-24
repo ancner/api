@@ -1,5 +1,5 @@
 # Source template. image_build provides the same YAML with all three exact image tags filled.
-# Set only the public URL, trusted proxy and one-time setup code, then deploy in Dockge.
+# Choose the published port and a private one-time setup code, then deploy in Dockge.
 x-app-image: &app-image api-platform/app:RELEASE_TAG
 x-pg-image: &pg-image api-platform/postgres:RELEASE_TAG
 x-redis-image: &redis-image api-platform/redis:RELEASE_TAG
@@ -29,8 +29,6 @@ services:
     cap_add: [CHOWN, DAC_OVERRIDE]
     network_mode: none
     environment:
-      API_PUBLIC_ORIGIN: https://CHANGE_ME.invalid
-      API_TRUSTED_PROXIES: REPLACE_WITH_TRUSTED_PROXY_CIDR
       API_SETUP_CODE: REPLACE_WITH_YOUR_PRIVATE_RANDOM_SETUP_CODE
       API_FEATURES: data,claims,devices,presence,tasks
     volumes:

@@ -41,6 +41,9 @@ def configuration(production=False):
     }
     services = value["services"]
     require(set(services) == set(expected))
+    if production:
+        environment = services["prepare"]["environment"]
+        require(not {"API_PUBLIC_ORIGIN", "API_TRUSTED_PROXIES"}.intersection(environment))
     base = services["prepare"]["volumes"][0]["source"]
     require(base.startswith("/"))
     require(base.endswith("/data") if production else base.endswith(("/_data", "/_data/data")))
@@ -176,7 +179,7 @@ def landing():
     print("Appliance root HTTPS landing and compiled SPA passed.")
 
 
-def protocol(restart, pending=False, setup=False, shared=False):
+def protocol(restart, pending=False, setup=False, shared=False, delivered=False):
     credentials = json.loads((DIRECTORY / "appliance.json").read_bytes())
     context = ssl.create_default_context(cafile="/ca/browser-job.crt")
     client = urllib.request.build_opener(
@@ -276,7 +279,7 @@ def protocol(restart, pending=False, setup=False, shared=False):
     if shared:
         token = request("/auth/refresh", "POST", {})["access_token"]
     request("/auth/reauthenticate", "POST", {"password": credentials["password"]})
-    proof = DIRECTORY / ("proof-shared.json" if shared else "proof.json")
+    proof = DIRECTORY / ("proof-shared.json" if shared and not delivered else "proof.json")
     if restart:
         record = json.loads(proof.read_bytes())
         require(request("/data-claims/" + record["claim_id"] + "/payload") == record["payload"])
@@ -391,6 +394,13 @@ if __name__ == "__main__":
             protocol(action == "restart", action == "pending", action == "first")
         elif action in {"shared-verify", "shared-restart"}:
             protocol(action == "shared-restart", shared=True)
+        elif action in {"delivered-first", "delivered-restart"}:
+            protocol(
+                action == "delivered-restart",
+                setup=action == "delivered-first",
+                shared=True,
+                delivered=True,
+            )
         elif action == "sql":
             asyncio.run(sql())
         else:

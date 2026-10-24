@@ -14,7 +14,7 @@ SERVICES = ("app", "postgres", "redis")
 
 def release(env, source):
     record = context(env)
-    record.update(schema_version=4, layout="dockge-auto-v1")
+    record.update(schema_version=4, layout="dockge-auto-v2")
     images = {}
     for line in source.splitlines():
         name, identifier = line.split("\t")
@@ -39,6 +39,7 @@ def checked(env, record):
 
 def compose(env, template):
     record = context(env)
+    require(all(name not in template for name in ("API_PUBLIC_ORIGIN", "API_TRUSTED_PROXIES")))
     for service in SERVICES:
         old = f"api-platform/{service}:RELEASE_TAG"
         require(template.count(old) == 1)
@@ -80,6 +81,7 @@ def manifest(env, record, archive, yaml):
 def readme(env, record):
     version = context(env)["version"]
     require(record["version"] == version and record["schema_version"] == 4)
+    require(record["layout"] == "dockge-auto-v2")
     archive = f"api-images-{version}-linux-amd64.tar.gz"
     return f"""# API Dockge 离线部署
 
@@ -93,20 +95,27 @@ sha256sum -c SHA256SUMS
 docker load -i {archive}
 ```
 
-2. 在Dockge建立api栈，粘贴同附件compose.yaml，只填写公开HTTPS地址、
-准确可信代理CIDR和密码管理器生成的独立随机一次性设置码（至少32字符）。
-保留三个精确镜像tag，不点击拉取。默认端口127.0.0.1:8080由已有外部HTTPS代理转发。
-代理须保留Host并设置X-Forwarded-Proto=https和真实X-Forwarded-For。
+2. 在Dockge建立api栈，粘贴同附件compose.yaml，选择端口映射并填写密码管理器
+生成的独立随机一次性设置码（至少32字符），不填写公开地址或可信代理变量。
+保留三个精确镜像tag，不点击拉取。默认127.0.0.1:8080供同机代理访问；
+直接HTTP访问可改为8080:8000，按实际需要限制服务器网络访问。代理只须保留原Host。
 代理是其他容器时，按下方版本化说明将它接入本栈edge网络，使用独立app别名。
 
-3. 点击部署，prepare/initialize正常Exited(0)，app/PG/Redis健康后打开公开HTTPS，
+3. 点击部署，prepare/initialize正常Exited(0)，app/PG/Redis健康后打开HTTP或HTTPS入口，
 填写设置码和首次超级管理员账号/密码，再登录。没有默认账号密码。
 
 栈/A/stacks/api的数据是/A/stacks/api/data，目录/权限/口令/密钥/首次迁移自动准备。
 不自动读取旧/A/stack/api/data，禁止把旧PGDATA直接套入新布局或删除秘密重装。
-同版本同目录重建保留原账号/密钥/永久归属；改域名/功能/旧版本升级另行审查。
+同版本同目录重建保留原账号/密钥/永久归属；旧format1实例不自动转为新策略，
+不能通过删除目录/换密钥升级；功能组合与版本变更另行审查。
 数据/领取/设备/心跳/任务在完整模板显式启用，程序全局默认关闭不变。
 data/backups、data/restore/incoming目录已准备，后台全量备份恢复尚未实现。
+
+新layout dockge-auto-v2：HTTP正常刷新和同源新标签自动登录，共享一个账号与退出；
+HTTP明文且恢复凭据可被页面脚本读取，建议HTTPS。HTTPS沿用Secure/HttpOnly Cookie。
+HTTP异常消费、过期、撤销或浏览器存储故障需重新登录；访问JWT与密码不持久保存。
+原24小时空闲/7天绝对期限不变，切换源不会搬移浏览器会话。限流按实际连接对端，
+代理后的客户端共用来源IP额度；转发身份头不作为信任依据。
 
 原始镜像ID、源提交、YAML与归档大小/SHA见manifest.json。
 完整说明：https://git.anid.cn/ancner/api/-/blob/{env["CI_COMMIT_SHA"]}/deploy/appliance/README.md
