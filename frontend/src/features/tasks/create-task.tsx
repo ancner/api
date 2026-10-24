@@ -1,3 +1,4 @@
+import { secureUuid } from '@/lib/uuid';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -28,7 +29,7 @@ export function CreateTask({
   const { session, busy } = useApplication();
   const operation = useSecretOperation();
   const [activity, setActivity] = useState<'create' | 'check'>('create');
-  const [id] = useState(() => crypto.randomUUID());
+  const [id] = useState(() => secureUuid());
   const [confirmed, setConfirmed] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const [found, setFound] = useState(false);

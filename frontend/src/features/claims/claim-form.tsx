@@ -1,3 +1,4 @@
+import { secureUuid } from '@/lib/uuid';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useApplication } from '@/app/context';
@@ -27,7 +28,7 @@ export function ClaimForm({
   const { session, busy } = useApplication();
   const operation = useSecretOperation();
   const alive = useRef(true);
-  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const [requestId, setRequestId] = useState(() => secureUuid());
   const [typeId, setTypeId] = useState('');
   const [unknown, setUnknown] = useState(false);
   const [result, setResult] = useState<Claim>();
@@ -159,7 +160,7 @@ export function ClaimForm({
           <Button
             disabled={busy}
             onClick={() => {
-              setRequestId(crypto.randomUUID());
+              setRequestId(secureUuid());
               setResult(undefined);
               setMessage(undefined);
             }}

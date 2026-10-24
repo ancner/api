@@ -29,6 +29,9 @@ export interface ApiRequest<T> {
   accessToken?: string;
   csrfToken?: string;
   bootstrap?: boolean;
+  sessionTransport?: 'shared';
+  refreshToken?: string;
+  preloginToken?: string;
 }
 
 export interface ApiClient {
@@ -49,6 +52,19 @@ export function createApiClient(adapter?: AxiosAdapter): ApiClient {
       if (!/^\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+$/.test(request.path)) {
         throw new ApiError(0, 'INVALID_API_PATH');
       }
+      if (
+        (request.refreshToken ||
+          request.preloginToken ||
+          request.sessionTransport) &&
+        (!request.sessionTransport ||
+          !/^\/(?:auth\/(?:context|login|refresh|logout|reauthenticate)|me\/password|me\/sessions\/[a-f0-9-]{36}|users\/[a-f0-9-]{36}\/sessions\/[a-f0-9-]{36})$/.test(
+            request.path,
+          ) ||
+          (request.preloginToken && request.path !== '/auth/login') ||
+          (request.refreshToken && request.path === '/auth/login') ||
+          (request.refreshToken && request.preloginToken))
+      )
+        throw new ApiError(0, 'AUTH_TRANSPORT_INVALID');
       try {
         const response = await client.request<unknown>({
           method: request.method,
@@ -66,6 +82,15 @@ export function createApiClient(adapter?: AxiosAdapter): ApiClient {
               : {}),
             ...(request.csrfToken ? { 'X-CSRF-Token': request.csrfToken } : {}),
             ...(request.bootstrap ? { 'X-CSRF-Bootstrap': '1' } : {}),
+            ...(request.sessionTransport
+              ? { 'X-Session-Transport': request.sessionTransport }
+              : {}),
+            ...(request.refreshToken
+              ? { 'X-Refresh-Token': request.refreshToken }
+              : {}),
+            ...(request.preloginToken
+              ? { 'X-Prelogin-Token': request.preloginToken }
+              : {}),
           },
         });
         const rawId: unknown = response.headers['x-request-id'];

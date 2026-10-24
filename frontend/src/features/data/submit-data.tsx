@@ -1,3 +1,4 @@
+import { secureUuid } from '@/lib/uuid';
 import { useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -34,7 +35,7 @@ export function SubmitData({
   const { session, busy } = useApplication();
   const operation = useSecretOperation();
   const alive = useRef(true);
-  const [submission, setSubmission] = useState(() => crypto.randomUUID());
+  const [submission, setSubmission] = useState(() => secureUuid());
   const [unknown, setUnknown] = useState(false);
   const [message, setMessage] = useState<string>();
   const [saved, setSaved] = useState<string>();
@@ -214,7 +215,7 @@ export function SubmitData({
           disabled={busy}
           onClick={() => {
             form.reset();
-            setSubmission(crypto.randomUUID());
+            setSubmission(secureUuid());
             setSaved(undefined);
             setMessage(undefined);
           }}

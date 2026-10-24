@@ -1,6 +1,7 @@
 """Identity HTTP adapter; application operations own authentication and transactions."""
 
 import json
+import re
 from datetime import UTC, datetime
 from http.cookies import CookieError, SimpleCookie
 from typing import cast
@@ -56,7 +57,29 @@ def operations(request: Request) -> AuthOperations:
     service = getattr(request.app.state, "authentication", None)
     if service is None:
         raise AuthenticationLimiterUnavailable
+    origin = request.scope.get("api_platform.verified_origin")
+    if origin is not None:
+        service = service.for_origin(origin)
     return cast(AuthOperations, service)
+
+
+def shared_transport(request: Request) -> bool:
+    """Only the validated port-only appliance scope can opt into shared secrets."""
+    modes = request.headers.getlist("x-session-transport")
+    origin = request.scope.get("api_platform.verified_origin", "")
+    enabled = request.scope.get("api_platform.request_host") is True
+    if len(modes) > 1 or (modes and modes[0] not in {"cookie", "shared"}):
+        raise ProtocolFailure(400, "AUTH_TRANSPORT_INVALID")
+    shared = modes == ["shared"]
+    if shared and (not enabled or not origin.startswith("http://")):
+        raise ProtocolFailure(400, "AUTH_TRANSPORT_INVALID")
+    if enabled and origin.startswith("http://") and not shared:
+        raise ProtocolFailure(400, "AUTH_TRANSPORT_INVALID")
+    if not shared and any(
+        request.headers.getlist(name) for name in ("x-refresh-token", "x-prelogin-token")
+    ):
+        raise ProtocolFailure(400, "AUTH_TRANSPORT_INVALID")
+    return shared
 
 
 def single_header(request: Request, name: str, *, required: bool = True) -> str:
@@ -74,6 +97,25 @@ def cookie_name(service: AuthOperations, kind: str) -> str:
 
 
 def credential_cookie(request: Request, service: AuthOperations, kind: str) -> str | None:
+    if shared_transport(request):
+        name = "x-prelogin-token" if kind == "prelogin" else "x-refresh-token"
+        other = "x-refresh-token" if kind == "prelogin" else "x-prelogin-token"
+        if request.headers.getlist(other):
+            raise ProtocolFailure(400, "AUTH_TRANSPORT_INVALID")
+        values = request.headers.getlist(name)
+        if not values:
+            return None
+        pattern = (
+            r"[A-Za-z0-9_-]{43}"
+            if kind == "prelogin"
+            else (
+                r"rfr1\.[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-"
+                r"[a-f0-9]{4}-[a-f0-9]{12}\.[A-Za-z0-9_-]{43}"
+            )
+        )
+        if len(values) != 1 or not re.fullmatch(pattern, values[0]):
+            raise AuthenticationFailed
+        return values[0]
     target = cookie_name(service, kind)
     found: list[str] = []
     for header in request.headers.getlist("cookie"):
@@ -169,7 +211,7 @@ def success(data: object) -> JSONResponse:
 
 
 def token_response(
-    tokens: SessionTokens, service: AuthOperations, csrf: str | None = None
+    tokens: SessionTokens, service: AuthOperations, csrf: str | None = None, *, shared: bool = False
 ) -> JSONResponse:
     data: dict[str, object] = {
         "access_token": tokens.access_token,
@@ -179,6 +221,13 @@ def token_response(
     }
     if csrf is not None:
         data["csrf_token"] = csrf
+    if shared:
+        data.update(
+            transport="shared",
+            refresh_token=tokens.refresh_token,
+            refresh_expires_at=tokens.refresh_expires_at.isoformat(),
+        )
+        return success(data)
     response = success(data)
     seconds = int((tokens.refresh_expires_at - datetime.now(UTC)).total_seconds())
     set_cookie(response, service, "refresh", tokens.refresh_token, seconds)
@@ -187,15 +236,26 @@ def token_response(
 
 async def execute(request: Request, kind: str) -> JSONResponse:
     service: AuthOperations | None = None
+    shared = False
     try:
         service = operations(request)
+        shared = shared_transport(request)
         origin = source(request, service)
         if kind == "context":
             if single_header(request, "x-csrf-bootstrap") != "1":
                 raise AuthenticationCsrfFailed
             await body(request, EmptyBody)
             context = await service.context(credential_cookie(request, service, "refresh"), origin)
-            response = success({"csrf_token": context.csrf_token, "expires_in": context.expires_in})
+            data: dict[str, object] = {
+                "csrf_token": context.csrf_token,
+                "expires_in": context.expires_in,
+            }
+            if shared:
+                data["transport"] = "shared"
+                if context.prelogin_token:
+                    data["prelogin_token"] = context.prelogin_token
+                return success(data)
+            response = success(data)
             if context.prelogin_token:
                 set_cookie(
                     response, service, "prelogin", context.prelogin_token, context.expires_in
@@ -215,24 +275,27 @@ async def execute(request: Request, kind: str) -> JSONResponse:
             tokens, csrf = await service.login(
                 payload.username, payload.password, credential, csrf, origin, peer
             )
-            response = token_response(tokens, service, csrf)
-            clear_cookie(response, service, "prelogin")
+            response = token_response(tokens, service, csrf, shared=shared)
+            if not shared:
+                clear_cookie(response, service, "prelogin")
         elif kind == "refresh":
             response = token_response(
                 await service.refresh(credential, csrf, origin, peer, ip_limit_checked=True),
                 service,
+                shared=shared,
             )
         else:
             await service.logout(credential, csrf, origin)
             response = success({})
-            clear_cookie(response, service, "refresh")
-            clear_cookie(response, service, "prelogin")
+            if not shared:
+                clear_cookie(response, service, "refresh")
+                clear_cookie(response, service, "prelogin")
         return response
     except AuthenticationCsrfFailed:
         return failure(403, "AUTH_CSRF_INVALID")
     except AuthenticationFailed:
         response = failure(401, "AUTH_INVALID")
-        if service is not None:
+        if service is not None and not shared:
             clear_cookie(response, service, "prelogin" if kind == "login" else "refresh")
         return response
     except AuthenticationRateLimited:

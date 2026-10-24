@@ -4,6 +4,11 @@ import { isCoordinationFailure } from './cookie-coordination';
 export function publicError(error: unknown): string {
   if (!(error instanceof ApiError)) return '操作未完成，请稍后再试。';
   const messages: Record<string, string> = {
+    AUTH_STORAGE_UNAVAILABLE:
+      '浏览器登录存储不可用，请检查浏览器设置后重新登录。',
+    AUTH_RECOVERY_UNKNOWN: '登录恢复结果未知，请使用账号密码重新登录。',
+    AUTH_LOGOUT_UNKNOWN:
+      '本机已退出，服务端会话撤销结果未知，请重新登录后核对会话。',
     AUTH_INVALID: '账号、密码或登录状态无效，请重新登录。',
     AUTH_FORBIDDEN: '当前账号没有执行此操作的权限。',
     AUTH_REAUTH_REQUIRED: '请先验证当前密码，再继续操作。',

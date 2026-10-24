@@ -37,24 +37,29 @@ DIRECTORIES = {
 
 
 def public_settings(environ: Mapping[str, str]) -> dict[str, Any]:
-    origin = environ.get("API_PUBLIC_ORIGIN", "")
-    parsed = urlsplit(origin)
-    require(parsed.scheme == "https" and parsed.hostname and not parsed.username)
-    require(not parsed.password and not parsed.path and not parsed.query and not parsed.fragment)
-    require(origin.isascii() and not any(ord(c) <= 32 for c in origin))
-    require(parsed.port is None or 1 <= parsed.port <= 65535)
-    require(origin == "https://" + parsed.netloc and parsed.netloc == parsed.netloc.lower())
-    proxies = environ.get("API_TRUSTED_PROXIES", "127.0.0.1/32").split(",")
-    require(1 <= len(proxies) <= 16)
-    networks = [ipaddress.ip_network(value, strict=True) for value in proxies]
-    require(all(network.prefixlen > 0 for network in networks))
+    network: dict[str, Any] = {"policy": "request_host"}
+    if "API_PUBLIC_ORIGIN" in environ or "API_TRUSTED_PROXIES" in environ:
+        origin = environ.get("API_PUBLIC_ORIGIN", "")
+        parsed = urlsplit(origin)
+        require(parsed.scheme == "https" and parsed.hostname and not parsed.username)
+        require(
+            not parsed.password and not parsed.path and not parsed.query and not parsed.fragment
+        )
+        require(origin.isascii() and not any(ord(c) <= 32 for c in origin))
+        require(parsed.port is None or 1 <= parsed.port <= 65535)
+        require(origin == "https://" + parsed.netloc and parsed.netloc == parsed.netloc.lower())
+        proxies = environ.get("API_TRUSTED_PROXIES", "127.0.0.1/32").split(",")
+        require(1 <= len(proxies) <= 16)
+        networks = [ipaddress.ip_network(value, strict=True) for value in proxies]
+        require(all(network.prefixlen > 0 for network in networks))
+        network = {"origin": origin, "proxies": [str(n) for n in networks]}
     raw = environ.get("API_FEATURES", "")
     features = raw.split(",") if raw else []
     require(len(features) == len(set(features)))
     require(set(features) <= {"data", "claims", "devices", "presence", "tasks"})
     require("claims" not in features or "data" in features)
     require(not {"presence", "tasks"}.intersection(features) or "devices" in features)
-    return {"origin": origin, "proxies": [str(n) for n in networks], "features": features}
+    return dict(network, features=features)
 
 
 def setup_digest(code: str) -> str:
@@ -119,14 +124,16 @@ def material(parameters: dict[str, Any], digest: str) -> dict[str, Any]:
     values.update(
         API_ENVIRONMENT="production",
         API_AUTH_JWT_ISSUER="api-appliance",
-        API_AUTH_ALLOWED_ORIGINS=json.dumps([parameters["origin"]]),
+        API_AUTH_ALLOWED_ORIGINS=json.dumps(
+            [parameters.get("origin", "https://request-host.invalid")]
+        ),
     )
     # Existing strict validators remain the authority for keys, origins and dependency flags.
     validate_environment(values)
     bootstrap, migration = secrets.token_urlsafe(48), secrets.token_urlsafe(48)
     require(len({bootstrap, migration, application}) == 3)
     return {
-        "format": 1,
+        "format": 2 if parameters.get("policy") == "request_host" else 1,
         "installation_id": str(uuid4()),
         "parameters": parameters,
         "setup_hash": digest,
@@ -202,7 +209,8 @@ def prepare(root: Path = Path("/data")) -> None:
             value = material(parameters, setup_digest(os.environ.get("API_SETUP_CODE", "")))
             atomic(bootstrap, value, 0)
         value = json.loads(read(bootstrap, 0))
-        require(value["format"] == 1 and value["parameters"] == parameters)
+        require(value["format"] == (2 if parameters.get("policy") == "request_host" else 1))
+        require(value["parameters"] == parameters)
         require(
             set(value["files"])
             == {
@@ -254,7 +262,10 @@ def load(
     values: dict[str, str] = json.loads(read(app / "environment.json", 10001))
     validate_environment(values)
     public: dict[str, Any] = json.loads(read(control_root / "public.json", 10001))
-    require(values["API_AUTH_ALLOWED_ORIGINS"] == json.dumps([public["origin"]]))
+    require(
+        values["API_AUTH_ALLOWED_ORIGINS"]
+        == json.dumps([public.get("origin", "https://request-host.invalid")])
+    )
     for key in list(os.environ):
         if key.startswith("API_"):
             del os.environ[key]

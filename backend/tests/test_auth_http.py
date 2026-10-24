@@ -267,3 +267,75 @@ async def test_refresh_preflight_rate_limit_precedes_database_lookup() -> None:
     with pytest.raises(AuthenticationRateLimited):
         await service.preflight("refresh", "not-parsed", "csrf", ORIGIN, "127.0.0.1")
     resources.session_work.assert_not_called()
+
+
+async def test_shared_transport_is_explicit_and_never_reads_or_changes_cookies(http_case):
+    client, service = http_case
+    origin = "http://platform.example.test"
+    service.allowed_origins = (origin,)
+    service.for_origin.return_value = service
+    app = client._transport.app
+
+    async def scoped(scope, receive, send):
+        scope = dict(scope)
+        scope["api_platform.request_host"] = True
+        scope["api_platform.verified_origin"] = origin
+        await app(scope, receive, send)
+
+    client._transport = ASGITransport(scoped)
+    client.headers.update({"Origin": origin, "X-Session-Transport": "shared"})
+    service.context.return_value = PreloginContext("p" * 43, "c" * 43)
+    service.login.return_value = (
+        SessionTokens(
+            "synthetic-access",
+            "rfr1.00000000-0000-4000-8000-000000000001." + "a" * 43,
+            uuid4(),
+            datetime.now(UTC) + timedelta(hours=1),
+            False,
+        ),
+        "c" * 43,
+    )
+    client.cookies.set("__Host-api_refresh", "must-not-be-consumed")
+    response = await client.post(PREFIX + "context", json={}, headers={"X-CSRF-Bootstrap": "1"})
+    assert response.status_code == 200
+    assert response.json()["data"]["prelogin_token"] == "p" * 43
+    assert not response.headers.get_list("set-cookie")
+    service.context.assert_awaited_once_with(None, origin)
+    response = await client.post(
+        PREFIX + "login",
+        json={"username": "synthetic", "password": "synthetic"},
+        headers={"X-Prelogin-Token": "p" * 43, "X-CSRF-Token": "c" * 43},
+    )
+    assert response.status_code == 200
+    assert response.json()["data"]["transport"] == "shared"
+    assert response.json()["data"]["refresh_token"].startswith("rfr1.")
+    assert "refresh_expires_at" in response.json()["data"]
+    assert not response.headers.get_list("set-cookie")
+    service.login.side_effect = AuthenticationFailed
+    response = await client.post(
+        PREFIX + "login",
+        json={"username": "synthetic", "password": "synthetic"},
+        headers={"X-Prelogin-Token": "p" * 43, "X-CSRF-Token": "c" * 43},
+    )
+    assert response.status_code == 401
+    assert not response.headers.get_list("set-cookie")
+    client.headers.pop("X-Session-Transport")
+    response = await client.post(PREFIX + "context", json={}, headers={"X-CSRF-Bootstrap": "1"})
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"X-Session-Transport": "shared"},
+        {"X-Refresh-Token": "synthetic"},
+        {"X-Prelogin-Token": "synthetic"},
+        [("X-Session-Transport", "cookie"), ("X-Session-Transport", "cookie")],
+    ],
+)
+async def test_old_cookie_mode_refuses_shared_secret_sources(http_case, headers):
+    client, service = http_case
+    response = await client.post(PREFIX + "context", json={}, headers=headers)
+    assert response.status_code == 400
+    assert not response.headers.get_list("set-cookie")
+    service.context.assert_not_awaited()

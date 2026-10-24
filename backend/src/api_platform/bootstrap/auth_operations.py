@@ -1,6 +1,7 @@
 """Compose application use cases and translate infrastructure failures at their boundary."""
 
 from collections.abc import Awaitable
+from copy import copy
 from typing import TypeVar
 from uuid import UUID
 
@@ -86,6 +87,17 @@ async def _available(operation: Awaitable[T]) -> T:
 
 
 class ComposedAuthOperations:
+    def for_origin(self, origin: str) -> "ComposedAuthOperations":
+        """Request-local composition after the appliance validates Host and Origin."""
+        scoped = copy(self)
+        scoped.allowed_origins = (origin,)
+        scoped._security = CredentialSessionSecurity(
+            self._identity.access_tokens,
+            self._identity.csrf_key.get_secret_value(),
+            scoped.allowed_origins,
+        )
+        return scoped
+
     def __init__(
         self,
         resources: Resources,

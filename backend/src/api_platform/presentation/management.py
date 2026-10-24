@@ -12,6 +12,7 @@ from api_platform.presentation.auth import (
     clear_cookie,
     credential_cookie,
     operations,
+    shared_transport,
     single_header,
     success,
 )
@@ -66,7 +67,7 @@ async def revoke(request: Request, user_id: str, session_id: str) -> JSONRespons
         actor, target, sid, credential, csrf, origin, request.state.request_id
     )
     response = success({})
-    if current:
+    if current and not shared_transport(request):
         clear_cookie(response, service, "refresh")
         clear_cookie(response, service, "prelogin")
     return response

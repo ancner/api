@@ -22,6 +22,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from api_platform.bootstrap.app import create_app as business_app
 from appliance.configuration import load
+from appliance.origins import verified_origin
 from appliance.setup_service import SetupFailure, SetupService
 from appliance.storage import read, require
 
@@ -95,7 +96,7 @@ class Spa(StaticFiles):
 class Boundary:
     def __init__(self, app: ASGIApp, public: dict[str, Any]) -> None:
         self.app, self.public = app, public
-        self.networks = [ipaddress.ip_network(value) for value in public["proxies"]]
+        self.networks = [ipaddress.ip_network(value) for value in public.get("proxies", [])]
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -122,39 +123,65 @@ class Boundary:
             return await self.app(scope, receive, send)
         pairs = scope["headers"]
         headers = {key.lower(): value for key, value in pairs}
-        peer = ipaddress.ip_address(scope.get("client", ("0.0.0.0", 0))[0])
-        origin = urlsplit(self.public["origin"])
-        if (
-            not any(peer in network for network in self.networks)
-            or sum(k.lower() == b"host" for k, _ in pairs) != 1
-            or headers.get(b"host", b"").decode("latin1") != origin.netloc
-            or sum(k.lower() == b"x-forwarded-proto" for k, _ in pairs) != 1
-            or headers.get(b"x-forwarded-proto") != b"https"
-            or (
-                path == "/api/v1/setup/administrator"
-                and headers.get(b"origin", b"").decode("latin1") != self.public["origin"]
-            )
-            or sum(k.lower() == b"origin" for k, _ in pairs) > 1
-            or sum(k.lower() == b"x-forwarded-for" for k, _ in pairs) > 1
-            or (
-                b"origin" in headers
-                and headers[b"origin"].decode("latin1") != self.public["origin"]
-            )
-        ):
-            return await failure(403, "ORIGIN_REJECTED")(scope, receive, send)
-        scope = dict(scope, scheme="https", server=(origin.hostname, origin.port or 443))
-        forwarded = headers.get(b"x-forwarded-for", b"").decode("latin1")
-        if forwarded:
+        try:
+            peer = ipaddress.ip_address(scope.get("client", ("0.0.0.0", 0))[0])
+        except (ValueError, TypeError):
+            return await failure(400, "REQUEST_REJECTED")(scope, receive, send)
+        if self.public.get("policy") == "request_host":
             try:
-                addresses = [ipaddress.ip_address(item.strip()) for item in forwarded.split(",")]
-                require(len(addresses) <= 16)
-                for address in reversed(addresses):
-                    peer = address
-                    if not any(address in network for network in self.networks):
-                        break
-                scope["client"] = (str(peer), 0)
+                verified = verified_origin(pairs)
             except ValueError:
-                return await failure(400, "REQUEST_REJECTED")(scope, receive, send)
+                return await failure(403, "ORIGIN_REJECTED")(scope, receive, send)
+            forwarded_names = {
+                b"forwarded",
+                b"x-forwarded-for",
+                b"x-real-ip",
+                b"x-forwarded-host",
+                b"x-forwarded-proto",
+            }
+            scope = dict(
+                scope, headers=[(k, v) for k, v in pairs if k.lower() not in forwarded_names]
+            )
+            scope["api_platform.request_host"] = True
+            if verified is not None:
+                scope["api_platform.verified_origin"] = verified
+            if path == "/api/v1/setup/administrator" and verified is None:
+                return await failure(403, "ORIGIN_REJECTED")(scope, receive, send)
+        else:
+            origin = urlsplit(self.public["origin"])
+            if (
+                not any(peer in network for network in self.networks)
+                or sum(k.lower() == b"host" for k, _ in pairs) != 1
+                or headers.get(b"host", b"").decode("latin1") != origin.netloc
+                or sum(k.lower() == b"x-forwarded-proto" for k, _ in pairs) != 1
+                or headers.get(b"x-forwarded-proto") != b"https"
+                or (
+                    path == "/api/v1/setup/administrator"
+                    and headers.get(b"origin", b"").decode("latin1") != self.public["origin"]
+                )
+                or sum(k.lower() == b"origin" for k, _ in pairs) > 1
+                or sum(k.lower() == b"x-forwarded-for" for k, _ in pairs) > 1
+                or (
+                    b"origin" in headers
+                    and headers[b"origin"].decode("latin1") != self.public["origin"]
+                )
+            ):
+                return await failure(403, "ORIGIN_REJECTED")(scope, receive, send)
+            scope = dict(scope, scheme="https", server=(origin.hostname, origin.port or 443))
+            forwarded = headers.get(b"x-forwarded-for", b"").decode("latin1")
+            if forwarded:
+                try:
+                    addresses = [
+                        ipaddress.ip_address(item.strip()) for item in forwarded.split(",")
+                    ]
+                    require(len(addresses) <= 16)
+                    for address in reversed(addresses):
+                        peer = address
+                        if not any(address in network for network in self.networks):
+                            break
+                    scope["client"] = (str(peer), 0)
+                except ValueError:
+                    return await failure(400, "REQUEST_REJECTED")(scope, receive, send)
         limit, code = 1048576, "REQUEST_TOO_LARGE"
         if path.startswith(("/api/v1/data-types", "/api/v1/data-records")):
             limit, code = 65536, "PAYLOAD_TOO_LARGE"
@@ -248,14 +275,27 @@ def create_app(
     @app.get("/api/v1/setup/status")
     async def setup_status(request: Request) -> JSONResponse:
         try:
-            return success({"state": await request.app.state.setup.status()})
+            data: dict[str, object] = {"state": await request.app.state.setup.status()}
+            if public.get("policy") == "request_host":
+                data["authentication"] = dict(
+                    policy="origin_scheme_v1",
+                    https_transport="cookie",
+                    http_transport="shared",
+                    installation_id=public["installation_id"],
+                )
+            return success(data)
         except Exception:
             return failure(503, "DEPLOYMENT_UNAVAILABLE")
 
     @app.post("/api/v1/setup/administrator")
     async def setup_administrator(request: Request, values: SetupRequest) -> JSONResponse:
         if (
-            request.headers.get("origin") != public["origin"]
+            request.headers.get("origin")
+            != (
+                request.scope.get("api_platform.verified_origin")
+                if public.get("policy") == "request_host"
+                else public["origin"]
+            )
             or request.headers.get("content-type", "").split(";")[0] != "application/json"
         ):
             return failure(403, "ORIGIN_REJECTED")

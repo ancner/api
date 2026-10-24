@@ -21,6 +21,7 @@ from api_platform.presentation.auth import (
     clear_cookie,
     credential_cookie,
     operations,
+    shared_transport,
     single_header,
     success,
 )
@@ -108,8 +109,9 @@ async def change_password(request: Request) -> JSONResponse:
         actor, credential, csrf, origin, peer, payload.current_password, payload.new_password
     )
     response = success({})
-    clear_cookie(response, service, "refresh")
-    clear_cookie(response, service, "prelogin")
+    if not shared_transport(request):
+        clear_cookie(response, service, "refresh")
+        clear_cookie(response, service, "prelogin")
     return response
 
 
@@ -154,7 +156,7 @@ async def revoke_session(request: Request, session_id: str) -> JSONResponse:
         csrf = single_header(request, "x-csrf-token")
     await service.revoke_session(actor, target, credential, csrf, origin)
     response = success({})
-    if target == actor.session_id:
+    if target == actor.session_id and not shared_transport(request):
         clear_cookie(response, service, "refresh")
         clear_cookie(response, service, "prelogin")
     return response

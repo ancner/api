@@ -153,6 +153,11 @@ export function DeploymentGate({
         <p className="text-sm text-muted-foreground">
           数据库、目录权限与密钥由程序自动准备。首次使用请设置超级管理员；没有默认账号密码。
         </p>
+        {globalThis.location?.protocol === 'http:' && (
+          <p role="note" className="notice">
+            当前使用 HTTP 明文连接，密码和数据可能被截获；建议通过 HTTPS 访问。
+          </p>
+        )}
         {state === 'loading' && <p role="status">正在核对初始化状态…</p>}
         {state === 'unavailable' && (
           <p role="alert">

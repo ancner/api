@@ -25,6 +25,8 @@ export default class SafeReporter implements Reporter {
       (item) => item.type === 'phase',
     )?.description;
     const phase = [
+      'http-shared-baseline',
+      'http-shared-interruption',
       'appliance-setup',
       'appliance-login',
       'appliance-protocol',

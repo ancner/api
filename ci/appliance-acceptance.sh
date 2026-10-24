@@ -162,6 +162,8 @@ start_proxy
 browser restart
 protocol restart
 verify_sql
+compose stop --timeout 30 app postgres redis
+sh ci/port-only-acceptance.sh "$app_image" "$proxy_image" "$credentials_volume" "$old_project"
 cleanup
 test -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")"
 test -z "$(docker network ls -q --filter "label=com.docker.compose.project=$project")"

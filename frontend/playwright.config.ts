@@ -10,6 +10,7 @@ if (
     'presence',
     'tasks',
     'appliance',
+    'port_only',
   ].includes(suite)
 )
   throw new Error('Invalid test suite');
@@ -17,19 +18,21 @@ if (
 export default defineConfig({
   testDir: './e2e',
   testMatch:
-    suite === 'appliance'
-      ? '**/setup.spec.ts'
-      : suite === 'tasks'
-        ? '**/tasks.spec.ts'
-        : suite === 'data'
-          ? '**/data.spec.ts'
-          : suite === 'presence'
-            ? '**/presence.spec.ts'
-            : suite === 'devices'
-              ? '**/devices.spec.ts'
-              : suite === 'claims'
-                ? '**/claims.spec.ts'
-                : '**/*.spec.ts',
+    suite === 'port_only'
+      ? '**/port-only.spec.ts'
+      : suite === 'appliance'
+        ? '**/setup.spec.ts'
+        : suite === 'tasks'
+          ? '**/tasks.spec.ts'
+          : suite === 'data'
+            ? '**/data.spec.ts'
+            : suite === 'presence'
+              ? '**/presence.spec.ts'
+              : suite === 'devices'
+                ? '**/devices.spec.ts'
+                : suite === 'claims'
+                  ? '**/claims.spec.ts'
+                  : '**/*.spec.ts',
   testIgnore:
     suite === 'identity'
       ? [
@@ -39,6 +42,7 @@ export default defineConfig({
           '**/presence.spec.ts',
           '**/tasks.spec.ts',
           '**/setup.spec.ts',
+          '**/port-only.spec.ts',
         ]
       : [],
   workers: 1,

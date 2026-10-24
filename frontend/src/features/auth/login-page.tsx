@@ -65,6 +65,12 @@ export function LoginPage() {
               使用管理员为你创建的团队账号。
             </p>
           </div>
+          {globalThis.location?.protocol === 'http:' && (
+            <p role="note" className="notice">
+              当前使用 HTTP 明文连接，密码和数据可能被截获；建议通过 HTTPS
+              访问。
+            </p>
+          )}
           {message && (
             <p role="alert" className="notice">
               {message}

@@ -233,6 +233,11 @@ export function ProtectedArea() {
               </NavLink>
             )}
         </nav>
+        {globalThis.location?.protocol === 'http:' && (
+          <p role="note" className="notice">
+            当前使用 HTTP 明文连接，密码和数据可能被截获；建议通过 HTTPS 访问。
+          </p>
+        )}
         {notice && (
           <p role="status" className="notice mt-6">
             {notice}
