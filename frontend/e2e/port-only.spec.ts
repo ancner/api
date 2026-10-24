@@ -6,14 +6,18 @@ const credentials: { username: string; password: string; setup_code: string } =
   JSON.parse(readFileSync('/credentials/appliance.json', 'utf8'));
 const account = (page: Page) =>
   page.getByRole('heading', { name: '个人资料', exact: true });
-async function login(page: Page) {
+async function login(page: Page, recovering = false) {
   await expect(
     page.getByRole('button', { name: '登录', exact: true }),
   ).toBeEnabled();
   await page.getByLabel('账号', { exact: true }).fill(credentials.username);
   await page.getByLabel('密码', { exact: true }).fill(credentials.password);
   await page.getByRole('button', { name: '登录', exact: true }).click();
-  await expect(account(page)).toBeVisible();
+  // Explicit recovery waits the approved 10 seconds before superseding an
+  // unknown operation. Other logins retain the original assertion deadline.
+  await expect(account(page)).toBeVisible(
+    recovering ? { timeout: 15_000 } : {},
+  );
 }
 
 test('B25-HTTP shared refresh new pages logout and HTTPS separation', async ({
@@ -222,10 +226,11 @@ test('B26-HTTP consumed response loss cannot be replayed by another page', async
   context,
 }) => {
   test.setTimeout(120_000);
-  test.info().annotations.push({
+  const progress = {
     type: 'phase',
     description: 'http-shared-interruption',
-  });
+  };
+  test.info().annotations.push(progress);
   await page.goto(base + '/login');
   await login(page);
   let consumed = false;
@@ -237,6 +242,7 @@ test('B26-HTTP consumed response loss cannot be replayed by another page', async
   });
   await page.reload();
   await expect.poll(() => consumed).toBe(true);
+  progress.description = 'http-shared-consumed';
   await page.close();
   const fresh = await context.newPage();
   let attempts = 0;
@@ -248,7 +254,9 @@ test('B26-HTTP consumed response loss cannot be replayed by another page', async
     fresh.getByRole('button', { name: '登录', exact: true }),
   ).toBeEnabled({ timeout: 20_000 });
   expect(attempts).toBe(0);
-  await login(fresh);
+  progress.description = 'http-shared-recovery-login';
+  await login(fresh, true);
+  progress.description = 'http-shared-recovery-logout';
   await fresh.getByRole('button', { name: '退出登录', exact: true }).click();
   await fresh.close();
 });

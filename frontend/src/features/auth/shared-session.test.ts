@@ -255,5 +255,15 @@ describe('HTTP shared session coordination', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(await pending).toMatchObject({ code: 'AUTH_RECOVERY_UNKNOWN' });
     expect(f.calls.length).toBe(attempts);
+    const oldGeneration = (await f.storage.read()).generation;
+    const recovered = c.login('synthetic', 'synthetic-password');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(f.calls.length).toBe(attempts);
+    expect(c.store.getState().status).toBe('initializing');
+    await vi.advanceTimersByTimeAsync(5000);
+    await recovered;
+    expect(c.store.getState().status).toBe('authenticated');
+    expect((await f.storage.read()).generation).not.toBe(oldGeneration);
+    expect(f.calls.filter((path) => path === '/auth/login')).toHaveLength(2);
   });
 });

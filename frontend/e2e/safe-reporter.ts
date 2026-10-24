@@ -27,6 +27,9 @@ export default class SafeReporter implements Reporter {
     const phase = [
       'http-shared-baseline',
       'http-shared-interruption',
+      'http-shared-consumed',
+      'http-shared-recovery-login',
+      'http-shared-recovery-logout',
       'http-shared-storage',
       'appliance-setup',
       'appliance-login',
@@ -231,7 +234,7 @@ export default class SafeReporter implements Reporter {
     )?.description;
     const raw = `${failure?.message ?? ''} ${failure?.stack ?? ''}`;
     const location =
-      /(?:definition-assistant\.ts|(?:setup|tasks|presence|devices|claims|data|management|security|authority|concurrency|identity|resilience|outages|password-delivery|rate-limit|reauth-expiry|logout-race|response-race|routes|cookie-order)\.spec\.ts):(\d+)/.exec(
+      /(?:definition-assistant\.ts|(?:port-only|setup|tasks|presence|devices|claims|data|management|security|authority|concurrency|identity|resilience|outages|password-delivery|rate-limit|reauth-expiry|logout-race|response-race|routes|cookie-order)\.spec\.ts):(\d+)/.exec(
         raw,
       );
     const diagnostic =
