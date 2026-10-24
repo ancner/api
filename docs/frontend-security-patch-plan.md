@@ -1,4 +1,6 @@
-# ADR-038：前端现有依赖精确安全修补（完整方案，待确认）
+# ADR-038：前端现有依赖精确安全修补（完整方案，已批准）
+
+授权接续：2026-10-24用户明确批准658bbe8完整§1–7，按精确补丁/复现/完整复验执行。下文待确认为提案历史；实施及验收结果唯一见PROJECT_STATUS.md。
 
 日期：2026-10-24。背景是已批准的ADR-037/AUTO-02A验收被现有依赖审计阻断；本提案不扩大HTTP安全方案。完整确认范围为本§1–7，仅项目内精确安全补丁与必要复现/全部验收，未安装或修改任何依赖。
 
@@ -15,7 +17,7 @@
 | 运行依赖zod | 4.6.5 | **4.6.6** | [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)列出4.6.6为修补版本，处理集合验证资源消耗；选最小补丁，不追随audit建议的4.6.7 |
 | 开发依赖vitest | 4.1.11 | **4.1.12** | [手工mock注入](https://github.com/advisories/GHSA-qxg6-89mg-rqv8)、[Windows路径绕过](https://github.com/advisories/GHSA-xp26-3454-mjgp)均列出mocker4.1.12修补；Vitest精确依赖同版组件，不能只替换其一个内部包 |
 | Vitest必要锁节点 | @vitest/expect、mocker、pretty-format、runner、snapshot、spy、utils均4.1.11 | 上述七项均**4.1.12** | 只读npm元数据核对vitest4.1.12声明；其余传递包保持现有版本 |
-| ESLint→Ajv的传递依赖fast-uri | 3.1.8 | **3.1.9** | [协议解码](https://github.com/advisories/GHSA-w74x-v6f9-j3xg)、[相对路径等价](https://github.com/advisories/GHSA-xhq7-xmqj-769h)、[主机规范化](https://github.com/advisories/GHSA-wjr9-j795-jxcr)、[首段冒号](https://github.com/advisories/GHSA-333x-w4r6-6crp)；现有Ajv8.20.0的^3.0.1范围允许该补丁，不新增直接依赖 |
+| 已锁定Ajv的传递依赖fast-uri | 3.1.8 | **3.1.9** | [协议解码](https://github.com/advisories/GHSA-w74x-v6f9-j3xg)、[相对路径等价](https://github.com/advisories/GHSA-xhq7-xmqj-769h)、[主机规范化](https://github.com/advisories/GHSA-wjr9-j795-jxcr)、[首段冒号](https://github.com/advisories/GHSA-333x-w4r6-6crp)；现有Ajv8.20.0的^3.0.1范围允许该补丁，不新增直接依赖 |
 
 只读npm view确认三个目标版本存在，Vitest4.1.12声明支持Node ^20.0.0，包括固定20.20.2；未安装新版本，不将元数据兼容当实际运行通过。Zod/fast-uri未通过此次元数据查询声明额外Node engines门槛，实际兼容仍需本机及CI验证。
 
@@ -41,7 +43,7 @@ AUTO-02A仍须全部门槛成功后退出，之后才能按原已批准范围推
 
 ## 6. 风险与回退
 
-Zod是运行依赖，需关注严格模型/时间格式/枚举及错误处理的兼容；Vitest组件更换需验证测试发现、mock/计时及Windows/Linux一致；fast-uri为开发传递包，需验证ESLint和锁树复现。不以新增XSS豁免、扩大HTTP存储范围或弱化协议修复兼容问题。
+Zod是运行依赖，需关注严格模型/时间格式/枚举及错误处理的兼容；Vitest组件更换需验证测试发现、mock/计时及Windows/Linux一致；fast-uri为已锁定Ajv传递包，复现npm ls同时显示解析器可选peer引用；不能仅凭依赖树认定是否进入生产bundle，需验证完整前端/ESLint和锁树复现。不以新增XSS豁免、扩大HTTP存储范围或弱化协议修复兼容问题。
 
 若补丁出现不兼容，保留已验证旧制品和项目数据，停止新镜像发布；可在项目内撤回本补丁声明/锁至安装前记录以分析，但旧版本仍有已知公告，不能因此关闭审计或作为新版本签收。必要时另提向前修复，不修改真实部署或已有数据库。复现仅限现有frontend/node_modules，不执行破坏性清理其他目录。
 
