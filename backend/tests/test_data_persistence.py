@@ -1,6 +1,7 @@
 """Real PostgreSQL 17 feature constraints, binding restoration and lock compatibility."""
 
 import asyncio
+import itertools
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -15,7 +16,12 @@ from test_identity_migrations import add_user
 
 from api_platform.application.data_crypto import DataUnavailableError
 from api_platform.infrastructure.data_keys import register_bindings, validate_bindings
-from api_platform.infrastructure.data_schema import data_key_bindings, data_records, data_types
+from api_platform.infrastructure.data_schema import (
+    OPEN_ROUTE_ID,
+    data_key_bindings,
+    data_records,
+    data_types,
+)
 from api_platform.infrastructure.identity_schema import (
     api_token_permissions,
     api_tokens,
@@ -39,6 +45,7 @@ async def setup_type(engine: AsyncEngine) -> dict[str, object]:
         name="Test data",
         status="active",
         revision=1,
+        route_id=OPEN_ROUTE_ID,
         frozen_at=now,
         definition={},
         canonical_version="jcs-1",
@@ -53,11 +60,16 @@ async def setup_type(engine: AsyncEngine) -> dict[str, object]:
     return dict(type_id=type_data["id"], owner_id=owner["id"])
 
 
+# Record numbers must be unique per model; one global counter satisfies every test.
+SEQUENCE = itertools.count(1)
+
+
 def candidate(context: dict[str, object]) -> dict[str, object]:
     return dict(
         id=uuid4(),
         **context,
         submission_id=uuid4(),
+        seq=next(SEQUENCE),
         fingerprint=bytes(32),
         encryption_purpose="encryption",
         encryption_key_id="e1",
@@ -152,7 +164,9 @@ async def test_unique_constraints_are_independent(identity_engine: AsyncEngine) 
         with pytest.raises(IntegrityError):
             async with identity_engine.begin() as connection:
                 await connection.execute(
-                    data_records.insert().values(**{**record, "id": uuid4(), **changes})
+                    data_records.insert().values(
+                        **{**record, "id": uuid4(), "seq": record["seq"] + 1000, **changes}
+                    )
                 )
     async with identity_engine.connect() as connection:
         assert await connection.scalar(sa.select(sa.func.count()).select_from(data_records)) == 1

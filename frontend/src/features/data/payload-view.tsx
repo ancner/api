@@ -1,11 +1,11 @@
 function display(value: unknown): string {
   if (value === null || value === undefined) return '—';
-  if (typeof value === 'object') return JSON.stringify(value);
+  if (typeof value === 'object') return JSON.stringify(value, null, 2);
   if (typeof value === 'boolean') return value ? '是' : '否';
   return String(value);
 }
 
-/** Key/value table for a decrypted payload. */
+/** Key/value table for a decrypted payload (JSON values are pretty-printed). */
 export function PayloadView({
   value,
   label = '数据原文',
@@ -21,7 +21,11 @@ export function PayloadView({
       {Object.entries(value).map(([k, v]) => (
         <div key={k} className="contents">
           <dt className="font-mono text-xs text-muted-foreground">{k}</dt>
-          <dd className="break-all">{display(v)}</dd>
+          <dd
+            className={`break-all ${typeof v === 'object' && v !== null ? 'whitespace-pre-wrap font-mono text-xs' : 'whitespace-pre-wrap'}`}
+          >
+            {display(v)}
+          </dd>
         </div>
       ))}
     </dl>

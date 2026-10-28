@@ -76,15 +76,15 @@ data_claim_requests = sa.Table(
     sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
     sa.ForeignKeyConstraint(
         ["record_id", "requested_type_id"],
-        ["data_publications.record_id", "data_publications.type_id"],
+        ["data_records.id", "data_records.type_id"],
         ondelete="RESTRICT",
     ),
     sa.UniqueConstraint("subject_id", "request_id", name="uq_data_claim_requests_subject_request"),
-    sa.UniqueConstraint("record_id", name="uq_data_claim_requests_record"),
     sa.CheckConstraint(
         "(outcome = 'allocated' AND record_id IS NOT NULL) OR "
         "(outcome = 'no_candidate' AND record_id IS NULL)",
         name="outcome",
     ),
     sa.Index("ix_data_claim_requests_subject_created_id", "subject_id", "created_at", "id"),
+    sa.Index("ix_data_claim_requests_record_id", "record_id"),
 )

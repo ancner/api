@@ -10,6 +10,7 @@ export const tokenSchema = z.object({
   created_by: z.string().uuid(),
   revoked_at: instant.nullable(),
   scopes: z.array(z.string().min(1).max(100)).min(1).max(100),
+  revealable: z.boolean().default(false),
 });
 export const tokenPageSchema = z.object({
   items: z.array(tokenSchema).max(100),
@@ -35,7 +36,7 @@ export const tokenScopes = {
   'data.submit': '提交自身数据',
   'data.read': '查询自身数据元信息',
   'data.payload.read': '读取自身数据原文（敏感内容）',
-  'data.claim': '领取一条数据（永久归属自身）',
+  'data.claim': '领取数据（从“未使用”中取）',
   'data.claim.read': '查询自身领取记录与核对结果',
   'data.claim.payload.read': '读取自身领取原文（敏感内容）',
 } as const;

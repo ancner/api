@@ -9,7 +9,12 @@ from uuid import uuid4
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from api_platform.application.data_types import DataActor, DataType
+from api_platform.application.data_types import (
+    DataActor,
+    DataPolicyChanged,
+    DataType,
+    DataTypeNotEmpty,
+)
 from api_platform.bootstrap.app import create_app
 from api_platform.domain.data_rules import DataPolicy
 
@@ -37,6 +42,8 @@ async def type_http(settings, monkeypatch):
         page=AsyncMock(return_value=([value], 1)),
         edit=AsyncMock(return_value=value),
         status=AsyncMock(return_value=value),
+        rename=AsyncMock(return_value=value),
+        delete=AsyncMock(return_value=3),
     )
 
     @asynccontextmanager
@@ -75,6 +82,9 @@ async def test_safe_catalogue_create_and_definition_contract(type_http):
         "created_at",
         "updated_at",
         "frozen_at",
+        "route_id",
+        "seq_start",
+        "next_seq",
     }
     assert response.headers["cache-control"] == "no-store" and "set-cookie" not in response.headers
     service.create.assert_awaited_once()
@@ -143,3 +153,42 @@ async def test_default_disabled_feature_does_not_register_type_routes(settings):
             transport=ASGITransport(app), base_url="https://unit.test"
         ) as client:
             assert (await client.get("/api/v1/data-types")).status_code == 404
+
+
+async def test_rename_delete_and_batch_contracts(type_http):
+    client, service, value = type_http
+    path = f"/api/v1/data-types/{value.id}"
+    renamed = await client.put(f"{path}/name", json={"expected_revision": 1, "name": " New "})
+    assert renamed.status_code == 200
+    assert service.rename.await_args.args[3] == "New"
+    assert (
+        await client.put(f"{path}/name", json={"expected_revision": 1, "name": ""})
+    ).status_code == 422
+
+    deleted = await client.request("DELETE", path, json={"delete_data": True})
+    assert deleted.json()["data"] == {"id": str(value.id), "deleted_records": 3}
+    service.delete.assert_awaited_with(
+        service.actor.return_value, value.id, True, deleted.headers["x-request-id"]
+    )
+
+    service.delete.side_effect = DataTypeNotEmpty(3)
+    refused = await client.request("DELETE", path, json={})
+    assert (
+        refused.status_code == 409 and refused.json()["data"]["error_code"] == "DATA_TYPE_NOT_EMPTY"
+    )
+
+    other = uuid4()
+    service.status.side_effect = [value, DataPolicyChanged()]
+    batch = await client.post(
+        "/api/v1/data-types/batch",
+        json={"action": "pause", "ids": [str(value.id), str(other)]},
+    )
+    items = batch.json()["data"]["items"]
+    assert [i["ok"] for i in items] == [True, False]
+    assert items[1]["error"] == "DATA_POLICY_CHANGED"
+    for bad in (
+        {"action": "pause", "ids": []},
+        {"action": "pause", "ids": [str(value.id), str(value.id)]},
+        {"action": "wipe", "ids": [str(value.id)]},
+    ):
+        assert (await client.post("/api/v1/data-types/batch", json=bad)).status_code == 422

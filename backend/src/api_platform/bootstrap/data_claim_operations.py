@@ -1,9 +1,11 @@
 """Compose permanent claims with existing credentials, keys and bounded transactions."""
 
+from typing import Literal
 from uuid import UUID
 
 from api_platform.application.data_claims import ClaimFilter, ClaimResult, ClaimService
 from api_platform.application.data_crypto import DataUnavailableError
+from api_platform.application.data_states import Order, StatusChange
 from api_platform.application.data_types import DataActor
 from api_platform.bootstrap.data_operations import ComposedDataTypeOperations, available
 from api_platform.bootstrap.resources import Resources
@@ -28,9 +30,25 @@ class ComposedClaimOperations:
         await available(self._service.preflight(actor))
 
     async def allocate(
-        self, actor: DataActor, type_id: UUID, request_id: UUID, correlation_id: str
+        self,
+        actor: DataActor,
+        type_id: UUID,
+        request_id: UUID,
+        correlation_id: str,
+        order: Order | None = None,
     ) -> tuple[ClaimResult, bool]:
-        return await available(self._service.allocate(actor, type_id, request_id, correlation_id))
+        return await available(
+            self._service.allocate(actor, type_id, request_id, correlation_id, order)
+        )
+
+    async def report(
+        self,
+        actor: DataActor,
+        claim_id: UUID,
+        result: Literal["succeeded", "released"],
+        correlation_id: str,
+    ) -> StatusChange:
+        return await available(self._service.report(actor, claim_id, result, correlation_id))
 
     async def page(self, actor: DataActor, filters: ClaimFilter) -> tuple[list[ClaimResult], int]:
         return await available(self._service.page(actor, filters))

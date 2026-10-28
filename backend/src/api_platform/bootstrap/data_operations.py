@@ -70,14 +70,33 @@ class ComposedDataTypeOperations:
         return await available(self._service.get(actor, identifier))
 
     async def create(
-        self, actor: DataActor, code: str, name: str, policy: DataPolicy, request_id: str
+        self,
+        actor: DataActor,
+        code: str,
+        name: str,
+        policy: DataPolicy,
+        request_id: str,
+        seq_start: int = 1,
+        route: str = "open",
     ) -> DataType:
-        return await available(self._service.create(actor, code, name, policy, request_id))
+        return await available(
+            self._service.create(actor, code, name, policy, request_id, seq_start, route)
+        )
 
     async def edit(
         self, actor: DataActor, identifier: UUID, expected: int, policy: DataPolicy, request_id: str
     ) -> DataType:
         return await available(self._service.edit(actor, identifier, expected, policy, request_id))
+
+    async def rename(
+        self, actor: DataActor, identifier: UUID, expected: int, name: str, request_id: str
+    ) -> DataType:
+        return await available(self._service.rename(actor, identifier, expected, name, request_id))
+
+    async def delete(
+        self, actor: DataActor, identifier: UUID, delete_data: bool, request_id: str
+    ) -> int:
+        return await available(self._service.delete(actor, identifier, delete_data, request_id))
 
     async def status(
         self,

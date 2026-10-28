@@ -12,8 +12,10 @@ const record = {
   type_id: type,
   owner_id: owner,
   submission_id: submission,
+  seq: 1,
   created_at: '2026-10-24T00:00:00+00:00',
   projection: {},
+  status: 'unused',
 };
 
 function session(

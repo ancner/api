@@ -5,14 +5,18 @@ PostgreSQL schemas are owned by Alembic migrations 0001-0006. SQLite cannot run 
 shared Core metadata and seeds the identical fixed roles and permissions.
 """
 
+from datetime import UTC, datetime
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 import api_platform.infrastructure.claim_schema  # noqa: F401  (registers tables)
 import api_platform.infrastructure.data_schema  # noqa: F401
+import api_platform.infrastructure.status_schema  # noqa: F401
 import api_platform.infrastructure.task_schema  # noqa: F401
+from api_platform.domain.data_routes import PRESETS, default_access
+from api_platform.infrastructure.data_schema import OPEN_ROUTE_ID, data_routes, data_types
 from api_platform.infrastructure.identity_schema import (
     identity_guard,
     metadata,
@@ -20,6 +24,9 @@ from api_platform.infrastructure.identity_schema import (
     role_permissions,
     roles,
 )
+
+# Bumped whenever a change cannot be applied in place; older local databases are rebuilt.
+SCHEMA_VERSION = 2
 
 _PG_ONLY = ("~", "jsonb_", "octet_length", "::", "interval", "ANY(", "ARRAY")
 
@@ -101,6 +108,7 @@ async def create_sqlite_schema(engine: AsyncEngine) -> bool:
     async with engine.connect() as probe:
         existing = await probe.run_sync(lambda c: sa.inspect(c).has_table("roles"))
     if existing:
+        await _add_missing_columns(engine)
         return False
     async with engine.begin() as connection:
         await connection.run_sync(_portable_metadata().create_all)
@@ -119,4 +127,114 @@ async def create_sqlite_schema(engine: AsyncEngine) -> bool:
             [{"role_id": UUID(ROLES[r][0]), "permission_id": UUID(ids[c])} for r, c in _grants()],
         )
         await connection.execute(sa.insert(identity_guard), [{"id": 1}])
+        await _seed_open_route(connection)
+        await connection.execute(sa.text(f"PRAGMA user_version = {SCHEMA_VERSION}"))
     return True
+
+
+async def _add_missing_columns(engine: AsyncEngine) -> None:
+    """Bring an older local database up to date: new tables, then new nullable columns."""
+    async with engine.begin() as connection:
+        await connection.run_sync(_portable_metadata().create_all)
+        for table in metadata.sorted_tables:
+            present = await connection.run_sync(_column_names, table.name)
+            for column in table.columns:
+                if column.name in present or column.primary_key:
+                    continue
+                ddl = column.type.compile(dialect=engine.dialect)
+                if column.nullable:
+                    pass
+                elif (table.name, column.name) == ("data_records", "updated_at"):
+                    ddl += " NOT NULL DEFAULT '1970-01-01 00:00:00'"  # backfilled below
+                elif column.server_default is not None:
+                    default = column.server_default.arg  # type: ignore[attr-defined]
+                    ddl += f" NOT NULL DEFAULT {default}"
+                elif (table.name, column.name) == ("data_records", "seq"):
+                    ddl += " NOT NULL DEFAULT 0"  # numbered right after, see _number_records
+                elif (table.name, column.name) == ("data_types", "route_id"):
+                    pass  # filled with the built-in route right after, see _seed_open_route
+                else:
+                    continue
+                await connection.execute(
+                    sa.text(f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {ddl}')
+                )
+                if (table.name, column.name) == ("data_records", "seq"):
+                    await _number_records(connection)
+                if (table.name, column.name) == ("data_records", "updated_at"):
+                    await connection.execute(
+                        sa.text("UPDATE data_records SET updated_at = created_at")
+                    )
+        await _seed_open_route(connection)
+        await _relax_setting_access(connection)
+
+
+async def _seed_open_route(connection: AsyncConnection) -> None:
+    """The built-in route every earlier model belongs to (ADR-047); idempotent."""
+    exists = await connection.scalar(
+        sa.select(data_routes.c.id).where(data_routes.c.id == OPEN_ROUTE_ID)
+    )
+    if exists is None:
+        pool, now = PRESETS["pool"], datetime.now(UTC)
+        await connection.execute(
+            sa.insert(data_routes).values(
+                id=OPEN_ROUTE_ID,
+                code="open",
+                name="默认路由",
+                preset="pool",
+                has_status=True,
+                claimable=True,
+                editable=False,
+                methods=list(pool.methods),
+                access=default_access(),
+                public_rate_limit=None,
+                revision=1,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+    await connection.execute(
+        sa.update(data_types).where(data_types.c.route_id.is_(None)).values(route_id=OPEN_ROUTE_ID)
+    )
+
+
+async def _relax_setting_access(connection: AsyncConnection) -> None:
+    """Older local databases forbid NULL submit/claim access; rebuild the small table once."""
+    ddl = await connection.scalar(
+        sa.text(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'data_type_settings'"
+        )
+    )
+    if ddl is None or "submit_access IS NULL" in ddl:
+        return
+    columns = ", ".join(f'"{c.name}"' for c in metadata.tables["data_type_settings"].columns)
+    await connection.execute(sa.text("ALTER TABLE data_type_settings RENAME TO settings_old"))
+    await connection.run_sync(lambda c: _portable_metadata().tables["data_type_settings"].create(c))
+    await connection.execute(
+        sa.text(f"INSERT INTO data_type_settings ({columns}) SELECT {columns} FROM settings_old")
+    )
+    await connection.execute(sa.text("DROP TABLE settings_old"))
+
+
+async def _number_records(connection: AsyncConnection) -> None:
+    """One-off: number existing records per model in creation order (ADR-046 A)."""
+    await connection.execute(
+        sa.text("""UPDATE data_records SET seq = (
+            SELECT COUNT(*) FROM data_records o
+            WHERE o.type_id = data_records.type_id
+              AND (o.created_at < data_records.created_at
+                   OR (o.created_at = data_records.created_at AND o.id <= data_records.id)))""")
+    )
+    await connection.execute(
+        sa.text("""UPDATE data_types SET next_seq = COALESCE(
+            (SELECT MAX(seq) FROM data_records r WHERE r.type_id = data_types.id), 0) + 1""")
+    )
+    await connection.execute(
+        sa.text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_data_records_type_seq "
+            "ON data_records (type_id, seq)"
+        )
+    )
+
+
+def _column_names(connection: sa.Connection, table: str) -> set[str]:
+    return {column["name"] for column in sa.inspect(connection).get_columns(table)}

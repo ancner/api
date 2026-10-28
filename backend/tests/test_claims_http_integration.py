@@ -19,7 +19,16 @@ from api_platform.infrastructure.data_crypto import AeadDataProtector
 from api_platform.infrastructure.data_json import JcsCanonicalizer
 from api_platform.infrastructure.token_limiter import RedisTokenLimiter
 
-pytestmark = pytest.mark.integration
+SUPERSEDED = (
+    "Superseded by ADR-042: claims now come from record status (no publish step, repeat "
+    "claims per model); see test_status_claims_integration.py."
+)
+
+
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skip(reason=SUPERSEDED),
+]
 
 
 @pytest.fixture

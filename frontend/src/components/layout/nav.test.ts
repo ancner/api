@@ -62,7 +62,6 @@ describe('sidebar navigation', () => {
         '/dashboard',
         '/data-types',
         '/data',
-        '/publications',
         '/users',
         '/audit',
         '/account',

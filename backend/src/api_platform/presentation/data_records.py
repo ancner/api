@@ -11,6 +11,7 @@ from starlette.responses import JSONResponse
 from api_platform.application.data_crypto import DataUnavailableError
 from api_platform.application.data_queries import RecordFilter
 from api_platform.application.data_records import RecordMetadata
+from api_platform.application.data_states import STATUSES, Status
 from api_platform.application.data_types import DataActor
 from api_platform.domain.data_rules import Json
 from api_platform.presentation.auth import EmptyBody, ProtocolFailure, bearer, success
@@ -49,11 +50,13 @@ class SubmitRecord(EmptyBody):
 def summary(value: RecordMetadata) -> dict[str, object]:
     return {
         "id": str(value.id),
+        "seq": value.seq,
         "type_id": str(value.type_id),
         "owner_id": str(value.owner_id),
         "submission_id": str(value.submission_id),
         "created_at": value.created_at.isoformat(),
         "projection": value.projection,
+        "status": value.status,
     }
 
 
@@ -74,6 +77,7 @@ def record_filter(request: Request) -> RecordFilter:
         "submission_id",
         "created_from",
         "created_to",
+        "status",
     }
     if any(key not in fields or len(query.getlist(key)) != 1 for key in query):
         raise ProtocolFailure(422, "VALIDATION_FAILED")
@@ -98,6 +102,10 @@ def record_filter(request: Request) -> RecordFilter:
         except (ValueError, OverflowError):
             raise ProtocolFailure(422, "VALIDATION_FAILED") from None
 
+    status = cast(Status | None, query.get("status"))
+    if status is not None and status not in STATUSES:
+        raise ProtocolFailure(422, "VALIDATION_FAILED")
+
     filters = RecordFilter(
         int(values[0]),
         int(values[1]),
@@ -106,6 +114,7 @@ def record_filter(request: Request) -> RecordFilter:
         uuid("submission_id"),
         timestamp("created_from"),
         timestamp("created_to"),
+        status,
     )
     filters.validate()
     return filters

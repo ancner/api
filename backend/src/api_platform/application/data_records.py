@@ -12,6 +12,7 @@ from api_platform.application.data_crypto import (
     EncryptedPayload,
     PayloadContext,
 )
+from api_platform.application.data_states import AccessContext, check_access
 from api_platform.application.data_types import (
     DataActor,
     DataIdentityRepository,
@@ -33,7 +34,13 @@ Insertion = Literal["inserted", "duplicate", "submission", "nonce"]
 
 class DataConflict(ValueError):
     def __init__(
-        self, code: Literal["DATA_DUPLICATE", "DATA_SUBMISSION_CONFLICT", "DATA_TYPE_NOT_ACTIVE"]
+        self,
+        code: Literal[
+            "DATA_DUPLICATE",
+            "DATA_SUBMISSION_CONFLICT",
+            "DATA_TYPE_NOT_ACTIVE",
+            "DATA_VERSION_CONFLICT",
+        ],
     ) -> None:
         self.code = code
         super().__init__("Data request conflict")
@@ -47,6 +54,13 @@ class RecordMetadata:
     submission_id: UUID
     created_at: datetime
     projection: dict[str, Json] = field(repr=False)
+    # Lifecycle state lives in its own table; it must not affect snapshot comparisons.
+    status: str = field(default="unused", compare=False)
+    # Per-model auto-increment number shown to users (ADR-046 A).
+    seq: int = field(default=0, compare=False)
+    # Optimistic-lock counter and last change time (ADR-047 R2); both move on every edit.
+    version: int = field(default=1, compare=False)
+    updated_at: datetime | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, repr=False)
@@ -59,6 +73,8 @@ class RecordCandidate:
 class RecordRepository(DataIdentityRepository, Protocol):
     async def type(self, identifier: UUID) -> DataType | None: ...
     async def insert(self, candidate: RecordCandidate) -> Insertion: ...
+    async def next_sequence(self, type_id: UUID) -> int: ...
+    async def access(self, actor: DataActor, type_id: UUID) -> AccessContext: ...
     async def audit(self, metadata: RecordMetadata, principal: str, request_id: str) -> None: ...
 
 
@@ -103,6 +119,7 @@ class RecordService:
             if snapshot is None:
                 raise IdentityNotFound()
             active(snapshot)
+            check_access(await work.records.access(actor, type_id), actor, type_id, "submit")
         assert snapshot.dedup_key_id is not None
         validate_payload(payload)
         # Snapshot transaction is closed before validation, normalization and crypto.
@@ -133,9 +150,16 @@ class RecordService:
                 active(current)
                 if current != snapshot:
                     raise DataPolicyChanged()
+                check_access(await work.records.access(actor, type_id), actor, type_id, "submit")
                 user = await authorize(work.records, actor, action="data.submit")
                 metadata = RecordMetadata(
-                    identifier, type_id, actor.user_id, submission_id, datetime.now(UTC), projection
+                    identifier,
+                    type_id,
+                    actor.user_id,
+                    submission_id,
+                    datetime.now(UTC),
+                    projection,
+                    seq=await work.records.next_sequence(type_id),
                 )
                 result = await work.records.insert(RecordCandidate(metadata, context, encrypted))
                 if result == "submission":

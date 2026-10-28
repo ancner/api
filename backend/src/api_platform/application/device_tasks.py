@@ -18,6 +18,7 @@ from api_platform.application.identity_tokens import (
     TokenUser,
     _actor,
 )
+from api_platform.application.reauthentication_policy import reauthentication_required
 from api_platform.application.task_crypto import TaskCiphertext, TaskPayloadContext, TaskProtector
 from api_platform.application.transactions import UnitOfWork
 from api_platform.domain.data_rules import Canonicalizer, Json
@@ -251,7 +252,7 @@ class TaskService:
                 or not required <= owner.permissions
             ):
                 raise IdentityForbidden()
-            if write or raw:
+            if (write or raw) and reauthentication_required():
                 assert isinstance(credential, TokenSession)
                 if (
                     credential.reauthenticated_at is None

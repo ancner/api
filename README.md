@@ -20,6 +20,23 @@ npm run dev
 
 本地模式已开启数据与领取功能，设备/心跳/任务默认关闭。SQLite 没有行锁，**不能代替 PostgreSQL 的并发/一致性验收**（高并发领取不重复等仍以 CI 的真实 PG 集成测试为准）。
 
+## 数据流程：状态、领取规则与访问权限
+
+- **字段类型**：文本、长文本、数字、是/否、JSON（对象或数组）。数据模型启用后字段与去重规则不可再改，需要调整请“复制为新模型”。
+- **四种状态**：未使用、已使用、已禁用、已成功。新数据默认“未使用”（**不再需要单独发布**）；领取只从“未使用”里取，取走后变“已使用”；领取方经接口回报 `succeeded`（已成功）或 `released`（放回未使用）；管理员可禁用、放回或批量改状态。
+- **领取规则（每个模型单独设置）**：是否允许重复领取（开启则不改状态、按“领得最少的优先”轮转）、默认领取顺序（先进先出/后进先出/随机，领取时可临时覆盖）。
+- **谁可以存取（每个模型、提交与领取分别设置）**：仅成员；访问密钥（成员 + 持该模型专属密钥的游客）；公开（任何人，无需认证）（无需凭据，可设每来源每分钟限流，默认关闭，建议开启限流）。游客公开接口：`POST /api/v1/public/data/{模型代码}/records`、`/claims`、`/claims/{id}/result`。
+- **路由 → 方法 → 数据模型（推荐）**：最外层是“接口路由”（后台“接口路由”页创建，如 `open`、`leads`），路由上绑定方法，每个方法一个地址 `POST /api/v1/{路由}/{方法}`；路由下面才是数据模型，用请求里的 `model`（模型代码）指定。创建路由先选预设：账号/卡密池（有状态、可领取）、任务队列（待处理/处理中/失败/已完成，领取超时自动放回）、收集箱（只存数据）、自定义（数据表见下）。路由的能力开关决定保留字段和可绑定的方法：自增 `id` 始终有；开启“状态”才有 `status` 并能绑定 `updateState`、`stateStats`、`batchUpdateState`；再开启“可领取”才能绑定 `claim`、`release`；没满足条件的方法在界面置灰并说明原因，调用未绑定的方法返回 404。已提供的基础方法：`create`、`batchCreate`、`get`、`list`、`count`、`schema`、`stateStats`、`updateState`、`release`、`batchUpdateState`、`claim`（`search`（列表显示字段里关键字搜索）、`export`（按编号分批导出完整数据，`after`/`next_after` 翻页）、`import`（仅管理员，最多 200 条）；开启“可修改”能力（预设“数据表”）后另有 `update`（局部修改，可带 `version` 防覆盖）、`upsert`（按去重字段有则改无则增）、`increment`（数字字段加减）、`exists`、`delete`、`batchDelete`、`clear`。修改会重新加密并按去重规则检查；成员只能改自己提交的数据，管理员和路由放开的游客可改任意一条，删除类方法永远只有管理员能调用。`list`/`count` 可用 `where` 按列表显示字段做等值过滤。
+  - 状态可以按路由改叫法：存储里是固定四种状态，路由给每种起自己的代码和名称（如 pending/processing/failed/done），接口和界面都用这套名字，用存储原名会被拒绝；开启“领取超时自动放回”（`lease_seconds`）后，领走超时没回报的数据会在下一次读取或领取前自动回到初始状态，且只有最近一次领取的人能回报结果。任意数量的状态和转换矩阵暂未提供。
+  - 请求都是 JSON，例如 `POST /api/v1/leads/create` 体 `{"model":"lead_items","data":{…}}` 返回 `{"code":201,"message":"success","id":100}`；`POST /api/v1/open/claim` 体 `{"model":"assets"}` 返回 `{"code":200,"message":"success","data":{"id":7,字段…}}`，没有可领取时 `message` 为 `no_data`；读取类返回的行把保留字段和字段键值平铺在一起。
+  - 权限按路由设置四组：写入、领取与改状态、读取、修改（仅成员/访问密钥/公开），模型可单独覆盖前两组（默认“跟随路由”）。带 `Authorization: Bearer` 按成员/访问密钥调用，不带则走公开权限。数据编号每个模型独立自增，创建模型时可设起始数字。数据模型详情里的接口示例按所属路由和已绑定方法生成，并随权限即时更新。旧调用名 `submit`、`result` 仍作为别名可用。
+- **完全公开存取**：打开模型详情，在“谁可以存取”点“完全公开（无需任何认证）”并保存（提交、领取可分别设置，草稿也可预设）。之后任何人无需 Authorization 即可调用上面的统一开放接口（旧公开接口 `/api/v1/public/data/{模型代码}/…` 仍可用）。建议同时设置每来源每分钟限流。
+- **模型管理**：在“数据模型”页可多选后批量启用/暂停/删除，行内“编辑/删除”；点开模型可“重命名”（任意状态，只改名称，字段与去重规则启用后仍不可改）或“删除模型”。没有数据的模型直接删除；仍有数据的会列出条数，需手输“删除”二次确认才会连同数据、领取记录、访问密钥永久删除，无法恢复（ADR-044）。
+- **接口调用示例**：在“数据模型”里点开任一模型，即可看到提交、领取、游客公开三类示例（curl/Python/JavaScript）。
+- **API Token 原文**：新签发的 Token 可由超级管理员在 Token 页“查看原文”（加密保存、仅超级管理员、每次读取写审计，ADR-041）；旧 Token 不可找回。
+- **敏感操作复核**：默认仍要求“5分钟内验证过密码”；本地开发脚本关闭，线上如需关闭设环境变量 `API_REAUTH_REQUIRED=false`（会少一道防盗用确认，需自行评估）。
+- 迁移新增 `0007_token_vault`、`0008_record_status_and_access`、`0009_record_numbers`、`0010_data_routes`、`0011_editable_records`、`0012_route_states_lease`；并发领取与这两个迁移须由 CI 的真实 PostgreSQL 验证，本地 SQLite 只用于预览。详细决定见 [DECISIONS.md](DECISIONS.md) 的 ADR-041/042 与[方案](docs/data-status-claim-plan.md)，实际状态与遗留项见 [PROJECT_STATUS.md](PROJECT_STATUS.md)。
+
 ## Dockge 正式部署
 
 离线包包含三个镜像：**应用（React + FastAPI）、PostgreSQL 17.11、Redis 7.4.7**，适用于已有 Docker/Compose v2 的 Linux/amd64。产品提供一个 HTTP 端口，没有内置 Nginx；可以直接 HTTP 访问，也可以通过你自己的代理提供 HTTPS。
@@ -72,7 +89,7 @@ HTTP 会将有限的恢复凭据保存在同源浏览器 IndexedDB 中，使刷�
 
 团队内部使用的单租户数据与开放 API 平台。工程包含身份/RBAC、API Token、可配置数据类型、加密接收与授权查询；实际验收与阶段进度见状态中心。
 
-已批准的手动发布与永久领取后端契约、编号核对和独立原文使用方式见[永久领取说明](docs/permanent-claims-usage.md)，实际阶段与未完成项仍只见状态中心。
+领取语义已由 ADR-042 改为“记录状态驱动”（见上文“数据流程”）；[永久领取说明](docs/permanent-claims-usage.md)中的“先发布、每条永久只领一次”部分已过时，仅作历史参考，实际阶段与未完成项仍只见状态中心。
 
 本次永久领取增量的验收对应与退出条件见[P5退出核对](docs/p5-exit-checklist.md)；测试清单和代码存在不代表实际验收通过。
 
@@ -192,7 +209,7 @@ nginx_check 使用固定 Nginx 基础镜像和一次性 Python HTTP 服务，在
 
 后端 GitLab CI 使用一次性 PostgreSQL 17.11 与 Redis 7.4.7 服务，任务内配置 TEST_ 变量，运行全部测试且要求连接配置齐全。合成数据库密码仅用于该隔离任务，不复用于开发或生产。uv 二进制从固定官方 wheel 提取前校验 SHA-256，仅落在项目 `.cache/ci-tools`，不使用全局 pip 或自动下载 Python；bootstrap 限定 Linux x86_64 CI。测试只在隔离schema/服务内迁移身份、数据与领取结构，结束后清理，不连接或修改生产数据库。
 
-Alembic已包含`0001_identity`、`0002_data_foundation`、`0003_claim_foundation`、`0004_device_foundation`、`0005_device_presence`及`0006_device_tasks`迁移链，覆盖身份、数据/密钥、发布/永久领取、设备基础台账、最近心跳及任务事实结构；`migrations/env.py`已接入metadata。可以离线查看仓库历史：
+Alembic已包含`0001_identity`、`0002_data_foundation`、`0003_claim_foundation`、`0004_device_foundation`、`0005_device_presence`、`0006_device_tasks`、`0007_token_vault`及`0008_record_status_and_access`迁移链，覆盖身份、数据/密钥、发布/领取（旧）、设备基础台账、最近心跳、任务事实、Token 加密副本及记录状态/模型规则/访问密钥结构；`migrations/env.py`已接入metadata。可以离线查看仓库历史：
 
 ```powershell
 cd backend

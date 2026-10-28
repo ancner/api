@@ -103,6 +103,10 @@ class AeadDataProtector:
         self._canonicalizer = canonicalizer
 
     @property
+    def keys(self) -> KeyRing:
+        return self._keys
+
+    @property
     def active_dedup_key_id(self) -> str:
         return self._keys.active_dedup_id
 

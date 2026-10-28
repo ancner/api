@@ -3,8 +3,17 @@ import { useQueries, useQuery } from '@tanstack/react-query';
 import { Link, useOutletContext } from 'react-router';
 import { useApplication } from '@/app/context';
 import { roleLabels, type Profile } from '@/features/auth/profile';
-import { allows, recordPageSchema } from '@/features/data/contracts';
-import { formatTime, typeIndex, useAllTypes } from '@/features/data/hooks';
+import {
+  allows,
+  recordPageSchema,
+  recordStatuses,
+} from '@/features/data/contracts';
+import {
+  formatTime,
+  recordStatusLabels,
+  typeIndex,
+  useAllTypes,
+} from '@/features/data/hooks';
 import { useDataBoundary } from '@/features/data/use-data-boundary';
 import { Icon, type IconName } from '@/components/layout/icons';
 
@@ -79,6 +88,11 @@ export function DashboardPage() {
   );
   const total = useQuery(count('total', {}));
   const week = useQuery(count('week', { created_from: since }));
+  const byStatus = useQueries({
+    queries: recordStatuses.map((value) =>
+      count(`status-${value}`, { status: value }),
+    ),
+  });
   const perType = useQueries({
     queries: (types.data ?? [])
       .slice(0, 8)
@@ -113,6 +127,19 @@ export function DashboardPage() {
             </>
           )}
           <Stat label="我的角色" value={roleLabels[profile.role]} />
+        </div>
+      )}
+
+      {canRead && (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {recordStatuses.map((value, index) => (
+            <Link key={value} to={`/data?status=${value}`}>
+              <Stat
+                label={`${recordStatusLabels[value]}的数据`}
+                value={num(byStatus[index]?.data?.total)}
+              />
+            </Link>
+          ))}
         </div>
       )}
 

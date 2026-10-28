@@ -101,3 +101,64 @@ async def test_memory_redis_matches_the_scripts_the_platform_uses() -> None:
     assert await redis.eval(consume, 1, "p", "digest", "consume") == 1
     assert await redis.eval(consume, 1, "p", "digest", "consume") == 0
     await redis.aclose()
+
+
+def test_reauthentication_is_required_unless_explicitly_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from api_platform.application.reauthentication_policy import reauthentication_required
+
+    monkeypatch.delenv("API_REAUTH_REQUIRED", raising=False)
+    assert reauthentication_required() is True
+    for value in ("", "true", "0", "no"):
+        monkeypatch.setenv("API_REAUTH_REQUIRED", value)
+        assert reauthentication_required() is True
+    monkeypatch.setenv("API_REAUTH_REQUIRED", "false")
+    assert reauthentication_required() is False
+
+
+async def test_older_local_database_gets_new_nullable_columns(tmp_path: Path) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{(tmp_path / 'old.db').as_posix()}")
+    install_connection_hooks(engine.sync_engine)
+    try:
+        await create_sqlite_schema(engine)
+        async with engine.begin() as connection:  # an api_tokens table from before the vault
+            await connection.execute(sa.text("DROP TABLE api_token_permissions"))
+            await connection.execute(sa.text("DROP TABLE api_tokens"))
+            await connection.execute(
+                sa.text("CREATE TABLE api_tokens (id CHAR(32) PRIMARY KEY, name VARCHAR(100))")
+            )
+        assert await create_sqlite_schema(engine) is False
+        async with engine.connect() as connection:
+            names = await connection.run_sync(
+                lambda c: {col["name"] for col in sa.inspect(c).get_columns("api_tokens")}
+            )
+        assert {"secret_key_id", "secret_nonce", "secret_ciphertext"} <= names
+    finally:
+        await engine.dispose()
+
+
+def test_outdated_local_database_is_set_aside_and_current_ones_are_kept(tmp_path: Path) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    from api_platform.dev.__main__ import retire_outdated_database
+    from api_platform.dev.schema import SCHEMA_VERSION
+
+    def make(path: Path, version: int) -> None:
+        with closing(sqlite3.connect(path)) as connection:
+            connection.execute("CREATE TABLE t (id INTEGER)")
+            connection.execute(f"PRAGMA user_version = {version}")
+            connection.commit()
+
+    old = tmp_path / "old.db"
+    make(old, 0)
+    retire_outdated_database(old)
+    assert not old.exists() and len(list(tmp_path.glob("old.db.old-*"))) == 1
+
+    current = tmp_path / "current.db"
+    make(current, SCHEMA_VERSION)
+    retire_outdated_database(current)
+    assert current.exists()
+
+    retire_outdated_database(tmp_path / "missing.db")  # nothing to do, no error

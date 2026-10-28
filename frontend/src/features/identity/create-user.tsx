@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { useForm, useWatch } from 'react-hook-form';
+import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import type { z } from 'zod';
-import { Link } from 'react-router';
 import { useApplication } from '@/app/context';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/field';
@@ -44,8 +43,6 @@ export function CreateUser({
       role_code: roles[0]?.code ?? 'user',
     },
   });
-  const selectedCode = useWatch({ control: form.control, name: 'role_code' });
-  const selected = roles.find((role) => role.code === selectedCode);
   async function close(message: string) {
     alive.current = false;
     setResult(undefined);
@@ -193,15 +190,6 @@ export function CreateUser({
             <p role="alert">{form.formState.errors.role_code.message}</p>
           )}
         </div>
-        {selected?.requires_reauthentication && (
-          <p className="notice">
-            授予特权角色需先在
-            <Link to="/account" className="underline">
-              个人资料
-            </Link>
-            验证当前密码，然后重新进入开户。服务端会检查验证期限。
-          </p>
-        )}
         <p className="text-xs leading-6 text-muted-foreground">
           团队成员由服务端生成限时临时密码；API用户不设置密码。本操作不提供自助注册。
         </p>

@@ -1,55 +1,16 @@
 import type { ApplicationContext } from '@/app/context';
-import { ApiError } from '@/lib/http';
+import { z } from 'zod';
+import { recordStatuses } from '@/features/data/contracts';
 import { secureUuid } from '@/lib/uuid';
 import {
   claimError,
   claimPageSchema,
   claimSchema,
-  publicationSchema,
   unknownWrite,
   type Claim,
 } from './contracts';
 
 type Session = ApplicationContext['session'];
-export type Publication = ReturnType<typeof publicationSchema.parse>;
-
-/** Current publication of a record; null when it has never been published. */
-export async function fetchPublication(
-  session: Session,
-  recordId: string,
-  signal?: AbortSignal,
-): Promise<Publication | null> {
-  try {
-    return await session.request({
-      method: 'GET',
-      path: `/data-publications/${recordId}`,
-      signal,
-      schema: publicationSchema.refine((v) => v.record_id === recordId),
-    });
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return null;
-    throw error;
-  }
-}
-
-export async function setPublication(
-  session: Session,
-  recordId: string,
-  status: 'published' | 'withdrawn',
-  expectedRevision: number,
-): Promise<Publication> {
-  return session.request({
-    method: 'PUT',
-    path: `/data-publications/${recordId}`,
-    body: { expected_revision: expectedRevision, status },
-    schema: publicationSchema.refine(
-      (v) =>
-        v.record_id === recordId &&
-        v.status === status &&
-        v.revision === expectedRevision + 1,
-    ),
-  });
-}
 
 export type ClaimResult =
   | { status: 'allocated'; claim: Claim & { outcome: 'allocated' } }
@@ -64,6 +25,7 @@ export async function claimOnce(
   session: Session,
   typeId: string,
   canRead: boolean,
+  order?: 'fifo' | 'lifo' | 'random',
 ): Promise<ClaimResult> {
   const requestId = secureUuid();
   const settle = (claim: Claim): ClaimResult =>
@@ -75,7 +37,11 @@ export async function claimOnce(
       await session.request({
         method: 'POST',
         path: '/data-claims',
-        body: { type_id: typeId, request_id: requestId },
+        body: {
+          type_id: typeId,
+          request_id: requestId,
+          ...(order ? { order } : {}),
+        },
         schema: claimSchema.refine(
           (v) => v.type_id === typeId && v.request_id === requestId,
         ),
@@ -103,4 +69,25 @@ export async function claimOnce(
         : (claimError(error) ?? '领取未完成，请稍后再试。'),
     };
   }
+}
+
+const reported = z.object({
+  record_id: z.string().uuid(),
+  type_id: z.string().uuid(),
+  previous: z.enum(recordStatuses),
+  status: z.enum(recordStatuses),
+});
+
+/** The claimant tells the platform how it went: done, or give the record back. */
+export async function reportResult(
+  session: Session,
+  claimId: string,
+  result: 'succeeded' | 'released',
+) {
+  return session.request({
+    method: 'POST',
+    path: `/data-claims/${claimId}/result`,
+    body: { result },
+    schema: reported,
+  });
 }

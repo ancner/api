@@ -178,6 +178,13 @@ async def test_request_outcome_and_composite_type_checks(identity_engine, public
             await connection.execute(data_claim_requests.insert().values(**values))
 
 
+SUPERSEDED = (
+    "Superseded by ADR-042: claims now come from record status (no publish step, repeat "
+    "claims per model); see test_status_claims_integration.py."
+)
+
+
+@pytest.mark.skip(reason=SUPERSEDED)
 async def test_permanent_record_request_identity_and_nullable_empty_results(
     identity_engine, publication_case
 ):

@@ -120,7 +120,7 @@ async def verify(original):
             )
             check(
                 await conn.scalar(sa.text("SELECT version_num FROM alembic_version"))
-                == "0006_device_tasks",
+                == "0012_route_states_lease",
                 "P04",
             )
             check(

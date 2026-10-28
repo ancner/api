@@ -5,6 +5,9 @@ import {
   MAX_FIELDS,
   MAX_SHOWN,
   kindLabels,
+  LONGTEXT_DEFAULT,
+  listable,
+  TEXT_MAX,
   newField,
   parseFieldKeys,
   toDefinition,
@@ -203,9 +206,20 @@ export function ModelDesigner({
                         className="select h-9"
                         value={field.kind}
                         disabled={disabled}
-                        onChange={(e) =>
-                          patch(index, { kind: e.target.value as FieldKind })
-                        }
+                        onChange={(e) => {
+                          const kind = e.target.value as FieldKind;
+                          patch(index, {
+                            kind,
+                            maxLength:
+                              kind === 'longtext'
+                                ? LONGTEXT_DEFAULT
+                                : kind === 'text'
+                                  ? 255
+                                  : field.maxLength,
+                            show: listable(kind) ? field.show : false,
+                            unique: kind === 'json' ? false : field.unique,
+                          });
+                        }}
                       >
                         {(Object.keys(kindLabels) as FieldKind[]).map(
                           (kind) => (
@@ -217,12 +231,12 @@ export function ModelDesigner({
                       </select>
                     </td>
                     <td>
-                      {field.kind === 'text' ? (
+                      {field.kind === 'text' || field.kind === 'longtext' ? (
                         <input
                           type="number"
                           aria-label={`${field.key || '字段'}最大长度`}
-                          min={1}
-                          max={65536}
+                          min={field.kind === 'longtext' ? TEXT_MAX + 1 : 1}
+                          max={field.kind === 'longtext' ? 65536 : TEXT_MAX}
                           className="h-9 w-24 rounded-md border border-border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           value={field.maxLength}
                           disabled={disabled}
@@ -250,7 +264,7 @@ export function ModelDesigner({
                         type="checkbox"
                         aria-label={`${field.key || '字段'}参与去重`}
                         checked={field.unique}
-                        disabled={disabled}
+                        disabled={disabled || field.kind === 'json'}
                         onChange={(e) =>
                           patch(index, {
                             unique: e.target.checked,
@@ -265,7 +279,9 @@ export function ModelDesigner({
                         aria-label={`${field.key || '字段'}在列表显示`}
                         checked={field.show}
                         disabled={
-                          disabled || (!field.show && shown >= MAX_SHOWN)
+                          disabled ||
+                          !listable(field.kind) ||
+                          (!field.show && shown >= MAX_SHOWN)
                         }
                         onChange={(e) =>
                           patch(index, { show: e.target.checked })

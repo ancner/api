@@ -8,7 +8,6 @@ import { publicError } from '@/features/auth/feedback';
 import { useSecretOperation } from '@/features/auth/use-secret-operation';
 import { Button } from '@/components/ui/button';
 import { allows, dataError, payloadSchema, recordSchema } from './contracts';
-import { permitsClaim } from '@/features/claims/permissions';
 export function RecordPage() {
   const { id } = useParams();
   const profile = useOutletContext<Profile>();
@@ -84,21 +83,12 @@ function RecordView({
           <p className="break-all">提交者：{record.data.owner_id}</p>
           <p className="break-all">提交编号：{record.data.submission_id}</p>
           <p>UTC：{record.data.created_at}</p>
-          {permitsClaim(profile, 'data.publish.manage') && (
-            <Link className="nav-item" to={`/publications/${record.data.id}`}>
-              管理此记录发布
-            </Link>
-          )}
           <h2>可见投影</h2>
           <pre className="overflow-auto">
             {JSON.stringify(record.data.projection, null, 2)}
           </pre>
           {allows(profile, 'data.payload.read', record.data.owner_id) && (
             <>
-              <p>原文需独立授权和近期密码验证；查看会记录审计。</p>
-              <Link className="nav-item" to="/account">
-                前往验证当前密码
-              </Link>
               {(message ?? operation.message) && (
                 <p role="alert">{message ?? operation.message}</p>
               )}

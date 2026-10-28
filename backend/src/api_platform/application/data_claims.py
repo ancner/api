@@ -1,4 +1,4 @@
-"""Permanent single allocation and immutable request recovery; no storage dependencies."""
+"""Status-based allocation, request recovery and result reporting; no storage dependencies."""
 
 import asyncio
 from collections.abc import Callable
@@ -11,6 +11,14 @@ from uuid import UUID, uuid4
 from api_platform.application.data_crypto import DataProtector, DataUnavailableError
 from api_platform.application.data_queries import PayloadDecoder
 from api_platform.application.data_records import RecordCandidate
+from api_platform.application.data_states import (
+    ORDERS,
+    AccessContext,
+    Order,
+    Status,
+    StatusChange,
+    check_access,
+)
 from api_platform.application.data_types import DataActor, DataIdentityRepository, authorize
 from api_platform.application.identity_tokens import IdentityNotFound
 from api_platform.application.transactions import UnitOfWork
@@ -65,7 +73,19 @@ class ClaimRepository(DataIdentityRepository, Protocol):
     async def get(self, subject: UUID, identifier: UUID) -> ClaimResult | None: ...
     async def page(self, subject: UUID, filters: ClaimFilter) -> tuple[list[ClaimResult], int]: ...
     async def type_exists(self, type_id: UUID) -> bool: ...
-    async def candidate(self, type_id: UUID) -> UUID | None: ...
+    async def access(self, actor: DataActor, type_id: UUID) -> AccessContext: ...
+    async def take(
+        self, type_id: UUID, order: Order, repeat: bool, now: datetime
+    ) -> UUID | None: ...
+    async def set_status(
+        self,
+        record_id: UUID,
+        target: Status,
+        allowed_from: frozenset[Status] | None,
+        actor_id: UUID,
+        now: datetime,
+        subject: UUID | None,
+    ) -> StatusChange | None: ...
     async def create(self, value: ClaimResult) -> None: ...
     async def source(self, record_id: UUID) -> RecordCandidate | None: ...
     async def audit(
@@ -98,11 +118,16 @@ class ClaimService:
             await authorize(work.claims, actor, action="data.claim")
 
     async def allocate(
-        self, actor: DataActor, type_id: UUID, request_id: UUID, correlation_id: str
+        self,
+        actor: DataActor,
+        type_id: UUID,
+        request_id: UUID,
+        correlation_id: str,
+        order: Order | None = None,
     ) -> tuple[ClaimResult, bool]:
         if any(
             not isinstance(value, UUID) or value.version != 4 for value in (type_id, request_id)
-        ):
+        ) or (order is not None and order not in ORDERS):
             raise DataValidationError()
         try:
             # Includes acquisition, backoff, commit and same-key race reconciliation.
@@ -110,7 +135,9 @@ class ClaimService:
             async with asyncio.timeout(5):
                 for attempt in range(3):
                     try:
-                        return await self._attempt(actor, type_id, request_id, correlation_id)
+                        return await self._attempt(
+                            actor, type_id, request_id, correlation_id, order
+                        )
                     except ClaimRequestRace:
                         # Never select another candidate after this named collision.
                         async with self._factory() as work:
@@ -128,7 +155,12 @@ class ClaimService:
         raise DataUnavailableError()
 
     async def _attempt(
-        self, actor: DataActor, type_id: UUID, request_id: UUID, correlation_id: str
+        self,
+        actor: DataActor,
+        type_id: UUID,
+        request_id: UUID,
+        correlation_id: str,
+        order: Order | None,
     ) -> tuple[ClaimResult, bool]:
         async with self._factory() as work:
             repo = work.claims
@@ -138,14 +170,22 @@ class ClaimService:
                 return replay(old, type_id)
             if not await repo.type_exists(type_id):
                 raise IdentityNotFound()
-            record_id = await repo.candidate(type_id)
+            context = await repo.access(actor, type_id)
+            check_access(context, actor, type_id, "claim")
+            now = datetime.now(UTC)
+            record_id = await repo.take(
+                type_id,
+                order or context.settings.default_order,
+                context.settings.allow_repeat_claim,
+                now,
+            )
             value = ClaimResult(
                 uuid4(),
                 request_id,
                 type_id,
                 "allocated" if record_id is not None else "no_candidate",
                 record_id,
-                datetime.now(UTC),
+                now,
                 actor.user_id,
             )
             await repo.create(value)
@@ -200,3 +240,39 @@ class ClaimService:
             )
             await work.commit()
         return decoded
+
+    async def report(
+        self,
+        actor: DataActor,
+        claim_id: UUID,
+        result: Literal["succeeded", "released"],
+        correlation_id: str,
+    ) -> StatusChange:
+        """The claimant reports the outcome of using the record: succeeded, or give it back."""
+        if result not in {"succeeded", "released"}:
+            raise DataValidationError()
+        target: Status = "succeeded" if result == "succeeded" else "unused"
+        allowed: frozenset[Status] = (
+            frozenset({"used", "unused", "succeeded"})
+            if result == "succeeded"
+            else frozenset({"used", "unused"})
+        )
+        async with self._factory() as work:
+            repo = work.claims
+            user = await authorize(repo, actor, action="data.claim")
+            claim = await repo.get(actor.user_id, claim_id)
+            if claim is None or claim.outcome != "allocated" or claim.record_id is None:
+                raise IdentityNotFound()
+            context = await repo.access(actor, claim.type_id)
+            if (context.guest and not actor.public) and context.bound_type_id != claim.type_id:
+                raise IdentityNotFound()
+            change = await repo.set_status(
+                claim.record_id, target, allowed, actor.user_id, datetime.now(UTC), actor.user_id
+            )
+            if change is None:
+                raise IdentityNotFound()
+            await repo.audit(
+                actor, claim, "data.claim.result", correlation_id, user.state.principal_type
+            )
+            await work.commit()
+            return change

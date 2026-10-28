@@ -134,11 +134,8 @@ function ClaimOriginal({ id }: { id: string }) {
     <section className="panel space-y-4">
       <h2 className="text-xl font-semibold">领取数据原文</h2>
       <p>
-        仅本人已分配数据，需独立权限和近期密码验证；每次读取记录审计。离开或隐藏标签页即清除。
+        仅本人已分配数据，需独立权限；每次读取记录审计。离开或隐藏标签页即清除。
       </p>
-      <Link className="nav-item" to="/account">
-        前往验证当前密码
-      </Link>
       {(message ?? operation.message) && (
         <p role="alert">{message ?? operation.message}</p>
       )}

@@ -52,7 +52,7 @@ const labels: Record<string, string> = {
   total: '合计',
   published: '已发布',
   withdrawn: '已撤回',
-  allocated: '已永久分配',
+  allocated: '已分配',
   no_candidate: '本次未分配',
 };
 
@@ -112,9 +112,7 @@ export function StatisticsPanel({
         与列表筛选独立；按创建时间统计，开始包含、结束不包含，最多31天。预填最近7天；修改条件或快捷填入后，点击查询才应用。数量不代表实时可领取库存。
       </p>
       {kind === 'publications' && (
-        <p>
-          统计窗口内首次发布的记录在查询时点的状态，不是发布事件趋势；需先验证当前密码。
-        </p>
+        <p>统计窗口内首次发布的记录在查询时点的状态，不是发布事件趋势。</p>
       )}
       {kind === 'claims' && (
         <p>

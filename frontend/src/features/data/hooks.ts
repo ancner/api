@@ -69,3 +69,26 @@ export function formatTime(iso: string) {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
+
+export const recordStatusLabels = {
+  unused: '未使用',
+  used: '已使用',
+  disabled: '已禁用',
+  succeeded: '已成功',
+} as const;
+export const recordStatusClass = {
+  unused: 'badge badge-primary',
+  used: 'badge badge-warning',
+  disabled: 'badge',
+  succeeded: 'badge badge-success',
+} as const;
+export const orderLabels = {
+  fifo: '先进先出（最早提交的先取）',
+  lifo: '后进先出（最新提交的先取）',
+  random: '随机',
+} as const;
+export const accessLabels = {
+  members: '仅成员',
+  key: '访问密钥',
+  public: '公开',
+} as const;

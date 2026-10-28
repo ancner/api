@@ -1,25 +1,34 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import { useOutletContext, useSearchParams } from 'react-router';
 import { useApplication } from '@/app/context';
 import type { Profile } from '@/features/auth/profile';
 import { publicError } from '@/features/auth/feedback';
+import { permitsClaim } from '@/features/claims/permissions';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/layout/icons';
 import {
   allows,
   dataError,
   recordPageSchema,
+  recordStatuses,
   type DataRecord,
+  type RecordStatus,
 } from './contracts';
-import { formatTime, typeIndex, useAllTypes, useUserNames } from './hooks';
+import {
+  formatTime,
+  recordStatusClass,
+  typeIndex,
+  useAllTypes,
+  useUserNames,
+} from './hooks';
 import { ImportDialog } from './import-dialog';
 import { csvEscape } from './model';
-import { PublishDialog } from './publish-dialog';
 import { RecordDrawer } from './record-drawer';
-import { permitsClaim } from '@/features/claims/permissions';
 import { RecordFormDialog } from './record-form';
 import { StatisticsPanel } from './statistics-panel';
+import { stateLabel, useRoutes } from './routes';
+import { setRecordStatus } from './status';
 import { useDataBoundary } from './use-data-boundary';
 
 const PAGE_SIZE = 20;
@@ -61,30 +70,56 @@ export function RecordsPage() {
   const [importing, setImporting] = useState(false);
   const [opened, setOpened] = useState<DataRecord>();
   const [checked, setChecked] = useState<Set<string>>(new Set());
-  const [publishing, setPublishing] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [notice, setNotice] = useState<string>();
   const types = useAllTypes(profile);
+  const routes = useRoutes(profile);
   const ownerName = useUserNames(profile);
   const typeMap = typeIndex(types.data);
   const typeId = params.get('type') ?? '';
+  const statusParam = params.get('status');
+  const status = recordStatuses.find((s) => s === statusParam);
   const selected = typeMap.get(typeId);
+  // A model under a route without a status has no status column, filter or bulk status.
+  const routeOf = (id: string | null | undefined) =>
+    routes.data?.find((r) => r.id === id);
+  const stateName = (base: RecordStatus, rowTypeId?: string) =>
+    stateLabel(routeOf(typeMap.get(rowTypeId ?? typeId)?.route_id), base);
+  const hasStatus = selected
+    ? routeOf(selected.route_id)?.status !== false
+    : (types.data ?? []).some((t) => routeOf(t.route_id)?.status !== false);
   const canRead = allows(profile, 'data.read');
   const canSubmit = allows(profile, 'data.submit');
-  const canPublish = permitsClaim(profile, 'data.publish.manage');
+  const canManage = permitsClaim(profile, 'data.publish.manage');
   const seeAll =
     ['admin', 'super_admin'].includes(profile.role) &&
     profile.ranges['data.read']?.includes('all');
   const activeTypes = (types.data ?? []).filter((t) => t.status === 'active');
+
+  const scope = (extra: Record<string, string>) => ({
+    ...(typeId ? { type_id: typeId } : {}),
+    ...(owner ? { owner_id: owner } : {}),
+    ...rangeFilter(range),
+    ...extra,
+  });
   const records = useQuery({
-    queryKey: ['data', authority, 'records', typeId, owner, range, page],
+    queryKey: [
+      'data',
+      authority,
+      'records',
+      typeId,
+      owner,
+      range,
+      status,
+      page,
+    ],
     enabled: canRead,
     queryFn: ({ signal }) =>
       session.request({
         method: 'GET',
         path: '/data-records',
         params: {
-          ...(typeId ? { type_id: typeId } : {}),
-          ...(owner ? { owner_id: owner } : {}),
-          ...rangeFilter(range),
+          ...scope(status ? { status } : {}),
           page,
           page_size: PAGE_SIZE,
         },
@@ -93,6 +128,30 @@ export function RecordsPage() {
           (v) => v.page === page && v.page_size === PAGE_SIZE,
         ),
       }),
+  });
+  // Totals per status for the chips (same model/owner/time scope, any status).
+  const counts = useQueries({
+    queries: recordStatuses.map((value) => ({
+      queryKey: [
+        'data',
+        authority,
+        'records',
+        'count',
+        typeId,
+        owner,
+        range,
+        value,
+      ],
+      enabled: canRead,
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        session.request({
+          method: 'GET' as const,
+          path: '/data-records',
+          params: { ...scope({ status: value }), page: 1, page_size: 1 },
+          signal,
+          schema: recordPageSchema,
+        }),
+    })),
   });
   const refresh = () =>
     queries.invalidateQueries({ queryKey: ['data', authority, 'records'] });
@@ -109,14 +168,21 @@ export function RecordsPage() {
   );
   const total = records.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const sum = counts.reduce((n, q) => n + (q.data?.total ?? 0), 0);
 
   function exportPage() {
-    const header = [...columns, '提交者', '提交时间'];
+    const header = [
+      ...columns,
+      ...(hasStatus ? ['状态'] : []),
+      '提交者',
+      '提交时间',
+    ];
     const lines = [
       header.map(csvEscape).join(','),
       ...rows.map((r) =>
         [
           ...columns.map((c) => r.projection[c]),
+          ...(hasStatus ? [stateName(r.status, r.type_id)] : []),
           ownerName(r.owner_id),
           formatTime(r.created_at),
         ]
@@ -125,7 +191,9 @@ export function RecordsPage() {
       ),
     ];
     const url = URL.createObjectURL(
-      new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }),
+      new Blob(['﻿' + lines.join('\n')], {
+        type: 'text/csv;charset=utf-8',
+      }),
     );
     const link = document.createElement('a');
     link.href = url;
@@ -133,12 +201,43 @@ export function RecordsPage() {
     link.click();
     URL.revokeObjectURL(url);
   }
-  const changeType = (id: string) => {
-    setParams(id ? { type: id } : {});
+  const updateParams = (next: { type?: string; status?: string }) => {
+    const merged = {
+      ...(typeId ? { type: typeId } : {}),
+      ...(status ? { status } : {}),
+      ...next,
+    };
+    setParams(
+      Object.fromEntries(Object.entries(merged).filter(([, v]) => v)) as Record<
+        string,
+        string
+      >,
+    );
     setPage(1);
     setChecked(new Set());
-    setQuick('');
   };
+
+  async function bulk(target: RecordStatus) {
+    const ids = [...checked];
+    setWorking(true);
+    setNotice(undefined);
+    let done = 0;
+    let failed = 0;
+    for (const id of ids) {
+      try {
+        await setRecordStatus(session, id, target);
+        done += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    setWorking(false);
+    setChecked(new Set());
+    setNotice(
+      `已把 ${done} 条设为“${stateName(target)}”${failed ? `，${failed} 条失败` : ''}。`,
+    );
+    void refresh();
+  }
 
   return (
     <main className="space-y-5">
@@ -147,8 +246,8 @@ export function RecordsPage() {
           <h1 className="page-title">数据列表</h1>
           <p className="page-desc">
             {selected
-              ? `${selected.name} · 共 ${total} 条`
-              : `全部数据模型 · 共 ${total} 条`}
+              ? `${selected.name} · 共 ${sum} 条`
+              : `全部数据模型 · 共 ${sum} 条`}
           </p>
         </div>
         {canSubmit && activeTypes.length > 0 && (
@@ -181,12 +280,47 @@ export function RecordsPage() {
                   ? 'border-primary bg-primary-soft font-medium text-primary'
                   : 'border-border bg-background hover:bg-muted'
               }`}
-              onClick={() => changeType(t.id)}
+              onClick={() => updateParams({ type: t.id })}
             >
               {t.name}
             </button>
           ))}
         </div>
+      )}
+
+      {canRead && hasStatus && (
+        <div className="flex flex-wrap gap-2" aria-label="按状态筛选">
+          {[
+            { key: '' as const, label: '全部状态', count: sum },
+            ...recordStatuses.map((value, index) => ({
+              key: value,
+              label: stateName(value),
+              count: counts[index]?.data?.total,
+            })),
+          ].map((chip) => (
+            <button
+              key={chip.key || 'all'}
+              aria-pressed={(status ?? '') === chip.key}
+              className={`rounded-md border px-3 py-1 text-sm transition-colors ${
+                (status ?? '') === chip.key
+                  ? 'border-primary bg-primary-soft font-medium text-primary'
+                  : 'border-border bg-background hover:bg-muted'
+              }`}
+              onClick={() => updateParams({ status: chip.key })}
+            >
+              {chip.label}
+              <span className="ml-1.5 text-xs text-muted-foreground">
+                {chip.count ?? '…'}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {notice && (
+        <p role="status" className="notice">
+          {notice}
+        </p>
       )}
 
       <section className="panel !p-0 overflow-hidden">
@@ -236,21 +370,11 @@ export function RecordsPage() {
               variant="outline"
               size="sm"
               disabled={records.isFetching}
-              onClick={() => void records.refetch()}
+              onClick={() => void refresh()}
             >
               <Icon name="refresh" />
               刷新
             </Button>
-            {canPublish && (
-              <Button
-                size="sm"
-                disabled={checked.size === 0}
-                onClick={() => setPublishing(true)}
-              >
-                <Icon name="publish" />
-                发布选中{checked.size ? `（${checked.size}）` : ''}
-              </Button>
-            )}
             <Button
               variant="outline"
               size="sm"
@@ -260,6 +384,22 @@ export function RecordsPage() {
               <Icon name="download" />
               导出本页
             </Button>
+          </div>
+        )}
+        {canManage && hasStatus && checked.size > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-border bg-primary-soft px-4 py-2.5 text-sm">
+            <span>已选 {checked.size} 条，批量设为：</span>
+            {recordStatuses.map((value) => (
+              <Button
+                key={value}
+                size="sm"
+                variant="outline"
+                disabled={working}
+                onClick={() => void bulk(value)}
+              >
+                {stateName(value)}
+              </Button>
+            ))}
           </div>
         )}
         {!canRead ? (
@@ -285,9 +425,9 @@ export function RecordsPage() {
               {total === 0 ? '还没有数据' : '当前页没有匹配的数据'}
             </p>
             <p className="mt-1 text-sm text-muted-foreground">
-              {total === 0 && canSubmit
+              {total === 0 && canSubmit && !status
                 ? '点击右上角“新增数据”或“批量导入”开始。'
-                : '换个时间范围或模型试试。'}
+                : '换个状态、时间范围或模型试试。'}
             </p>
           </div>
         ) : (
@@ -295,7 +435,7 @@ export function RecordsPage() {
             <table className="data-table">
               <thead>
                 <tr>
-                  {canPublish && (
+                  {canManage && (
                     <th className="w-10">
                       <input
                         type="checkbox"
@@ -314,6 +454,7 @@ export function RecordsPage() {
                       />
                     </th>
                   )}
+                  <th className="w-16">编号</th>
                   {selected ? (
                     columns.map((c) => <th key={c}>{c}</th>)
                   ) : (
@@ -322,6 +463,7 @@ export function RecordsPage() {
                       <th>内容</th>
                     </>
                   )}
+                  {hasStatus && <th>状态</th>}
                   {seeAll && <th>提交者</th>}
                   <th>提交时间</th>
                 </tr>
@@ -333,7 +475,7 @@ export function RecordsPage() {
                     data-clickable="true"
                     onClick={() => setOpened(row)}
                   >
-                    {canPublish && (
+                    {canManage && (
                       <td onClick={(e) => e.stopPropagation()}>
                         <input
                           type="checkbox"
@@ -348,6 +490,9 @@ export function RecordsPage() {
                         />
                       </td>
                     )}
+                    <td className="font-mono text-muted-foreground">
+                      {row.seq}
+                    </td>
                     {selected ? (
                       columns.map((c) => (
                         <td key={c}>{cell(row.projection[c])}</td>
@@ -377,6 +522,13 @@ export function RecordsPage() {
                           )}
                         </td>
                       </>
+                    )}
+                    {hasStatus && (
+                      <td>
+                        <span className={recordStatusClass[row.status]}>
+                          {stateName(row.status, row.type_id)}
+                        </span>
+                      </td>
                     )}
                     {seeAll && (
                       <td className="whitespace-nowrap">
@@ -461,26 +613,13 @@ export function RecordsPage() {
           onSaved={() => void refresh()}
         />
       )}
-      {publishing && (
-        <PublishDialog
-          records={rows.filter((r) => checked.has(r.id))}
-          onClose={() => {
-            setPublishing(false);
-            setChecked(new Set());
-          }}
-          onDone={() =>
-            void queries.invalidateQueries({
-              queryKey: ['data', authority, 'publications'],
-            })
-          }
-        />
-      )}
       {opened && (
         <RecordDrawer
           profile={profile}
           record={opened}
           type={typeMap.get(opened.type_id)}
           ownerName={ownerName(opened.owner_id)}
+          onChanged={() => void refresh()}
           onClose={() => setOpened(undefined)}
         />
       )}

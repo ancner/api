@@ -14,7 +14,9 @@ from api_platform.application.data_claims import ClaimRequestConflict
 from api_platform.application.data_crypto import DataUnavailableError
 from api_platform.application.data_publications import PublicationConflict
 from api_platform.application.data_records import DataConflict
-from api_platform.application.data_types import DataPolicyChanged
+from api_platform.application.data_routes import RouteConflict
+from api_platform.application.data_states import StateConflict
+from api_platform.application.data_types import DataPolicyChanged, DataTypeNotEmpty
 from api_platform.application.device_tasks import TaskConflict, TaskNotFound
 from api_platform.application.devices import DeviceConflict
 from api_platform.application.identity_sessions import (
@@ -68,6 +70,8 @@ def identity_path(path: str) -> bool:
         or path == "/api/v1/data-claims"
         or path.startswith("/api/v1/data-claims/")
         or path.startswith("/api/v1/data-statistics/")
+        or path.startswith("/api/v1/public/")
+        or path.startswith("/api/v1/open/")
     )
 
 
@@ -89,10 +93,16 @@ def register_error_handlers(app: FastAPI) -> None:
             return failure(409, "DATA_CLAIM_REQUEST_CONFLICT")
         if isinstance(exc, (DataConflict, PublicationConflict)):
             return failure(409, exc.code)
+        if isinstance(exc, StateConflict):
+            return failure(409, "DATA_STATE_CONFLICT")
         if isinstance(exc, DataUnavailableError):
             return failure(503, "DATA_UNAVAILABLE")
         if isinstance(exc, DataPolicyChanged):
             return failure(409, "DATA_POLICY_CHANGED")
+        if isinstance(exc, DataTypeNotEmpty):
+            return failure(409, "DATA_TYPE_NOT_EMPTY")
+        if isinstance(exc, RouteConflict):
+            return failure(409, exc.code)
         if isinstance(exc, DataValidationError):
             return failure(422, "VALIDATION_FAILED")
         if isinstance(exc, LastAdminRequired):
@@ -137,10 +147,13 @@ def register_error_handlers(app: FastAPI) -> None:
         TaskValidationError,
         TaskUnavailableError,
         DataConflict,
+        StateConflict,
         PublicationConflict,
         ClaimRequestConflict,
         DataUnavailableError,
         DataPolicyChanged,
+        DataTypeNotEmpty,
+        RouteConflict,
         DataValidationError,
         ProtocolFailure,
         AuthenticationFailed,

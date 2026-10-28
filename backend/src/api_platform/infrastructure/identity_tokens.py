@@ -1,12 +1,14 @@
 """Core adapter for token transactions; never commits or exposes digests as metadata."""
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_platform.application.identity_tokens import (
+    SealedToken,
     StoredToken,
     TokenMetadata,
     TokenSession,
@@ -36,7 +38,7 @@ class SqlTokenRepository:
         self, user_id: UUID, page: int, page_size: int
     ) -> tuple[list[TokenMetadata], int]:
         # Select only public metadata; never fetch credential digests for list responses.
-        columns = [
+        columns: list[sa.ColumnElement[Any]] = [
             api_tokens.c[name]
             for name in (
                 "id",
@@ -48,6 +50,7 @@ class SqlTokenRepository:
                 "revoked_at",
             )
         ]
+        columns.append(api_tokens.c.secret_ciphertext.is_not(None).label("revealable"))
         query = (
             sa.select(*columns)
             .where(api_tokens.c.user_id == user_id)
@@ -124,7 +127,14 @@ class SqlTokenRepository:
             revoked_at=row["revoked_at"],
             scopes=scopes,
         )
-        return StoredToken(meta, row["secret_digest"])
+        sealed = (
+            None
+            if row["secret_ciphertext"] is None
+            else SealedToken(
+                row["secret_key_id"], bytes(row["secret_nonce"]), bytes(row["secret_ciphertext"])
+            )
+        )
+        return StoredToken(meta, row["secret_digest"], sealed)
 
     async def create(self, token: StoredToken) -> None:
         meta = token.metadata
@@ -138,6 +148,9 @@ class SqlTokenRepository:
                 expires_at=meta.expires_at,
                 created_by=meta.created_by,
                 revoked_at=meta.revoked_at,
+                secret_key_id=token.sealed.key_id if token.sealed else None,
+                secret_nonce=token.sealed.nonce if token.sealed else None,
+                secret_ciphertext=token.sealed.ciphertext if token.sealed else None,
             )
         )
         for scope in sorted(meta.scopes):

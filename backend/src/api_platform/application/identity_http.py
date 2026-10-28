@@ -98,6 +98,9 @@ class IdentityOperations(AuthOperations, Protocol):
     async def revoke(
         self, actor: ActorReference, target: UUID, token: UUID, request_id: str
     ) -> None: ...
+    async def reveal(
+        self, actor: ActorReference, target: UUID, token: UUID, request_id: str
+    ) -> str: ...
 
 
 def profile_summary(

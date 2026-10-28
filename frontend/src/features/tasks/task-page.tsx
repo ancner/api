@@ -187,9 +187,6 @@ function TaskDetail({
     >
       <h1 className="text-3xl font-semibold">任务详情</h1>
       {operation.pending && <p role="status">{progressLabels[activity]}</p>}
-      <Link className="nav-item" to="/account" onClick={() => secret.clear()}>
-        前往验证当前密码
-      </Link>
       {(message ?? operation.message) && (
         <p role="alert">{message ?? operation.message}</p>
       )}
@@ -248,9 +245,7 @@ function TaskDetail({
             </p>
             {permitsTask(profile, 'task.payload.read') && (
               <div className="space-y-3">
-                <p>
-                  原文须独立权限和近期密码验证，查看会记审计；隐藏页面或离开时清除。
-                </p>
+                <p>原文须独立权限，查看会记审计；隐藏页面或离开时清除。</p>
                 {[
                   'input',
                   ...(task.has_result ? ['result'] : []),

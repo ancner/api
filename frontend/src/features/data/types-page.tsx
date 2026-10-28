@@ -8,6 +8,8 @@ import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/layout/icons';
 import { Modal } from '@/components/ui/dialog';
 import { ApiError } from '@/lib/http';
+import { DeleteTypesDialog } from './type-actions';
+import { batchTypes, renameType, summarizeBatch } from './type-api';
 import {
   allows,
   dataError,
@@ -16,6 +18,8 @@ import {
   type DataType,
 } from './contracts';
 import { formatTime, statusClass, statusLabels, useAllTypes } from './hooks';
+import { AccessKeys } from './access-keys';
+import { ApiExample } from './api-example';
 import { ModelDesigner } from './model-designer';
 import {
   emptyDesign,
@@ -27,6 +31,8 @@ import {
   typeColumns,
   type FieldKind,
 } from './model';
+import { TypeRules } from './type-rules';
+import { useRoutes } from './routes';
 import { useDataBoundary } from './use-data-boundary';
 
 function failure(error: unknown) {
@@ -45,9 +51,36 @@ export function TypesPage() {
   const [creating, setCreating] = useState<DesignerValue>();
   const [viewing, setViewing] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [deleting, setDeleting] = useState<DataType[]>();
+  const [working, setWorking] = useState(false);
+  const { session } = useApplication();
+  const { withReauth, dialog: reauthDialog } = useReauth();
   const manage = allows(profile, 'data.type.manage');
   const refresh = () =>
     queries.invalidateQueries({ queryKey: ['data', authority, 'types'] });
+  async function bulkStatus(action: 'activate' | 'pause') {
+    setWorking(true);
+    setNotice(undefined);
+    try {
+      const items = await withReauth(() =>
+        batchTypes(session, action, [...checked]),
+      );
+      const { done, skipped, failed } = summarizeBatch(items);
+      setNotice(
+        `已${action === 'activate' ? '启用' : '暂停'} ${done} 个模型` +
+          (skipped ? `，${skipped} 个状态不符已跳过` : '') +
+          (failed ? `，${failed} 个失败` : '') +
+          '。',
+      );
+      setChecked(new Set());
+      void refresh();
+    } catch (error) {
+      setNotice(failure(error));
+    } finally {
+      setWorking(false);
+    }
+  }
   if (!allows(profile, 'data.type.read'))
     return <p role="alert">当前账号没有数据模型查看权限。</p>;
   const selected = types.data?.find((t) => t.id === viewing);
@@ -73,6 +106,38 @@ export function TypesPage() {
         </p>
       )}
       <section className="panel space-y-4 !p-0 overflow-hidden">
+        {manage && checked.size > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-border bg-primary-soft px-4 py-2.5 text-sm">
+            <span>已选 {checked.size} 个模型：</span>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={working}
+              onClick={() => void bulkStatus('activate')}
+            >
+              启用 / 恢复
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={working}
+              onClick={() => void bulkStatus('pause')}
+            >
+              暂停
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={working}
+              onClick={() =>
+                setDeleting((types.data ?? []).filter((t) => checked.has(t.id)))
+              }
+            >
+              <Icon name="trash" />
+              删除
+            </Button>
+          </div>
+        )}
         {types.isPending ? (
           <p role="status" className="p-6 text-sm text-muted-foreground">
             正在读取数据模型…
@@ -100,6 +165,25 @@ export function TypesPage() {
             <table className="data-table">
               <thead>
                 <tr>
+                  {manage && (
+                    <th className="w-10">
+                      <input
+                        type="checkbox"
+                        aria-label="选择全部模型"
+                        checked={
+                          types.data.length > 0 &&
+                          types.data.every((t) => checked.has(t.id))
+                        }
+                        onChange={(e) =>
+                          setChecked(
+                            e.target.checked
+                              ? new Set(types.data.map((t) => t.id))
+                              : new Set(),
+                          )
+                        }
+                      />
+                    </th>
+                  )}
                   <th>名称</th>
                   <th>代码</th>
                   <th>状态</th>
@@ -116,6 +200,21 @@ export function TypesPage() {
                     data-clickable="true"
                     onClick={() => setViewing(type.id)}
                   >
+                    {manage && (
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`选择 ${type.name}`}
+                          checked={checked.has(type.id)}
+                          onChange={(e) => {
+                            const next = new Set(checked);
+                            if (e.target.checked) next.add(type.id);
+                            else next.delete(type.id);
+                            setChecked(next);
+                          }}
+                        />
+                      </td>
+                    )}
                     <td className="font-medium">{type.name}</td>
                     <td className="font-mono text-xs text-muted-foreground">
                       {type.code}
@@ -134,7 +233,29 @@ export function TypesPage() {
                     <td className="whitespace-nowrap text-muted-foreground">
                       {formatTime(type.updated_at)}
                     </td>
-                    <td className="whitespace-nowrap text-right">
+                    <td className="space-x-3 whitespace-nowrap text-right">
+                      {manage && (
+                        <>
+                          <button
+                            className="text-primary hover:underline"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setViewing(type.id);
+                            }}
+                          >
+                            编辑
+                          </button>
+                          <button
+                            className="text-destructive hover:underline"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeleting([type]);
+                            }}
+                          >
+                            删除
+                          </button>
+                        </>
+                      )}
                       {type.status === 'active' && (
                         <Link
                           to={`/data?type=${type.id}`}
@@ -154,6 +275,7 @@ export function TypesPage() {
       </section>
       {creating && (
         <CreateDialog
+          profile={profile}
           initial={creating}
           onClose={() => setCreating(undefined)}
           onCreated={(type) => {
@@ -166,10 +288,25 @@ export function TypesPage() {
           }}
         />
       )}
+      {deleting && (
+        <DeleteTypesDialog
+          targets={deleting}
+          onClose={() => setDeleting(undefined)}
+          onDone={(message) => {
+            setDeleting(undefined);
+            setViewing(undefined);
+            setChecked(new Set());
+            setNotice(message);
+            void refresh();
+          }}
+        />
+      )}
+      {reauthDialog}
       {selected && (
         <TypeDrawer
           key={`${selected.id}:${selected.revision}`}
           type={selected}
+          profile={profile}
           manage={manage}
           onClose={() => setViewing(undefined)}
           onChanged={(message) => {
@@ -180,6 +317,7 @@ export function TypesPage() {
             setViewing(undefined);
             setCreating(draft);
           }}
+          onDelete={() => setDeleting([selected])}
         />
       )}
     </main>
@@ -187,10 +325,12 @@ export function TypesPage() {
 }
 
 function CreateDialog({
+  profile,
   initial,
   onClose,
   onCreated,
 }: {
+  profile: Profile;
   initial: DesignerValue;
   onClose: () => void;
   onCreated: (type: DataType) => void;
@@ -198,16 +338,29 @@ function CreateDialog({
   const { session } = useApplication();
   const { withReauth, dialog } = useReauth();
   const [value, setValue] = useState(initial);
+  const [seqStart, setSeqStart] = useState('1');
+  const routes = useRoutes(profile);
+  const [route, setRoute] = useState('open');
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string>();
-  const problem = validateDesign(value, false);
+  const seqNumber = Number(seqStart);
+  const seqBad =
+    !Number.isSafeInteger(seqNumber) || seqNumber < 1 || seqStart.trim() === '';
+  const problem =
+    validateDesign(value, false) ??
+    (seqBad ? '起始编号必须是不小于 1 的整数。' : null);
   async function create() {
     if (problem) return setMessage(problem);
     setPending(true);
     setMessage(undefined);
     try {
       const body = rawEnvelope(
-        { code: value.code, name: value.name.trim() },
+        {
+          code: value.code,
+          name: value.name.trim(),
+          seq_start: seqNumber,
+          route,
+        },
         'definition',
         JSON.stringify(toDefinition(value)),
       );
@@ -232,7 +385,40 @@ function CreateDialog({
     <>
       <Modal title="新建数据模型" onClose={onClose} wide>
         <div className="space-y-5">
+          <label className="block space-y-1.5 text-sm font-medium">
+            所属路由
+            <select
+              className="select mt-1.5 block w-full"
+              aria-label="所属路由"
+              value={route}
+              disabled={pending}
+              onChange={(e) => setRoute(e.target.value)}
+            >
+              {(routes.data ?? []).map((r) => (
+                <option key={r.id} value={r.code}>
+                  {r.name}（/api/v1/{r.code}）
+                </option>
+              ))}
+            </select>
+            <span className="block text-xs font-normal text-muted-foreground">
+              路由决定这个模型有哪些保留字段和可用的方法，创建后不可更改。
+            </span>
+          </label>
           <ModelDesigner value={value} onChange={setValue} disabled={pending} />
+          <label className="block space-y-1.5 text-sm font-medium">
+            数据编号从几开始
+            <input
+              className="select mt-1.5 block w-40"
+              inputMode="numeric"
+              aria-label="起始编号"
+              value={seqStart}
+              disabled={pending}
+              onChange={(e) => setSeqStart(e.target.value)}
+            />
+            <span className="block text-xs font-normal text-muted-foreground">
+              每个模型的数据编号各自从这个数字开始自增，创建后不可更改。
+            </span>
+          </label>
           {message && (
             <p role="alert" className="notice text-destructive">
               {message}
@@ -258,22 +444,27 @@ function CreateDialog({
 
 function TypeDrawer({
   type,
+  profile,
   manage,
   onClose,
   onChanged,
   onClone,
+  onDelete,
 }: {
   type: DataType;
+  profile: Profile;
   manage: boolean;
   onClose: () => void;
   onChanged: (message: string) => void;
   onClone: (draft: DesignerValue) => void;
+  onDelete: () => void;
 }) {
   const { session } = useApplication();
   const { withReauth, dialog } = useReauth();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string>();
   const [editing, setEditing] = useState<DesignerValue>();
+  const [renaming, setRenaming] = useState<string>();
   const columns = typeColumns(type);
   const draft = fromType(type);
 
@@ -296,6 +487,21 @@ function TypeDrawer({
           ? `“${type.name}”已启用，现在可以接收数据。`
           : `“${type.name}”已暂停接收，已有数据不受影响。`,
       );
+      onClose();
+    } catch (error) {
+      setMessage(failure(error));
+    } finally {
+      setPending(false);
+    }
+  }
+  async function saveName() {
+    const name = renaming?.trim();
+    if (!name) return setMessage('名称不能为空。');
+    setPending(true);
+    setMessage(undefined);
+    try {
+      await withReauth(() => renameType(session, type, name));
+      onChanged(`已重命名为“${name}”。`);
       onClose();
     } catch (error) {
       setMessage(failure(error));
@@ -347,7 +553,8 @@ function TypeDrawer({
               {statusLabels[type.status]}
             </span>
             <span className="text-xs text-muted-foreground">
-              创建于 {formatTime(type.created_at)}
+              编号从 {type.seq_start} 起，下一条是 {type.next_seq} · 创建于{' '}
+              {formatTime(type.created_at)}
               {type.frozen_at && ` · 启用后配置已固定`}
             </span>
           </div>
@@ -355,6 +562,28 @@ function TypeDrawer({
             <p role="alert" className="notice text-destructive">
               {message}
             </p>
+          )}
+          {renaming !== undefined && !editing && (
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                className="select min-w-0 flex-1"
+                aria-label="模型名称"
+                maxLength={100}
+                value={renaming}
+                disabled={pending}
+                onChange={(e) => setRenaming(e.target.value)}
+              />
+              <Button disabled={pending} onClick={() => void saveName()}>
+                保存名称
+              </Button>
+              <Button
+                variant="outline"
+                disabled={pending}
+                onClick={() => setRenaming(undefined)}
+              >
+                取消
+              </Button>
+            </div>
           )}
           {editing ? (
             <>
@@ -404,7 +633,7 @@ function TypeDrawer({
                               {c.pointer.slice(1)}
                             </td>
                             <td>
-                              {c.kind === 'json'
+                              {c.kind === 'mixed'
                                 ? '多类型'
                                 : kindLabels[c.kind as FieldKind]}
                             </td>
@@ -491,8 +720,29 @@ function TypeDrawer({
                     <Icon name="copy" />
                     复制为新模型
                   </Button>
+                  <Button
+                    variant="outline"
+                    disabled={pending}
+                    onClick={() => setRenaming(type.name)}
+                  >
+                    重命名
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="ml-auto text-destructive"
+                    disabled={pending}
+                    onClick={onDelete}
+                  >
+                    <Icon name="trash" />
+                    删除模型
+                  </Button>
                 </div>
               )}
+              <TypeRules type={type} profile={profile} manage={manage} />
+              {type.status !== 'draft' && manage && (
+                <AccessKeys type={type} profile={profile} />
+              )}
+              <ApiExample type={type} profile={profile} />
               {type.status !== 'draft' && (
                 <p className="text-xs leading-5 text-muted-foreground">
                   启用后字段与去重规则不可再改（保证历史数据判重一致）。需要调整时，请“复制为新模型”，修改后启用新模型并暂停旧模型。

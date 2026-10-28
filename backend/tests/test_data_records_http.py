@@ -55,11 +55,13 @@ async def test_ingestion_returns_metadata_only_with_no_store_and_no_cookie(recor
     assert response.status_code == 201
     assert set(response.json()["data"]) == {
         "id",
+        "seq",
         "type_id",
         "owner_id",
         "submission_id",
         "created_at",
         "projection",
+        "status",
     }
     assert "synthetic-sensitive" not in response.text
     assert response.headers["cache-control"] == "no-store" and "set-cookie" not in response.headers

@@ -55,9 +55,6 @@ export function DevicesPage() {
       <p>
         每台设备使用独立主体；启用表示允许有效凭据调用，不代表物理设备在线。
       </p>
-      <Link className="nav-item" to="/account">
-        前往验证当前密码
-      </Link>
       {creating && permitsDevice(profile, 'device.manage') ? (
         <CreateDevice
           profile={profile}

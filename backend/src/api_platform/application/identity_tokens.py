@@ -12,6 +12,7 @@ from api_platform.application.identity_sessions import (
     SessionUser,
     _valid_session,
 )
+from api_platform.application.reauthentication_policy import reauthentication_required
 from api_platform.application.transactions import UnitOfWork
 from api_platform.domain.task_rules import TASK_MACHINE_ACTIONS
 
@@ -65,12 +66,23 @@ class TokenMetadata:
     created_by: UUID
     revoked_at: datetime | None
     scopes: frozenset[str]
+    revealable: bool = False
+
+
+@dataclass(frozen=True)
+class SealedToken:
+    """Encrypted copy of the token text (see infrastructure.token_vault)."""
+
+    key_id: str
+    nonce: bytes = field(repr=False)
+    ciphertext: bytes = field(repr=False)
 
 
 @dataclass(frozen=True)
 class StoredToken:
     metadata: TokenMetadata
     digest: bytes = field(repr=False)
+    sealed: SealedToken | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -113,6 +125,11 @@ class TokenRepository(Protocol):
 class TokenWork(UnitOfWork, Protocol):
     @property
     def tokens(self) -> TokenRepository: ...
+
+
+class TokenVault(Protocol):
+    def seal(self, token_id: UUID, value: str) -> SealedToken: ...
+    def unseal(self, token_id: UUID, sealed: SealedToken) -> str | None: ...
 
 
 class TokenSecurity(Protocol):
@@ -180,7 +197,8 @@ def _delegation_reauthentication(
     actor: TokenUser, target: TokenUser, session: TokenSession, now: datetime
 ) -> None:
     if (
-        actor.state.id != target.state.id
+        reauthentication_required()
+        and actor.state.id != target.state.id
         and target.state.principal_type == "machine"
         and (
             session.reauthenticated_at is None
@@ -202,6 +220,7 @@ async def issue_token(
     presence_enabled: bool = False,
     tasks_enabled: bool = False,
     request_id: str | None = None,
+    vault: TokenVault | None = None,
 ) -> IssuedToken:
     if (
         not isinstance(name, str)
@@ -251,11 +270,52 @@ async def issue_token(
             owner.state.id,
             None,
             scopes,
+            vault is not None,
         )
-        await work.tokens.create(StoredToken(metadata, secret.digest))
+        sealed = vault.seal(secret.id, secret.value) if vault is not None else None
+        await work.tokens.create(StoredToken(metadata, secret.digest, sealed))
         await work.tokens.audit(owner.state.id, secret.id, "token.issue", now, request_id)
         await work.commit()
     return IssuedToken(metadata, secret.value)
+
+
+async def reveal_token(
+    factory: Callable[[], TokenWork],
+    vault: TokenVault | None,
+    *,
+    actor: ActorReference,
+    target_id: UUID,
+    token_id: UUID,
+    request_id: str | None = None,
+) -> str:
+    """Return the original text of a still-valid token. Super administrators only; audited."""
+    async with factory() as work:
+        owner, target, session = await _locked(work.tokens, actor, target_id, "token.read")
+        _scope(owner, target, "token.read")
+        if owner.role != "super_admin" or owner.state.principal_type != "human":
+            raise IdentityForbidden
+        now = datetime.now(UTC)
+        if reauthentication_required() and (
+            session.reauthenticated_at is None
+            or not now - timedelta(minutes=5) <= session.reauthenticated_at <= now
+        ):
+            raise IdentityReauthenticationRequired
+        token = await work.tokens.token(token_id)
+        if (
+            vault is None
+            or token is None
+            or token.sealed is None
+            or token.metadata.user_id != target_id
+            or token.metadata.revoked_at is not None
+            or token.metadata.expires_at <= now
+        ):
+            raise IdentityNotFound
+        value = vault.unseal(token_id, token.sealed)
+        if value is None:
+            raise IdentityNotFound
+        await work.tokens.audit(owner.state.id, token_id, "token.reveal", now, request_id)
+        await work.commit()
+    return value
 
 
 async def revoke_token(

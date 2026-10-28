@@ -617,7 +617,7 @@ it.each(['hidden', 'permission', 'navigate'] as const)(
         }),
       );
     } else {
-      await user.click(screen.getByRole('link', { name: '前往验证当前密码' }));
+      await user.click(screen.getByRole('link', { name: '返回此设备任务' }));
     }
     await act(async () => {
       resolve(

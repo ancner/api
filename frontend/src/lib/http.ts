@@ -15,7 +15,8 @@ export class ApiError extends Error {
 const envelope = z.object({
   code: z.number().int(),
   message: z.string(),
-  data: z.unknown(),
+  // Method calls of a route answer with only code, message and (often) id: no data.
+  data: z.unknown().optional(),
 });
 const rejection = z.object({ error_code: z.string().regex(/^[A-Z_]{1,64}$/) });
 

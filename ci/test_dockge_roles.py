@@ -255,7 +255,7 @@ class RoleIntegration(unittest.IsolatedAsyncioTestCase):
                 **dict(kwargs, user="api_migrator", password=migration_password), database=name
             )
             self.assertEqual(
-                await app.fetchval("SELECT version_num FROM alembic_version"), "0006_device_tasks"
+                await app.fetchval("SELECT version_num FROM alembic_version"), "0012_route_states_lease"
             )
             flags = await database.fetch(
                 "SELECT rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls "

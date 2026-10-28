@@ -140,6 +140,23 @@ export function RecordFormDialog({
                   <option value="true">是</option>
                   <option value="false">否</option>
                 </select>
+              ) : c.kind === 'json' || c.kind === 'longtext' ? (
+                <textarea
+                  id={`f-${c.key}`}
+                  className={`textarea ${c.kind === 'json' ? 'min-h-32' : 'min-h-24 font-sans'}`}
+                  spellCheck={false}
+                  placeholder={
+                    c.kind === 'json'
+                      ? '{"key": "value"} 或 [1, 2, 3]'
+                      : undefined
+                  }
+                  value={String(values[c.key] ?? '')}
+                  disabled={pending}
+                  aria-invalid={Boolean(errors[c.key])}
+                  onChange={(e) =>
+                    setValues({ ...values, [c.key]: e.target.value })
+                  }
+                />
               ) : (
                 <input
                   id={`f-${c.key}`}

@@ -17,6 +17,7 @@ from api_platform.application.identity_tokens import (
     TokenUser,
     _actor,
 )
+from api_platform.application.reauthentication_policy import reauthentication_required
 from api_platform.application.transactions import UnitOfWork
 from api_platform.domain.identity import InvalidPassword, normalize_username
 
@@ -123,9 +124,13 @@ def _grant(owner: TokenUser, session: TokenSession, role: FixedRole) -> None:
     ):
         raise IdentityForbidden
     now = datetime.now(UTC)
-    if role.code in {"admin", "super_admin"} and (
-        session.reauthenticated_at is None
-        or not now - timedelta(minutes=5) <= session.reauthenticated_at <= now
+    if (
+        role.code in {"admin", "super_admin"}
+        and reauthentication_required()
+        and (
+            session.reauthenticated_at is None
+            or not now - timedelta(minutes=5) <= session.reauthenticated_at <= now
+        )
     ):
         raise IdentityReauthenticationRequired
 
@@ -237,6 +242,8 @@ async def create_user(
 
 
 def _recent(session: TokenSession) -> None:
+    if not reauthentication_required():
+        return
     now = datetime.now(UTC)
     if session.reauthenticated_at is None or not (
         now - timedelta(minutes=5) <= session.reauthenticated_at <= now

@@ -131,9 +131,6 @@ function DeviceView({
       <Link className="nav-item" to="/devices">
         返回设备管理
       </Link>
-      <Link className="nav-item" to="/account">
-        前往验证当前密码
-      </Link>
       {(message ?? operation.message) && (
         <p role="alert">{message ?? operation.message}</p>
       )}

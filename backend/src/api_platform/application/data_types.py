@@ -17,6 +17,7 @@ from api_platform.application.identity_tokens import (
     TokenSession,
     TokenUser,
 )
+from api_platform.application.reauthentication_policy import reauthentication_required
 from api_platform.application.transactions import UnitOfWork
 from api_platform.domain.data_rules import (
     DataPolicy,
@@ -31,11 +32,21 @@ class DataPolicyChanged(ValueError):
         super().__init__("Data policy changed")
 
 
+class DataTypeNotEmpty(ValueError):
+    """The model still holds records; deleting it needs the explicit delete_data confirmation."""
+
+    def __init__(self, records: int) -> None:
+        self.records = records
+        super().__init__("Data type still has records")
+
+
 @dataclass(frozen=True)
 class DataActor:
     user_id: UUID
     credential_id: UUID
     token: bool = False
+    # Anonymous caller admitted by a model's public access mode (no credential exists).
+    public: bool = False
     access_expires_at: datetime | None = None
     digest: bytes = field(default=b"", repr=False)
 
@@ -53,6 +64,11 @@ class DataType:
     updated_at: datetime
     frozen_at: datetime | None = None
     dedup_key_id: str | None = field(default=None, repr=False)
+    # The counter moves with every submit, so it must never make two snapshots differ.
+    seq_start: int = field(default=1, compare=False)
+    next_seq: int = field(default=1, compare=False)
+    # Owning route (ADR-047); a model never changes route, so it is excluded from snapshots.
+    route_id: UUID | None = field(default=None, compare=False)
 
 
 class DataIdentityRepository(Protocol):
@@ -66,6 +82,10 @@ class DataTypeRepository(DataIdentityRepository, Protocol):
     async def page(self, page: int, size: int) -> tuple[list[DataType], int]: ...
     async def create(self, value: DataType) -> bool: ...
     async def update(self, value: DataType, expected: int) -> bool: ...
+    async def route_id(self, code: str) -> UUID | None: ...
+    async def record_count(self, identifier: UUID) -> int: ...
+    async def next_sequence(self, identifier: UUID) -> int: ...
+    async def purge(self, identifier: UUID, now: datetime) -> None: ...
     async def audit(
         self, actor: DataActor, value: DataType, action: str, request_id: str
     ) -> None: ...
@@ -113,10 +133,14 @@ async def authorize(
         user is None
         or user.state.id != actor.user_id
         or user.state.status != "active"
-        or credential is None
+        or (credential is None and not actor.public)
     ):
         raise AuthenticationFailed()
-    if actor.token:
+    if actor.public:
+        if actor.token or user.state.principal_type != "machine":
+            raise AuthenticationFailed()
+        allowed = user.permissions & user.machine_permissions
+    elif actor.token:
         if not isinstance(credential, StoredToken) or (
             credential.metadata.id != actor.credential_id
             or credential.metadata.user_id != user.state.id
@@ -139,12 +163,21 @@ async def authorize(
         raise IdentityPasswordChangeRequired()
     action = action or ("data.type.manage" if manage else "data.type.read")
     manage = action in {"data.type.manage", "data.publish.manage"}
+    if action == "data.claim.payload.read" and "data.claim" in allowed:
+        allowed = allowed | {action}  # claiming always returns the content (ADR-046 A)
     if action not in allowed or (
         manage
         and (actor.token or user.role != "super_admin" or user.state.principal_type != "human")
     ):
         raise IdentityForbidden()
-    if manage or (action in {"data.payload.read", "data.claim.payload.read"} and not actor.token):
+    if reauthentication_required() and (
+        manage
+        or (
+            action in {"data.payload.read", "data.claim.payload.read"}
+            and not actor.token
+            and not actor.public
+        )
+    ):
         assert isinstance(credential, TokenSession)
         checked = credential.reauthenticated_at
         if checked is None or checked > now or now - checked >= timedelta(minutes=5):
@@ -176,13 +209,38 @@ class DataTypeService:
             await authorize(work.types, actor, manage=True)
 
     async def create(
-        self, actor: DataActor, code: str, name: str, policy: DataPolicy, request_id: str
+        self,
+        actor: DataActor,
+        code: str,
+        name: str,
+        policy: DataPolicy,
+        request_id: str,
+        seq_start: int = 1,
+        route: str = "open",
     ) -> DataType:
         validate_type_labels(code, name)
+        if type(seq_start) is not int or not 1 <= seq_start <= 2**53:
+            raise DataValidationError()
         now = datetime.now(UTC)
-        value = DataType(uuid4(), code, name, "draft", 1, policy, actor.user_id, now, now)
+        value = DataType(
+            uuid4(),
+            code,
+            name,
+            "draft",
+            1,
+            policy,
+            actor.user_id,
+            now,
+            now,
+            seq_start=seq_start,
+            next_seq=seq_start,
+        )
         async with self._factory() as work:
             await authorize(work.types, actor, manage=True)
+            route_id = await work.types.route_id(route)
+            if route_id is None:
+                raise DataValidationError()
+            value = replace(value, route_id=route_id)
             if not await work.types.create(value):
                 raise DataPolicyChanged()
             await work.types.audit(actor, value, "data.type.create", request_id)
@@ -208,6 +266,47 @@ class DataTypeService:
             await work.types.audit(actor, value, "data.type.update", request_id)
             await work.commit()
         return value
+
+    async def rename(
+        self, actor: DataActor, identifier: UUID, expected: int, name: str, request_id: str
+    ) -> DataType:
+        """Display name only: the frozen definition and every stored record stay untouched."""
+        async with self._factory() as work:
+            await authorize(work.types, actor, manage=True)
+            current = await work.types.get(identifier, exclusive=True)
+            if current is None:
+                raise IdentityNotFound()
+            await authorize(work.types, actor, manage=True)
+            if current.revision != expected:
+                raise DataPolicyChanged()
+            validate_type_labels(current.code, name)
+            value = replace(current, name=name, revision=expected + 1, updated_at=datetime.now(UTC))
+            if not await work.types.update(value, expected):
+                raise DataPolicyChanged()
+            await work.types.audit(actor, value, "data.type.rename", request_id)
+            await work.commit()
+        return value
+
+    async def delete(
+        self, actor: DataActor, identifier: UUID, delete_data: bool, request_id: str
+    ) -> int:
+        """Remove a model; with records present only when ``delete_data`` confirms losing them."""
+        async with self._factory() as work:
+            await authorize(work.types, actor, manage=True)
+            current = await work.types.get(identifier, exclusive=True)
+            if current is None:
+                raise IdentityNotFound()
+            await authorize(work.types, actor, manage=True)
+            records = await work.types.record_count(identifier)
+            if records and not delete_data:
+                raise DataTypeNotEmpty(records)
+            now = datetime.now(UTC)
+            await work.types.purge(identifier, now)
+            await work.types.audit(
+                actor, replace(current, updated_at=now), "data.type.delete", request_id
+            )
+            await work.commit()
+        return records
 
     async def status(
         self,

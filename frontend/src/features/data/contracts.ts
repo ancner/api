@@ -10,12 +10,37 @@ const scalar = z.union([
   z.boolean(),
   z.null(),
 ]);
+export const recordStatuses = [
+  'unused',
+  'used',
+  'disabled',
+  'succeeded',
+] as const;
+export type RecordStatus = (typeof recordStatuses)[number];
+export const accessModes = ['members', 'key', 'public'] as const;
+export const claimOrders = ['fifo', 'lifo', 'random'] as const;
+export const settingsSchema = z.object({
+  type_id: uuid,
+  allow_repeat_claim: z.boolean(),
+  default_order: z.enum(claimOrders),
+  // null = inherit the route's setting (ADR-047).
+  submit_access: z.enum(accessModes).nullable(),
+  claim_access: z.enum(accessModes).nullable(),
+  effective_submit_access: z.enum(accessModes),
+  effective_claim_access: z.enum(accessModes),
+  public_rate_limit: z.number().int().min(1).max(100000).nullable(),
+  updated_at: instant.nullable(),
+});
+export type TypeSettings = z.infer<typeof settingsSchema>;
 export const recordSchema = z.object({
   id: uuid,
+  // Per-model auto-increment number shown to users.
+  seq: z.number().int().positive(),
   type_id: uuid,
   owner_id: uuid,
   submission_id: z.uuidv4(),
   created_at: instant,
+  status: z.enum(recordStatuses).default('unused'),
   projection: z
     .record(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/), scalar)
     .refine((v) => Object.keys(v).length <= 8),
@@ -61,6 +86,9 @@ export const typeSchema = z
       .refine((v) => Array.from(v).length >= 1 && Array.from(v).length <= 100),
     status: z.enum(['draft', 'active', 'paused']),
     revision: z.number().int().positive(),
+    route_id: uuid.nullable(),
+    seq_start: z.number().int().positive(),
+    next_seq: z.number().int().positive(),
     definition: definitionSchema,
     created_at: instant,
     updated_at: instant,
@@ -85,6 +113,7 @@ export const recordFiltersSchema = z
     submission_id: z.uuidv4().optional(),
     created_from: instant.optional(),
     created_to: instant.optional(),
+    status: z.enum(recordStatuses).optional(),
   })
   .refine(
     (v) =>
@@ -175,6 +204,8 @@ export function dataError(error: unknown) {
     NETWORK_UNAVAILABLE: '连接中断，请核对操作结果或稍后重新查询。',
     INVALID_RESPONSE: '未能确认返回结果，请核对操作，不要直接重复写入。',
     RESOURCE_NOT_FOUND: '数据功能暂不可用，或目标记录不在可见范围内。',
+    DATA_TYPE_NOT_EMPTY: '该模型仍有数据，请确认后再删除。',
+    DATA_STATE_CONFLICT: '数据当前的状态不允许这个操作，请刷新后再试。',
   };
   return messages[error.code];
 }

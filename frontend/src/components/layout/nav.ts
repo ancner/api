@@ -34,12 +34,12 @@ export function buildNavigation(
   });
 
   const data: NavEntry[] = [];
-  if (allows(authority, 'data.type.read'))
+  if (allows(authority, 'data.type.read')) {
+    data.push({ to: '/data-routes', label: '接口路由', icon: 'publish' });
     data.push({ to: '/data-types', label: '数据模型', icon: 'model' });
+  }
   if (allows(authority, 'data.read') || allows(authority, 'data.submit'))
     data.push({ to: '/data', label: '数据列表', icon: 'data' });
-  if (permitsClaim(authority, 'data.publish.manage'))
-    data.push({ to: '/publications', label: '发布管理', icon: 'publish' });
   if (
     permitsClaim(authority, 'data.claim') ||
     permitsClaim(authority, 'data.claim.read') ||

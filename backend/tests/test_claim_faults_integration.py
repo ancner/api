@@ -29,7 +29,16 @@ from api_platform.infrastructure.data_claims import SqlClaimRepository
 from api_platform.infrastructure.data_publications import SqlPublicationRepository
 from api_platform.infrastructure.identity_schema import auth_sessions, security_audit_events
 
-pytestmark = pytest.mark.integration
+SUPERSEDED = (
+    "Superseded by ADR-042: claims now come from record status (no publish step, repeat "
+    "claims per model); see test_status_claims_integration.py."
+)
+
+
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skip(reason=SUPERSEDED),
+]
 
 
 @pytest.mark.parametrize("phase", ["before_commit", "after_commit"])

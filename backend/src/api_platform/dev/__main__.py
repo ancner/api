@@ -14,10 +14,13 @@ import base64
 import json
 import os
 import secrets
+from contextlib import closing
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+
+from api_platform.dev.schema import SCHEMA_VERSION
 
 DEV_DIR = Path(__file__).resolve().parents[3] / ".dev"
 ADMIN_USERNAME = "admin"
@@ -69,6 +72,7 @@ def configure_environment(*, database: Path) -> dict[str, object]:
         "API_AUTH_ALLOWED_ORIGINS": json.dumps(FRONTEND_ORIGINS),
         "API_AUTH_DEVELOPMENT_COOKIE_INSECURE": "true",
         "API_DATA_ENABLED": "true",
+        "API_REAUTH_REQUIRED": "false",
         "API_DATA_CLAIMS_ENABLED": "true",
         "API_DATA_ENCRYPTION_KEYS": json.dumps({"dev1": values["encryption_key"]}),
         "API_DATA_ACTIVE_ENCRYPTION_KEY_ID": "dev1",
@@ -114,6 +118,28 @@ async def prepare() -> None:
             print(f"[dev] 已创建管理员  用户名: {ADMIN_USERNAME}  密码: {ADMIN_PASSWORD}")
 
 
+def retire_outdated_database(database: Path) -> None:
+    """Local data is disposable: keep an old-format database aside and start fresh."""
+    import shutil
+    import sqlite3
+    import time
+
+    if not database.exists():
+        return
+    # closing(): sqlite3's own context manager only commits, and Windows keeps the file locked.
+    with closing(sqlite3.connect(database)) as connection:
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        tables = connection.execute("SELECT count(*) FROM sqlite_master").fetchone()[0]
+    if tables == 0 or version >= SCHEMA_VERSION:
+        return
+    backup = database.with_name(f"{database.name}.old-{time.strftime('%Y%m%d-%H%M%S')}")
+    for suffix in ("", "-wal", "-shm"):
+        source = Path(str(database) + suffix)
+        if source.exists():
+            shutil.move(str(source), str(backup) + suffix)
+    print(f"[dev] 本地数据库格式过旧，已备份为 {backup.name} 并重新创建（开发数据可丢弃）。")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--reset", action="store_true", help="delete the local database first")
@@ -126,6 +152,7 @@ def main() -> None:
     if args.reset:
         for suffix in ("", "-wal", "-shm"):
             Path(str(database) + suffix).unlink(missing_ok=True)
+    retire_outdated_database(database)
     configure_environment(database=database)
     asyncio.run(prepare())
 

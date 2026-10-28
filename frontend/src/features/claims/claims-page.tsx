@@ -15,6 +15,7 @@ import { Icon } from '@/components/layout/icons';
 import { Modal } from '@/components/ui/dialog';
 import { ApiError } from '@/lib/http';
 import { claimOnce } from './api';
+import { ResultButtons } from './result-buttons';
 import {
   claimError,
   claimPageSchema,
@@ -34,6 +35,7 @@ export function ClaimsPage() {
   const typeMap = typeIndex(types.data);
   const [typeId, setTypeId] = useState('');
   const [quantity, setQuantity] = useState(1);
+  const [order, setOrder] = useState<'' | 'fifo' | 'lifo' | 'random'>('');
   const [working, setWorking] = useState(false);
   const [taken, setTaken] = useState<Taken[]>([]);
   const [summary, setSummary] = useState<string>();
@@ -87,7 +89,12 @@ export function ClaimsPage() {
     let note: string | undefined;
     const results: Taken[] = [];
     for (let i = 0; i < quantity; i++) {
-      const result = await claimOnce(session, selected, canList);
+      const result = await claimOnce(
+        session,
+        selected,
+        canList,
+        order || undefined,
+      );
       if (result.status === 'error') {
         note = result.message;
         break;
@@ -118,7 +125,7 @@ export function ClaimsPage() {
     setWorking(false);
     setSummary(
       got > 0
-        ? `已领取 ${got} 条${note ? `；${note}` : '。'}这些数据永久归你所有。`
+        ? `已领取 ${got} 条${note ? `；${note}` : '。'}用完请标记“已成功”，或放回“未使用”。`
         : (note ?? '没有领取到数据。'),
     );
     void refresh();
@@ -151,7 +158,7 @@ export function ClaimsPage() {
       <div>
         <h1 className="page-title">领取中心</h1>
         <p className="page-desc">
-          从已发布的数据里领取，领到的数据永久归你，不会再分给别人，也不会被收回。
+          只会从“未使用”的数据里领取。领到后可以标记“已成功”，或放回“未使用”重新分配；若该模型开启了重复领取，数据会轮流发放。
         </p>
       </div>
 
@@ -195,6 +202,21 @@ export function ClaimsPage() {
                   }
                 />
               </label>
+              <label className="space-y-1.5 text-sm font-medium">
+                领取顺序
+                <select
+                  className="select mt-1.5 block min-w-48"
+                  aria-label="领取顺序"
+                  value={order}
+                  disabled={working}
+                  onChange={(e) => setOrder(e.target.value as typeof order)}
+                >
+                  <option value="">使用模型默认顺序</option>
+                  <option value="fifo">先进先出</option>
+                  <option value="lifo">后进先出</option>
+                  <option value="random">随机</option>
+                </select>
+              </label>
               <Button disabled={working} onClick={() => void claim()}>
                 <Icon name="claim" />
                 {working ? '正在领取…' : `领取 ${quantity} 条`}
@@ -217,6 +239,7 @@ export function ClaimsPage() {
               {taken.map((t, i) => (
                 <div key={t.claim.id} className="space-y-1">
                   <p className="text-xs text-muted-foreground">第 {i + 1} 条</p>
+                  <ResultButtons claimId={t.claim.id} />
                   {t.payload ? (
                     <PayloadView value={t.payload} label={`领取数据${i + 1}`} />
                   ) : (
@@ -397,6 +420,7 @@ function ClaimDrawer({
           <dt className="text-muted-foreground">领取编号</dt>
           <dd className="break-all font-mono text-xs">{claim.request_id}</dd>
         </dl>
+        {claim.outcome === 'allocated' && <ResultButtons claimId={claim.id} />}
         {canPayload && claim.outcome === 'allocated' && (
           <section>
             <h3 className="mb-2 text-sm font-semibold">数据内容</h3>

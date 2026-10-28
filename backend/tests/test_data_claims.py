@@ -20,6 +20,7 @@ from api_platform.application.data_claims import (
     ClaimTransactionAborted,
 )
 from api_platform.application.data_crypto import DataUnavailableError
+from api_platform.application.data_states import member_context
 from api_platform.application.identity_sessions import AuthenticationFailed
 from api_platform.application.identity_tokens import IdentityForbidden, IdentityNotFound
 from api_platform.domain.data_rules import DataValidationError
@@ -36,7 +37,8 @@ def case(*, token=False, role="user", grants=None):
         get=AsyncMock(return_value=None),
         page=AsyncMock(return_value=([], 0)),
         type_exists=AsyncMock(return_value=True),
-        candidate=AsyncMock(return_value=meta.id),
+        take=AsyncMock(return_value=meta.id),
+        access=AsyncMock(return_value=member_context(meta.type_id)),
         create=AsyncMock(),
         audit=AsyncMock(),
         source=original.encrypted,
@@ -86,14 +88,14 @@ def result(actor, meta, outcome="allocated", request_id=None):
 async def test_terminal_created_once_and_same_key_replay_never_allocates_again(candidate):
     service, actor, repo, work, _, meta, _ = case()
     if not candidate:
-        repo.candidate.return_value = None
+        repo.take.return_value = None
     key = uuid4()
     value, created = await service.allocate(actor, meta.type_id, key, "request")
     assert created and value.request_id == key and value.subject_id == actor.user_id
     assert value.outcome == ("allocated" if candidate else "no_candidate")
     repo.request.return_value = value
     assert await service.allocate(actor, meta.type_id, key, "request") == (value, False)
-    repo.candidate.assert_awaited_once()
+    repo.take.assert_awaited_once()
     repo.create.assert_awaited_once()
     repo.audit.assert_awaited_once()
     work.commit.assert_awaited_once()
@@ -112,7 +114,7 @@ async def test_named_request_race_rolls_back_then_only_recovers_current_subject(
         False,
     )
     assert state["entered"] == state["closed"] == 2
-    repo.candidate.assert_awaited_once()
+    repo.take.assert_awaited_once()
     repo.audit.assert_not_awaited()
     work.commit.assert_not_awaited()
     assert all(call.args[0] == actor.user_id for call in repo.request.await_args_list)
@@ -126,7 +128,7 @@ async def test_named_race_cannot_silently_pick_another_candidate(saved):
     repo.create.side_effect = ClaimRequestRace()
     with pytest.raises(DataUnavailableError if saved == "missing" else ClaimRequestConflict):
         await service.allocate(actor, meta.type_id, uuid4(), "request")
-    repo.candidate.assert_awaited_once()
+    repo.take.assert_awaited_once()
 
 
 @pytest.mark.parametrize("at", ["create", "commit"])

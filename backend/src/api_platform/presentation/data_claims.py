@@ -1,6 +1,6 @@
 """Bearer-only single claims, self history and independently authorized original payload."""
 
-from typing import Protocol, cast
+from typing import Literal, Protocol, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Request
@@ -9,6 +9,7 @@ from starlette.responses import JSONResponse
 
 from api_platform.application.data_claims import ClaimFilter, ClaimResult
 from api_platform.application.data_crypto import DataUnavailableError
+from api_platform.application.data_states import Order, StatusChange
 from api_platform.application.data_types import DataActor
 from api_platform.domain.data_rules import Json
 from api_platform.presentation.auth import EmptyBody, ProtocolFailure, bearer, body, success
@@ -21,8 +22,20 @@ class ClaimOperations(Protocol):
     async def actor(self, bearer: str) -> DataActor: ...
     async def preflight(self, actor: DataActor) -> None: ...
     async def allocate(
-        self, actor: DataActor, type_id: UUID, request_id: UUID, correlation_id: str
+        self,
+        actor: DataActor,
+        type_id: UUID,
+        request_id: UUID,
+        correlation_id: str,
+        order: Order | None = None,
     ) -> tuple[ClaimResult, bool]: ...
+    async def report(
+        self,
+        actor: DataActor,
+        claim_id: UUID,
+        result: Literal["succeeded", "released"],
+        correlation_id: str,
+    ) -> StatusChange: ...
     async def page(
         self, actor: DataActor, filters: ClaimFilter
     ) -> tuple[list[ClaimResult], int]: ...
@@ -35,6 +48,12 @@ class ClaimOperations(Protocol):
 class ClaimBody(EmptyBody):
     type_id: str = Field(min_length=36, max_length=36)
     request_id: str = Field(min_length=36, max_length=36)
+    # Overrides the model's default order for this claim only.
+    order: Order | None = None
+
+
+class ResultBody(EmptyBody):
+    result: Literal["succeeded", "released"]
 
 
 def operations(request: Request) -> ClaimOperations:
@@ -87,10 +106,33 @@ async def allocate(request: Request) -> JSONResponse:
     type_id, request_id = identifier(parsed.type_id), identifier(parsed.request_id)
     if type_id.version != 4 or request_id.version != 4:
         raise ProtocolFailure(422, "VALIDATION_FAILED")
-    result, created = await service.allocate(actor, type_id, request_id, request.state.request_id)
+    result, created = await service.allocate(
+        actor, type_id, request_id, request.state.request_id, parsed.order
+    )
     status = 201 if created else 200
     return JSONResponse(
         dict(code=status, message="success", data=summary(result)), status_code=status
+    )
+
+
+@router.post("/{claim_id}/result")
+async def report(claim_id: str, request: Request) -> JSONResponse:
+    service = operations(request)
+    actor = await service.actor(bearer(request))
+    if request.query_params:
+        raise ProtocolFailure(422, "VALIDATION_FAILED")
+    json_source(request)
+    parsed = cast(ResultBody, await body(request, ResultBody))
+    change = await service.report(
+        actor, identifier(claim_id), parsed.result, request.state.request_id
+    )
+    return success(
+        {
+            "record_id": str(change.record_id),
+            "type_id": str(change.type_id),
+            "previous": change.previous,
+            "status": change.current,
+        }
     )
 
 

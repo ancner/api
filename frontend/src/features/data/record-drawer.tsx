@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
 import { useApplication } from '@/app/context';
 import type { Profile } from '@/features/auth/profile';
 import { publicError } from '@/features/auth/feedback';
@@ -13,10 +12,16 @@ import {
   allows,
   dataError,
   payloadSchema,
+  recordStatuses,
+  type RecordStatus,
   type DataRecord,
   type DataType,
 } from './contracts';
-import { formatTime } from './hooks';
+import { formatTime, recordStatusClass } from './hooks';
+import { setRecordStatus } from './status';
+import { PayloadView } from './payload-view';
+import { RecordEditor } from './record-edit';
+import { stateLabel, useRoutes } from './routes';
 
 function display(value: unknown): string {
   if (value === null || value === undefined) return '—';
@@ -30,20 +35,26 @@ export function RecordDrawer({
   record,
   type,
   ownerName,
+  onChanged,
   onClose,
 }: {
   profile: Profile;
   record: DataRecord;
   type: DataType | undefined;
   ownerName: string;
+  onChanged: () => void;
   onClose: () => void;
 }) {
   const { session } = useApplication();
+  const routes = useRoutes(profile);
+  const route = routes.data?.find((r) => r.id === type?.route_id);
   const { withReauth, dialog } = useReauth();
   const [original, setOriginal] = useState<Record<string, unknown>>();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string>();
   const [copied, setCopied] = useState(false);
+  const [status, setStatus] = useState(record.status);
+  const [changing, setChanging] = useState(false);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -51,6 +62,20 @@ export function RecordDrawer({
       alive.current = false;
     };
   }, []);
+
+  async function change(target: RecordStatus) {
+    setChanging(true);
+    setMessage(undefined);
+    try {
+      await setRecordStatus(session, record.id, target);
+      if (alive.current) setStatus(target);
+      onChanged();
+    } catch (error) {
+      if (alive.current) setMessage(dataError(error) ?? publicError(error));
+    } finally {
+      if (alive.current) setChanging(false);
+    }
+  }
 
   async function reveal() {
     setPending(true);
@@ -86,16 +111,18 @@ export function RecordDrawer({
       >
         <div className="space-y-6">
           <dl className="grid grid-cols-[6rem_1fr] gap-x-4 gap-y-3 text-sm">
+            <dt className="text-muted-foreground">状态</dt>
+            <dd>
+              <span className={recordStatusClass[status]}>
+                {stateLabel(route, status)}
+              </span>
+            </dd>
             <dt className="text-muted-foreground">提交时间</dt>
             <dd>{formatTime(record.created_at)}</dd>
             <dt className="text-muted-foreground">提交者</dt>
             <dd>{ownerName}</dd>
-            <dt className="text-muted-foreground">记录编号</dt>
-            <dd className="break-all font-mono text-xs">{record.id}</dd>
-            <dt className="text-muted-foreground">提交编号</dt>
-            <dd className="break-all font-mono text-xs">
-              {record.submission_id}
-            </dd>
+            <dt className="text-muted-foreground">编号</dt>
+            <dd className="font-mono">{record.seq}</dd>
           </dl>
 
           <section>
@@ -142,19 +169,7 @@ export function RecordDrawer({
                 </>
               ) : (
                 <>
-                  <dl
-                    aria-label="数据原文"
-                    className="grid grid-cols-[8rem_1fr] gap-x-4 gap-y-2 rounded-lg border border-border p-4 text-sm"
-                  >
-                    {Object.entries(original).map(([k, v]) => (
-                      <div key={k} className="contents">
-                        <dt className="font-mono text-xs text-muted-foreground">
-                          {k}
-                        </dt>
-                        <dd className="break-all">{display(v)}</dd>
-                      </div>
-                    ))}
-                  </dl>
+                  <PayloadView value={original} />
                   <div className="mt-3 flex gap-2">
                     <Button
                       variant="outline"
@@ -182,15 +197,36 @@ export function RecordDrawer({
             </section>
           )}
 
+          {route?.editable && type && allows(profile, 'data.type.manage') && (
+            <RecordEditor
+              record={record}
+              type={type}
+              route={route}
+              onChanged={onChanged}
+              onClose={onClose}
+            />
+          )}
+
           {permitsClaim(profile, 'data.publish.manage') && (
-            <div className="border-t border-border pt-4">
-              <Link
-                className="text-sm text-primary hover:underline"
-                to={`/publications/${record.id}`}
-              >
-                管理此记录的发布状态 →
-              </Link>
-            </div>
+            <section className="space-y-2 border-t border-border pt-4">
+              <h3 className="text-sm font-semibold">状态管理</h3>
+              <div className="flex flex-wrap gap-2">
+                {recordStatuses.map((value) => (
+                  <Button
+                    key={value}
+                    size="sm"
+                    variant={status === value ? 'default' : 'outline'}
+                    disabled={changing || status === value}
+                    onClick={() => void change(value)}
+                  >
+                    {stateLabel(route, value)}
+                  </Button>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                “已禁用”的数据不会被领取；放回“未使用”后可再次领取。
+              </p>
+            </section>
           )}
         </div>
       </Modal>

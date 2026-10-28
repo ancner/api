@@ -21,6 +21,7 @@ from api_platform.application.identity_users import (
     UserMetadata,
     UserRepository,
 )
+from api_platform.application.reauthentication_policy import reauthentication_required
 from api_platform.application.transactions import UnitOfWork
 
 MAX_REVISION = 2147483647
@@ -91,9 +92,13 @@ async def authorize(
     if owner.role != "super_admin" or owner.state.principal_type != "human":
         raise IdentityForbidden()
     assert session is not None
-    if write and (
-        session.reauthenticated_at is None
-        or not now - timedelta(minutes=5) <= session.reauthenticated_at <= now
+    if (
+        write
+        and reauthentication_required()
+        and (
+            session.reauthenticated_at is None
+            or not now - timedelta(minutes=5) <= session.reauthenticated_at <= now
+        )
     ):
         raise IdentityReauthenticationRequired()
     if target is not None:

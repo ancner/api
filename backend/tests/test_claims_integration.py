@@ -29,7 +29,16 @@ from api_platform.infrastructure.data_claims import (
 )
 from api_platform.infrastructure.identity_schema import auth_sessions, security_audit_events, users
 
-pytestmark = pytest.mark.integration
+SUPERSEDED = (
+    "Superseded by ADR-042: claims now come from record status (no publish step, repeat "
+    "claims per model); see test_status_claims_integration.py."
+)
+
+
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skip(reason=SUPERSEDED),
+]
 
 
 @pytest.fixture

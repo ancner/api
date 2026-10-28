@@ -13,6 +13,7 @@ from test_data_types import identity
 
 from api_platform.application.data_crypto import DataUnavailableError
 from api_platform.application.data_records import DataConflict, RecordService
+from api_platform.application.data_states import member_context
 from api_platform.application.data_types import DataPolicyChanged, DataType, authorize
 from api_platform.application.identity_sessions import AuthenticationFailed
 from api_platform.application.identity_tokens import IdentityForbidden
@@ -42,7 +43,9 @@ def case(results=("inserted",), scope="owner"):
         identity=AsyncMock(return_value=(user, credential)),
         type=AsyncMock(return_value=value),
         insert=AsyncMock(side_effect=results),
+        next_sequence=AsyncMock(return_value=1),
         audit=AsyncMock(),
+        access=AsyncMock(return_value=member_context(value.id)),
     )
     entered = {"count": 0, "inside": False}
     work = SimpleNamespace(records=repo, commit=AsyncMock())

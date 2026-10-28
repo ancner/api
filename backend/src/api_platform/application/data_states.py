@@ -1,0 +1,224 @@
+"""ADR-042: record status, per-model claim rules and model-level access (no storage imports)."""
+
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from typing import Literal, Protocol
+from uuid import UUID
+
+from api_platform.application.data_types import DataActor, DataIdentityRepository, authorize
+from api_platform.application.identity_tokens import IdentityForbidden, IdentityNotFound
+from api_platform.application.transactions import UnitOfWork
+from api_platform.domain.data_rules import DataValidationError
+
+Status = Literal["unused", "used", "disabled", "succeeded"]
+Order = Literal["fifo", "lifo", "random"]
+Access = Literal["members", "key", "public"]
+STATUSES: tuple[Status, ...] = ("unused", "used", "disabled", "succeeded")
+ORDERS: tuple[Order, ...] = ("fifo", "lifo", "random")
+ACCESS: tuple[Access, ...] = ("members", "key", "public")
+# Scopes a model access key may carry (all are machine-allowed, none can manage anything).
+KEY_SCOPES = frozenset(
+    {
+        "data.submit",
+        "data.claim",
+        "data.claim.read",
+        "data.claim.payload.read",
+        "data.read",
+        "data.payload.read",
+    }
+)
+
+
+class StateConflict(ValueError):
+    """The record is not in a state this transition may start from."""
+
+
+@dataclass(frozen=True)
+class TypeSettings:
+    type_id: UUID
+    allow_repeat_claim: bool = False
+    default_order: Order = "fifo"
+    # None = inherit the route's setting (ADR-047).
+    submit_access: Access | None = None
+    claim_access: Access | None = None
+    public_rate_limit: int | None = None
+    public_user_id: UUID | None = None
+    updated_at: datetime | None = None
+    # Read-only copies of the owning route's access, never persisted with the model.
+    inherited_submit: Access = "members"
+    inherited_claim: Access = "members"
+    inherited_read: Access = "members"
+    inherited_edit: Access = "members"
+    inherited_rate_limit: int | None = None
+
+    @property
+    def effective_submit(self) -> Access:
+        return self.submit_access or self.inherited_submit
+
+    @property
+    def effective_claim(self) -> Access:
+        return self.claim_access or self.inherited_claim
+
+    @property
+    def effective_rate_limit(self) -> int | None:
+        return self.public_rate_limit or self.inherited_rate_limit
+
+    def validate(self) -> None:
+        if (
+            type(self.allow_repeat_claim) is not bool
+            or self.default_order not in ORDERS
+            or (self.submit_access is not None and self.submit_access not in ACCESS)
+            or (self.claim_access is not None and self.claim_access not in ACCESS)
+            or (
+                self.public_rate_limit is not None
+                and (
+                    type(self.public_rate_limit) is not int
+                    or not 1 <= self.public_rate_limit <= 100000
+                )
+            )
+        ):
+            raise DataValidationError()
+
+
+@dataclass(frozen=True)
+class AccessContext:
+    """How the calling principal relates to one model."""
+
+    settings: TypeSettings
+    bound_type_id: UUID | None = None  # set when the caller is a model access key
+    guest: bool = False  # principal exists only for access keys / public access
+
+
+def member_context(type_id: UUID) -> AccessContext:
+    return AccessContext(TypeSettings(type_id))
+
+
+def check_access(
+    context: AccessContext,
+    actor: DataActor,
+    type_id: UUID,
+    kind: Literal["submit", "claim", "read", "edit"],
+) -> None:
+    """Model-level gate on top of the global permission check.
+
+    Members (ordinary accounts and tokens) keep working in every mode. Key holders need a key
+    bound to this model and a mode that admits keys; anonymous callers need the public mode.
+    A guest principal that is not an exact match is always refused.
+    """
+    settings = context.settings
+    mode = (
+        settings.effective_submit
+        if kind == "submit"
+        else settings.effective_claim
+        if kind == "claim"
+        else settings.inherited_edit
+        if kind == "edit"
+        else settings.inherited_read
+    )
+    if actor.public:
+        if mode != "public" or not context.guest:
+            raise IdentityForbidden()
+        return
+    if context.bound_type_id is not None:
+        if context.bound_type_id != type_id or mode not in {"key", "public"}:
+            raise IdentityForbidden()
+        return
+    if context.guest:
+        raise IdentityForbidden()
+
+
+@dataclass(frozen=True)
+class StatusChange:
+    record_id: UUID
+    type_id: UUID
+    previous: Status
+    current: Status
+
+
+class StateRepository(DataIdentityRepository, Protocol):
+    async def type_exists(self, type_id: UUID) -> bool: ...
+    async def settings(self, type_id: UUID, *, lock: bool = False) -> TypeSettings: ...
+    async def save_settings(self, value: TypeSettings) -> None: ...
+    async def set_status(
+        self,
+        record_id: UUID,
+        target: Status,
+        allowed_from: frozenset[Status] | None,
+        actor_id: UUID,
+        now: datetime,
+        subject: UUID | None,
+    ) -> StatusChange | None: ...
+    async def audit(
+        self, actor: DataActor, action: str, target: UUID, details: dict[str, str], request_id: str
+    ) -> None: ...
+
+
+class StateWork(UnitOfWork, Protocol):
+    @property
+    def states(self) -> StateRepository: ...
+
+
+StateFactory = Callable[[], AbstractAsyncContextManager[StateWork]]
+
+
+class StateService:
+    def __init__(self, factory: StateFactory) -> None:
+        self._factory = factory
+
+    async def get_settings(self, actor: DataActor, type_id: UUID) -> TypeSettings:
+        async with self._factory() as work:
+            await authorize(work.states, actor, action="data.type.read")
+            if not await work.states.type_exists(type_id):
+                raise IdentityNotFound()
+            return await work.states.settings(type_id)
+
+    async def update_settings(
+        self, actor: DataActor, type_id: UUID, changes: dict[str, object], request_id: str
+    ) -> TypeSettings:
+        async with self._factory() as work:
+            await authorize(work.states, actor, action="data.type.manage")
+            if not await work.states.type_exists(type_id):
+                raise IdentityNotFound()
+            current = await work.states.settings(type_id, lock=True)
+            allowed = {
+                "allow_repeat_claim",
+                "default_order",
+                "submit_access",
+                "claim_access",
+                "public_rate_limit",
+            }
+            if not changes or not set(changes) <= allowed:
+                raise DataValidationError()
+            value = replace(current, **changes, updated_at=datetime.now(UTC))  # type: ignore[arg-type]
+            value.validate()
+            await work.states.save_settings(value)
+            await work.states.audit(actor, "data.settings.update", type_id, {}, request_id)
+            await authorize(work.states, actor, action="data.type.manage")
+            await work.commit()
+            return value
+
+    async def set_status(
+        self, actor: DataActor, record_id: UUID, target: Status, request_id: str
+    ) -> StatusChange:
+        """Administrator override: any state to any other state (managers only)."""
+        if target not in STATUSES:
+            raise DataValidationError()
+        async with self._factory() as work:
+            await authorize(work.states, actor, action="data.publish.manage")
+            change = await work.states.set_status(
+                record_id, target, None, actor.user_id, datetime.now(UTC), None
+            )
+            if change is None:
+                raise IdentityNotFound()
+            await work.states.audit(
+                actor,
+                "data.record.status",
+                record_id,
+                {"from": change.previous, "to": change.current},
+                request_id,
+            )
+            await authorize(work.states, actor, action="data.publish.manage")
+            await work.commit()
+            return change

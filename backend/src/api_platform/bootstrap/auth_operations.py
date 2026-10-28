@@ -51,6 +51,7 @@ from api_platform.application.identity_tokens import (
     issue_token,
     list_tokens,
     require_token_permission,
+    reveal_token,
     revoke_token,
 )
 from api_platform.application.identity_users import (
@@ -73,6 +74,7 @@ from api_platform.infrastructure.refresh_limiter import RedisRefreshLimiter
 from api_platform.infrastructure.session_security import CredentialSessionSecurity
 from api_platform.infrastructure.token_limiter import RedisTokenLimiter
 from api_platform.infrastructure.token_security import CredentialTokenSecurity
+from api_platform.infrastructure.token_vault import AeadTokenVault
 
 T = TypeVar("T")
 
@@ -127,6 +129,9 @@ class ComposedAuthOperations:
         self._login_limiter = RedisLoginLimiter(resources.redis)
         self._refresh_limiter = RedisRefreshLimiter(resources.redis)
         self._token_security = CredentialTokenSecurity()
+        self._token_vault = (
+            AeadTokenVault(resources.data.keys) if resources.data is not None else None
+        )
         self._token_limiter = RedisTokenLimiter(resources.redis)
 
     async def _machine(self, value: str) -> TokenIdentity:
@@ -411,6 +416,21 @@ class ComposedAuthOperations:
                 request_id=request_id,
                 presence_enabled=self._presence_enabled,
                 tasks_enabled=self._tasks_enabled,
+                vault=self._token_vault,
+            )
+        )
+
+    async def reveal(
+        self, actor: ActorReference, target: UUID, token: UUID, request_id: str
+    ) -> str:
+        return await _available(
+            reveal_token(
+                self._resources.token_work,
+                self._token_vault,
+                actor=actor,
+                target_id=target,
+                token_id=token,
+                request_id=request_id,
             )
         )
 

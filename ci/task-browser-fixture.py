@@ -118,7 +118,7 @@ async def verify(original):
             check(all(current[n] == original[n] for n in original if n not in growing), "T04")
             check(
                 await conn.scalar(sa.text("SELECT version_num FROM alembic_version"))
-                == "0006_device_tasks",
+                == "0012_route_states_lease",
                 "T04",
             )
             check(len(current["devices"]) == len(original["devices"]) + 2, "T05")

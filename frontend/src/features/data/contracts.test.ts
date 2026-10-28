@@ -55,6 +55,7 @@ describe('data scope and secret-free contracts', () => {
       type_id: peer,
       owner_id: id,
       submission_id: peer,
+      seq: 1,
       created_at: '2026-10-14T00:00:00Z',
       projection: { region: 'west' },
       payload: 'synthetic-secret',
@@ -64,10 +65,12 @@ describe('data scope and secret-free contracts', () => {
     });
     expect(Object.keys(value)).toEqual([
       'id',
+      'seq',
       'type_id',
       'owner_id',
       'submission_id',
       'created_at',
+      'status',
       'projection',
     ]);
     expect(JSON.stringify(value)).not.toContain('synthetic-secret');

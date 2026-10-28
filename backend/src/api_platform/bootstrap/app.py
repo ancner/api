@@ -11,9 +11,9 @@ from api_platform.bootstrap.auth_operations import ComposedAuthOperations
 from api_platform.bootstrap.auth_resources import open_app_resources
 from api_platform.bootstrap.data_claim_operations import ComposedClaimOperations
 from api_platform.bootstrap.data_operations import ComposedDataTypeOperations
-from api_platform.bootstrap.data_publication_operations import ComposedPublicationOperations
 from api_platform.bootstrap.data_record_operations import ComposedRecordOperations
 from api_platform.bootstrap.data_settings import DataSettings
+from api_platform.bootstrap.data_state_operations import ComposedStateOperations
 from api_platform.bootstrap.data_statistic_operations import ComposedStatisticOperations
 from api_platform.bootstrap.device_operations import ComposedDeviceOperations
 from api_platform.bootstrap.device_presence_operations import ComposedPresenceOperations
@@ -23,8 +23,12 @@ from api_platform.bootstrap.task_operations import ComposedTaskOperations
 from api_platform.infrastructure.data_json import decode_payload
 from api_platform.presentation.auth import router as auth_router
 from api_platform.presentation.data_claims import router as data_claims_router
-from api_platform.presentation.data_publications import router as data_publications_router
+from api_platform.presentation.data_open import router as data_open_router
 from api_platform.presentation.data_records import router as data_records_router
+from api_platform.presentation.data_routes import router as data_routes_router
+from api_platform.presentation.data_states import public_router as data_public_router
+from api_platform.presentation.data_states import records_router as data_status_router
+from api_platform.presentation.data_states import types_router as data_settings_router
 from api_platform.presentation.data_statistics import claims_router as claim_statistics_router
 from api_platform.presentation.data_statistics import records_router as record_statistics_router
 from api_platform.presentation.data_types import router as data_types_router
@@ -101,13 +105,13 @@ def create_app(
                 if data_config.enabled and app.state.data_types is not None
                 else None
             )
-            app.state.data_publications = (
-                ComposedPublicationOperations(resources, app.state.data_types)
-                if data_config.claims_enabled and app.state.data_types is not None
+            app.state.data_states = (
+                ComposedStateOperations(
+                    resources, app.state.data_types, claims_enabled=data_config.claims_enabled
+                )
+                if data_config.enabled and app.state.data_types is not None
                 else None
             )
-            if data_config.claims_enabled and app.state.data_publications is None:
-                raise DataUnavailableError()
             app.state.data_claims = (
                 ComposedClaimOperations(resources, app.state.data_types)
                 if data_config.claims_enabled
@@ -126,7 +130,7 @@ def create_app(
                 del app.state.data_records
                 del app.state.data_decoder
                 del app.state.data_statistics
-                del app.state.data_publications
+                del app.state.data_states
                 del app.state.data_claims
                 logger.info("application_stopped", extra={"event": "application_stopped"})
 
@@ -147,8 +151,12 @@ def create_app(
         app.include_router(data_types_router)
         app.include_router(data_records_router)
         app.include_router(record_statistics_router)
+        app.include_router(data_settings_router)
+        app.include_router(data_status_router)
+        app.include_router(data_public_router)
+        app.include_router(data_routes_router)
         if data_config.claims_enabled:
-            app.include_router(data_publications_router)
             app.include_router(data_claims_router)
             app.include_router(claim_statistics_router)
+        app.include_router(data_open_router)  # catch-all `/{route}/{method}`: always last
     return app

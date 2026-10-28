@@ -64,6 +64,7 @@ def metadata(token: TokenMetadata) -> dict[str, object]:
         "created_by": str(token.created_by),
         "revoked_at": token.revoked_at.isoformat() if token.revoked_at else None,
         "scopes": sorted(token.scopes),
+        "revealable": token.revealable,
     }
 
 
@@ -229,6 +230,21 @@ async def issue(request: Request, user_id: str) -> JSONResponse:
             "data": {**metadata(issued.metadata), "token": issued.token},
         },
         status_code=201,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/users/{user_id}/tokens/{token_id}/secret")
+async def reveal(request: Request, user_id: str, token_id: str) -> JSONResponse:
+    service = cast(IdentityOperations, operations(request))
+    actor = await service.actor(bearer(request))
+    if request.query_params:
+        raise ProtocolFailure(422, "VALIDATION_FAILED")
+    value = await service.reveal(
+        actor, identifier(user_id), identifier(token_id), request.state.request_id
+    )
+    return JSONResponse(
+        {"code": 200, "message": "success", "data": {"token": value}},
         headers={"Cache-Control": "no-store"},
     )
 

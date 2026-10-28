@@ -12,6 +12,7 @@ import { ApiError } from '@/lib/http';
 import { userSchema, visibleTarget, type UserMetadata } from './contracts';
 import { tokenPageSchema } from './token-contracts';
 import { IssueToken } from './issue-token';
+import { RevealToken } from './reveal-token';
 import { MetadataPagination } from './metadata-pagination';
 
 export function TokensPage() {
@@ -94,7 +95,6 @@ function TokenList({
     profile.actions.includes('profile.read') &&
     (!target || target.status === 'active');
   const canRevoke = visibleTarget(profile, owner, 'token.revoke');
-  const delegated = owner.id !== profile.id;
   const base = `/users/${owner.id}/tokens`;
   const [page, setPage] = useState(1);
   const [issuing, setIssuing] = useState(false);
@@ -211,15 +211,6 @@ function TokenList({
           </p>
         )}
       </div>
-      {delegated && (
-        <p className="notice">
-          代管机器账号的签发和撤销需先在
-          <Link to="/account" className="underline">
-            个人资料
-          </Link>
-          验证当前密码；服务端检查5分钟期限。本页不保存复核授权标记。
-        </p>
-      )}
       {target?.device_managed && permitsDevice(profile) && (
         <Link className="nav-item" to={`/devices/${target.id}`}>
           返回设备资料
@@ -363,6 +354,11 @@ function TokenList({
                         <p className="break-all font-mono text-xs text-muted-foreground">
                           {item.id}
                         </p>
+                        {profile.role === 'super_admin' &&
+                          item.revealable &&
+                          !item.revoked_at && (
+                            <RevealToken ownerId={owner.id} item={item} />
+                          )}
                         <p className="break-all text-xs text-muted-foreground">
                           权限：{item.scopes.join('、')}
                           <br />
@@ -375,8 +371,9 @@ function TokenList({
                   </ul>
                 )}
                 <p className="mt-4 text-xs text-muted-foreground">
-                  列表仅包含元数据，不能读取 Token
-                  原文。“未撤销”不保证仍在有效期内，实际访问由服务端判断。
+                  列表本身只含元数据；超级管理员可对新签发且未过期、未撤销的
+                  Token
+                  点“查看原文”（每次查看都会记入审计）。“未撤销”不保证仍在有效期内，实际访问由服务端判断。
                 </p>
                 <MetadataPagination
                   label="Token分页"

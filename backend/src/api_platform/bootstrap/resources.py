@@ -1,5 +1,6 @@
 """Compose infrastructure; construct lazily and release on lifespan exit."""
 
+import json
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
@@ -69,7 +70,12 @@ def _create_engine(settings: Settings) -> AsyncEngine:
         from api_platform.dev.sqlite_compat import install_connection_hooks
 
         engine = create_async_engine(
-            url, echo=False, hide_parameters=True, connect_args={"timeout": 15}
+            url,
+            echo=False,
+            hide_parameters=True,
+            connect_args={"timeout": 15},
+            # Keep non-ASCII text readable in stored JSON so keyword search can match it.
+            json_serializer=lambda value: json.dumps(value, ensure_ascii=False),
         )
         install_connection_hooks(engine.sync_engine)
         return engine

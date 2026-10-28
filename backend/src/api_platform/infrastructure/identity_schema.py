@@ -162,6 +162,14 @@ api_tokens = sa.Table(
         nullable=False,
     ),
     sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
+    sa.Column("secret_key_id", sa.String(64), nullable=True),
+    sa.Column("secret_nonce", sa.LargeBinary, nullable=True),
+    sa.Column("secret_ciphertext", sa.LargeBinary, nullable=True),
+    sa.CheckConstraint(
+        "(secret_key_id IS NULL) = (secret_nonce IS NULL) "
+        "AND (secret_nonce IS NULL) = (secret_ciphertext IS NULL)",
+        name="vault",
+    ),
     sa.CheckConstraint("octet_length(secret_digest) = 32", name="digest"),
     sa.CheckConstraint("length(name) BETWEEN 1 AND 100", name="name"),
     sa.CheckConstraint(

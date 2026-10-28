@@ -139,9 +139,6 @@ export function CreateTask({
       <p>
         创建后设备、输入和期限不能修改。平台只交付控制协议，不执行脚本；请先确认设备程序支持该类型和版本。
       </p>
-      <Link className="nav-item" to="/account">
-        前往验证当前密码
-      </Link>
       {(message ?? operation.message) && (
         <p role="alert">{message ?? operation.message}</p>
       )}

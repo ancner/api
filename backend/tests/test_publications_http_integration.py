@@ -21,7 +21,16 @@ from api_platform.infrastructure.data_json import JcsCanonicalizer
 from api_platform.presentation.data_publications import router as publication_router
 from api_platform.presentation.data_records import router as record_router
 
-pytestmark = pytest.mark.integration
+SUPERSEDED = (
+    "Superseded by ADR-042: claims now come from record status (no publish step, repeat "
+    "claims per model); see test_status_claims_integration.py."
+)
+
+
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skip(reason=SUPERSEDED),
+]
 
 
 async def test_real_jwt_publication_reauthentication_and_recovery(real_http):

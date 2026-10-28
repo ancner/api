@@ -1,5 +1,6 @@
 """SQL-filtered visibility and one-statement metadata pagination snapshots."""
 
+import json
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -14,8 +15,23 @@ from api_platform.infrastructure.data_schema import data_records, data_types
 from api_platform.infrastructure.data_types import SqlDataTypeRepository
 from api_platform.infrastructure.database import SqlAlchemyUnitOfWork
 from api_platform.infrastructure.identity_schema import security_audit_events
+from api_platform.infrastructure.status_schema import data_record_states
 
-METADATA_COLUMNS = ("id", "type_id", "owner_id", "submission_id", "created_at", "projection")
+METADATA_COLUMNS = (
+    "id",
+    "type_id",
+    "owner_id",
+    "submission_id",
+    "seq",
+    "version",
+    "updated_at",
+    "created_at",
+    "projection",
+)
+
+
+def _like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 class SqlQueryRepository:
@@ -29,7 +45,38 @@ class SqlQueryRepository:
 
     @staticmethod
     def _metadata(row: sa.RowMapping) -> RecordMetadata:
-        return RecordMetadata(*(row[key] for key in METADATA_COLUMNS))
+        status = row["status"] if "status" in row else "unused"
+        return RecordMetadata(
+            row["id"],
+            row["type_id"],
+            row["owner_id"],
+            row["submission_id"],
+            row["created_at"],
+            row["projection"],
+            status=status or "unused",
+            seq=row["seq"],
+            version=row["version"],
+            updated_at=row["updated_at"],
+        )
+
+    @staticmethod
+    def _source() -> sa.Join:
+        state = data_record_states
+        return data_records.outerjoin(state, state.c.record_id == data_records.c.id)
+
+    @staticmethod
+    def _columns() -> list[sa.ColumnElement[object]]:
+        return [
+            *(data_records.c[key] for key in METADATA_COLUMNS),
+            sa.func.coalesce(data_record_states.c.status, "unused").label("status"),
+        ]
+
+    @staticmethod
+    def _order(filters: RecordFilter) -> list[sa.ColumnElement[object]]:
+        # A cursor needs the order it pages by; everything else keeps the creation order.
+        if filters.after is not None:
+            return [data_records.c.seq, data_records.c.id]
+        return [data_records.c.created_at, data_records.c.id]
 
     async def page(self, filters: RecordFilter) -> tuple[list[RecordMetadata], int]:
         conditions = []
@@ -41,17 +88,39 @@ class SqlQueryRepository:
             conditions.append(data_records.c.created_at >= filters.created_from)
         if filters.created_to is not None:
             conditions.append(data_records.c.created_at < filters.created_to)
+        if filters.status is not None:
+            conditions.append(
+                sa.func.coalesce(data_record_states.c.status, "unused") == filters.status
+            )
+        if filters.search is not None:
+            text = sa.cast(data_records.c.projection, sa.Text)
+            # Rows written before readable-unicode storage keep escapes: match both forms.
+            forms = sorted({filters.search, json.dumps(filters.search)[1:-1]})
+            conditions.append(
+                sa.or_(*(text.ilike(f"%{_like(form)}%", escape="\\") for form in forms))
+            )
+        if filters.after is not None:
+            conditions.append(data_records.c.seq > filters.after)
+        for key, value in filters.where:
+            element = data_records.c.projection[key]
+            if isinstance(value, bool):
+                conditions.append(element.as_boolean() == value)
+            elif isinstance(value, int | float):
+                conditions.append(element.as_float() == float(value))
+            else:
+                conditions.append(element.as_string() == value)
         selected = (
-            sa.select(*(data_records.c[key] for key in METADATA_COLUMNS))
+            sa.select(*self._columns())
+            .select_from(self._source())
             .where(*conditions)
-            .order_by(data_records.c.created_at, data_records.c.id)
+            .order_by(*self._order(filters))
             .offset((filters.page - 1) * filters.page_size)
             .limit(filters.page_size)
             .subquery()
         )
         total = (
             sa.select(sa.func.count().label("total"))
-            .select_from(data_records)
+            .select_from(self._source())
             .where(*conditions)
             .subquery()
         )
@@ -69,8 +138,10 @@ class SqlQueryRepository:
         return [self._metadata(row) for row in rows if row["id"] is not None], int(rows[0]["total"])
 
     async def get(self, identifier: UUID, owner: UUID | None) -> RecordMetadata | None:
-        query = sa.select(*(data_records.c[key] for key in METADATA_COLUMNS)).where(
-            data_records.c.id == identifier
+        query = (
+            sa.select(*self._columns())
+            .select_from(self._source())
+            .where(data_records.c.id == identifier)
         )
         if owner is not None:
             query = query.where(data_records.c.owner_id == owner)
