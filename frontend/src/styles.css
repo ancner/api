@@ -172,16 +172,20 @@ body {
   }
 
   .dialog-scrim {
-    @apply fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-black/40 p-4 sm:items-center;
+    @apply fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-3 sm:p-4;
   }
   .dialog {
-    @apply w-full max-w-2xl rounded-xl border border-border bg-background p-6 shadow-2xl;
+    @apply flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl;
   }
   .drawer-scrim {
     @apply fixed inset-0 z-40 flex justify-end bg-black/40;
   }
   .drawer {
-    @apply h-full w-full max-w-xl overflow-y-auto bg-background p-6 shadow-2xl;
+    @apply flex h-full w-full max-w-xl flex-col overflow-hidden bg-background shadow-2xl;
+  }
+  /* Action row that stays visible at the bottom of a long, scrolling dialog. */
+  .modal-actions {
+    @apply sticky bottom-0 -mb-6 border-t border-border bg-background pb-6 pt-4;
   }
   .stat-card {
     @apply rounded-xl border border-border bg-background p-5;

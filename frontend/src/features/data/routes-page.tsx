@@ -9,14 +9,12 @@ import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/layout/icons';
 import { Modal } from '@/components/ui/dialog';
 import { ApiError } from '@/lib/http';
-import { accessModes, allows, dataError } from './contracts';
-import { accessLabels, formatTime } from './hooks';
+import { allows, dataError } from './contracts';
+import { formatTime } from './hooks';
 import {
-  accessGroups,
   baseStateNames,
   baseStates,
   defaultStates,
-  groupLabels,
   methodReason,
   routeSchema,
   useRouteCatalog,
@@ -303,7 +301,7 @@ function RouteEditor({
         claimable: draft.claimable,
         editable: draft.editable,
         methods: draft.methods,
-        access: draft.access,
+        access: members, // who may call is set per model, not on the route
         public_rate_limit: limit,
         states: draft.states,
         lease_seconds: draft.claimable ? leaseNumber : null,
@@ -590,58 +588,11 @@ function RouteEditor({
             </div>
           </section>
 
-          <section className="space-y-2">
-            <h3 className="text-sm font-semibold">谁可以调用</h3>
-            <p className="text-xs text-muted-foreground">
-              仅成员：登录账号或 API
-              Token。访问密钥：成员，加上持模型专属密钥的游客。公开：任何人，无需认证。单个模型可以覆盖“写入”和“领取与改状态”。“修改”里：成员只能改自己提交的数据，管理员和路由放开的游客可改任意一条；删除、批量删除、清空永远只有管理员能调用，不受这里的设置影响。
-            </p>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {accessGroups.map((group) => (
-                <label
-                  key={group}
-                  className="block space-y-1.5 text-sm font-medium"
-                >
-                  {groupLabels[group]}
-                  <select
-                    className="select mt-1.5 block w-full"
-                    aria-label={`${groupLabels[group]}权限`}
-                    value={draft.access[group]}
-                    disabled={pending}
-                    onChange={(e) =>
-                      change({
-                        access: {
-                          ...draft.access,
-                          [group]: e.target
-                            .value as DataRoute['access']['submit'],
-                        },
-                      })
-                    }
-                  >
-                    {accessModes.map((mode) => (
-                      <option key={mode} value={mode}>
-                        {accessLabels[mode]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ))}
-            </div>
-            <label className="block space-y-1.5 text-sm font-medium">
-              公开访问限流（每个来源地址每分钟最多请求数，留空为不限制）
-              <input
-                className="select mt-1.5 block w-48"
-                inputMode="numeric"
-                placeholder="不限制"
-                value={draft.rateLimit}
-                disabled={pending}
-                aria-invalid={limitBad}
-                onChange={(e) => change({ rateLimit: e.target.value })}
-              />
-            </label>
-          </section>
+          <p className="notice text-sm">
+            谁可以调用每个接口，请在“数据模型”里按模型和接口分别设置（默认仅成员）。
+          </p>
 
-          <div className="flex flex-wrap justify-between gap-2 border-t border-border pt-4">
+          <div className="modal-actions flex flex-wrap justify-between gap-2">
             <div>
               {!creating && initial.code !== 'open' && models === 0 && (
                 <Button

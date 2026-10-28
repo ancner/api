@@ -239,14 +239,18 @@ class PublicService:
         )
 
     async def principal(
-        self, code: str, kind: Literal["submit", "claim", "read", "edit"], address: str
+        self,
+        code: str,
+        kind: Literal["submit", "claim", "read", "edit"],
+        address: str,
+        mode: str | None = None,
     ) -> tuple[UUID, DataActor]:
         async with self._factory() as work:
             type_id = await work.public.type_by_code(code)
             if type_id is None:
                 raise IdentityNotFound()
             settings = await work.public.settings(type_id)
-        mode = (
+        mode = mode or (
             settings.effective_submit
             if kind == "submit"
             else settings.effective_claim
@@ -264,7 +268,7 @@ class PublicService:
         async with self._factory() as work:
             user_id = await work.public.ensure_public_user(type_id, code)
             await work.commit()
-        return type_id, DataActor(user_id, user_id, public=True)
+        return type_id, DataActor(user_id, user_id, public=True, forced_mode=mode)
 
     async def submit(
         self,

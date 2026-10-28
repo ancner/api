@@ -6,6 +6,7 @@ import type { Profile } from '@/features/auth/profile';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/layout/icons';
 import { settingsSchema, type DataType } from './contracts';
+import { stripComments } from './copy-code';
 import { accessLabels } from './hooks';
 import { openExamples, type ApiAuth, type ApiExamples } from './model';
 import { useRouteCatalog, useRoutes } from './routes';
@@ -83,14 +84,8 @@ export function ApiExample({
       </p>
     );
   const info = catalog.data.methods.find((m) => m.name === method);
-  const modes = {
-    submit: settings.data.effective_submit_access,
-    claim: settings.data.effective_claim_access,
-    read: route.access.read,
-    edit: route.access.edit,
-    manage: 'members' as const,
-  };
-  const mode = modes[info?.group ?? 'manage'];
+  // Managers-only methods are not in the map and need a signed-in administrator.
+  const mode = settings.data.effective_access[method] ?? 'members';
   const auth: ApiAuth =
     mode === 'public' ? 'none' : mode === 'key' ? 'key' : 'member';
   const origin = window.location.origin;
@@ -123,12 +118,8 @@ export function ApiExample({
       <p className="text-xs text-muted-foreground" role="status">
         所属路由 <strong>{route.name}</strong>（
         <code>/api/v1/{route.code}</code>
-        ）。当前权限：写入 <strong>
-          {accessLabels[modes.submit]}
-        </strong>，领取 <strong>{accessLabels[modes.claim]}</strong>，读取{' '}
-        <strong>{accessLabels[modes.read]}</strong>，修改{' '}
-        <strong>{accessLabels[modes.edit]}</strong>
-        。修改权限并保存后，下面的示例会自动更新。
+        ）。这个接口当前的权限：<strong>{accessLabels[mode]}</strong>
+        。在上方“谁可以调用”里修改并保存后，示例会自动更新。
       </p>
       <div
         role="tablist"
@@ -195,10 +186,12 @@ export function ApiExample({
           variant="outline"
           size="sm"
           onClick={() => {
-            void navigator.clipboard?.writeText(code).then(() => {
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            });
+            void navigator.clipboard
+              ?.writeText(stripComments(code, language))
+              .then(() => {
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              });
           }}
         >
           <Icon name="copy" />

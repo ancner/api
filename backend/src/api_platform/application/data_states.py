@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Literal, Protocol
 from uuid import UUID
@@ -10,6 +10,7 @@ from uuid import UUID
 from api_platform.application.data_types import DataActor, DataIdentityRepository, authorize
 from api_platform.application.identity_tokens import IdentityForbidden, IdentityNotFound
 from api_platform.application.transactions import UnitOfWork
+from api_platform.domain.data_routes import group_of, settable_methods
 from api_platform.domain.data_rules import DataValidationError
 
 Status = Literal["unused", "used", "disabled", "succeeded"]
@@ -51,6 +52,9 @@ class TypeSettings:
     inherited_claim: Access = "members"
     inherited_read: Access = "members"
     inherited_edit: Access = "members"
+    # Per-method choices of this model, and the methods of its route (read-only copy).
+    method_access: dict[str, Access] = field(default_factory=dict)
+    route_methods: tuple[str, ...] = ()
     inherited_rate_limit: int | None = None
 
     @property
@@ -71,6 +75,11 @@ class TypeSettings:
             or self.default_order not in ORDERS
             or (self.submit_access is not None and self.submit_access not in ACCESS)
             or (self.claim_access is not None and self.claim_access not in ACCESS)
+            or not isinstance(self.method_access, dict)
+            or any(
+                name not in settable_methods() or mode not in ACCESS
+                for name, mode in self.method_access.items()
+            )
             or (
                 self.public_rate_limit is not None
                 and (
@@ -80,6 +89,22 @@ class TypeSettings:
             )
         ):
             raise DataValidationError()
+
+
+def effective_access(settings: TypeSettings, method: str) -> Access:
+    """Who may call one method: the model's own choice, else its older group setting, else
+    the route's default for that kind of method."""
+    chosen = settings.method_access.get(method)
+    if chosen is not None:
+        return chosen
+    group = group_of(method)
+    if group == "submit":
+        return settings.effective_submit
+    if group == "claim":
+        return settings.effective_claim
+    if group == "edit":
+        return settings.inherited_edit
+    return settings.inherited_read
 
 
 @dataclass(frozen=True)
@@ -117,6 +142,8 @@ def check_access(
         if kind == "edit"
         else settings.inherited_read
     )
+    if actor.forced_mode is not None:
+        mode = actor.forced_mode  # type: ignore[assignment]
     if actor.public:
         if mode != "public" or not context.guest:
             raise IdentityForbidden()
@@ -188,6 +215,7 @@ class StateService:
                 "submit_access",
                 "claim_access",
                 "public_rate_limit",
+                "method_access",
             }
             if not changes or not set(changes) <= allowed:
                 raise DataValidationError()

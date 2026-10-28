@@ -4,7 +4,7 @@ Records stay immutable; their changing lifecycle lives in ``data_record_states``
 """
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from api_platform.infrastructure.identity_schema import metadata
 
@@ -66,6 +66,8 @@ data_type_settings = sa.Table(
     sa.Column("claim_access", sa.String(8), nullable=True),
     # Requests per minute per client address for public access; NULL means unlimited.
     sa.Column("public_rate_limit", sa.Integer, nullable=True),
+    # Who may call each method of this model: {method: members|key|public} (ADR-047).
+    sa.Column("method_access", JSONB, nullable=True),
     # Shared owner/claimant principal for anonymous (public) access; created on first use.
     sa.Column(
         "public_user_id",
@@ -86,6 +88,9 @@ data_type_settings = sa.Table(
     sa.CheckConstraint(
         "public_rate_limit IS NULL OR public_rate_limit BETWEEN 1 AND 100000",
         name="public_rate_limit",
+    ),
+    sa.CheckConstraint(
+        "method_access IS NULL OR jsonb_typeof(method_access) = 'object'", name="method_access"
     ),
 )
 

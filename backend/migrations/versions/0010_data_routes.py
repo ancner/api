@@ -97,9 +97,7 @@ def upgrade() -> None:
     )
 
     op.add_column("data_types", sa.Column("route_id", PGUUID(as_uuid=True), nullable=True))
-    op.execute(
-        sa.text("UPDATE data_types SET route_id = :route").bindparams(route=OPEN_ROUTE_ID)
-    )
+    op.execute(sa.text("UPDATE data_types SET route_id = :route").bindparams(route=OPEN_ROUTE_ID))
     op.alter_column("data_types", "route_id", nullable=False)
     op.create_foreign_key(
         op.f("fk_data_types_route_id_data_routes"),
@@ -112,9 +110,7 @@ def upgrade() -> None:
 
     for column in ("submit_access", "claim_access"):
         op.drop_constraint(op.f(f"ck_data_type_settings_{column}"), "data_type_settings")
-        op.alter_column(
-            "data_type_settings", column, nullable=True, server_default=None
-        )
+        op.alter_column("data_type_settings", column, nullable=True, server_default=None)
         op.create_check_constraint(
             op.f(f"ck_data_type_settings_{column}"),
             "data_type_settings",
@@ -129,9 +125,7 @@ def downgrade() -> None:
         op.execute(
             sa.text(f"UPDATE data_type_settings SET {column} = 'members' WHERE {column} IS NULL")
         )
-        op.alter_column(
-            "data_type_settings", column, nullable=False, server_default="members"
-        )
+        op.alter_column("data_type_settings", column, nullable=False, server_default="members")
         op.create_check_constraint(
             op.f(f"ck_data_type_settings_{column}"),
             "data_type_settings",

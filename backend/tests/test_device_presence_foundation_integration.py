@@ -51,7 +51,7 @@ async def assert_intact(engine, subject):
     async with engine.connect() as conn:
         assert (
             await conn.scalar(sa.text("SELECT version_num FROM alembic_version"))
-            == "0012_route_states_lease"
+            == "0013_method_access"
         )
         assert await conn.scalar(sa.select(devices.c.id).where(devices.c.id == subject)) == subject
         assert await conn.scalar(sa.select(sa.func.count()).select_from(permissions)) == 32

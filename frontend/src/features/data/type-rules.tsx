@@ -12,10 +12,15 @@ import {
   type TypeSettings,
 } from './contracts';
 import { accessLabels, orderLabels } from './hooks';
+import { useRouteCatalog, useRoutes, type RouteCatalog } from './routes';
 import { useDataBoundary } from './use-data-boundary';
 import type { Profile } from '@/features/auth/profile';
 
-/** Per-model claim rules and who may submit / claim (managers edit, others read). */
+type Mode = (typeof accessModes)[number];
+type Choice = Mode | 'inherit';
+type Method = RouteCatalog['methods'][number];
+
+/** Claim rules and, method by method, who may call this model's interfaces. */
 export function TypeRules({
   type,
   profile,
@@ -27,6 +32,8 @@ export function TypeRules({
 }) {
   const authority = useDataBoundary(profile);
   const { session, queries } = useApplication();
+  const routes = useRoutes(profile);
+  const catalog = useRouteCatalog(profile);
   const key = ['data', authority, 'settings', type.id];
   const settings = useQuery({
     queryKey: key,
@@ -38,38 +45,77 @@ export function TypeRules({
         schema: settingsSchema.refine((v) => v.type_id === type.id),
       }),
   });
-  if (settings.isPending)
-    return <p className="text-sm text-muted-foreground">正在读取领取规则…</p>;
+  const route = routes.data?.find((r) => r.id === type.route_id);
+  if (settings.isPending || !route || !catalog.data)
+    return <p className="text-sm text-muted-foreground">正在读取规则…</p>;
   if (settings.isError)
     return (
       <p role="alert" className="text-sm text-destructive">
         {dataError(settings.error) ?? publicError(settings.error)}
       </p>
     );
+  const bound = route.methods
+    .map((name) => catalog.data.methods.find((m) => m.name === name))
+    .filter((m): m is Method => m !== undefined);
   return (
     <RulesForm
       key={settings.data.updated_at ?? 'default'}
       typeId={type.id}
       value={settings.data}
       manage={manage}
+      methods={bound}
+      routeAccess={route.access}
       onSaved={(next) => queries.setQueryData(key, next)}
     />
   );
+}
+
+/** What a method resolves to when the model makes no choice of its own. */
+function defaultMode(
+  method: Method,
+  value: TypeSettings,
+  routeAccess: Record<string, Mode>,
+): Mode {
+  if (method.group === 'submit') return value.effective_submit_access;
+  if (method.group === 'claim') return value.effective_claim_access;
+  return routeAccess[method.group] ?? 'members';
 }
 
 function RulesForm({
   typeId,
   value,
   manage,
+  methods,
+  routeAccess,
   onSaved,
 }: {
   typeId: string;
   value: TypeSettings;
   manage: boolean;
+  methods: Method[];
+  routeAccess: Record<string, Mode>;
   onSaved: (next: TypeSettings) => void;
 }) {
   const { session } = useApplication();
+  const settable = methods.filter((m) => m.group !== 'manage');
+  const managerOnly = methods.filter((m) => m.group === 'manage');
+  // Older models chose "submit" / "claim" for a whole group; show that as each method's own
+  // choice so the first save moves it onto the per-method setting.
+  const initial = (): Record<string, Choice> =>
+    Object.fromEntries(
+      settable.map((m) => {
+        const own = value.method_access[m.name];
+        const legacy =
+          m.group === 'submit'
+            ? value.submit_access
+            : m.group === 'claim'
+              ? value.claim_access
+              : null;
+        return [m.name, own ?? legacy ?? 'inherit'];
+      }),
+    );
   const [draft, setDraft] = useState(value);
+  const [choices, setChoices] = useState<Record<string, Choice>>(initial);
   const [limit, setLimit] = useState(
     value.public_rate_limit === null ? '' : String(value.public_rate_limit),
   );
@@ -79,20 +125,27 @@ function RulesForm({
   const limitBad =
     parsedLimit !== null &&
     (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100000);
+  const explicit = Object.fromEntries(
+    Object.entries(choices).filter(([, mode]) => mode !== 'inherit'),
+  ) as Record<string, Mode>;
   const dirty =
     draft.allow_repeat_claim !== value.allow_repeat_claim ||
     draft.default_order !== value.default_order ||
-    draft.submit_access !== value.submit_access ||
-    draft.claim_access !== value.claim_access ||
-    parsedLimit !== value.public_rate_limit;
-  const inherited = {
-    submit_access: value.effective_submit_access,
-    claim_access: value.effective_claim_access,
-  };
-  // Without an override a model follows its route; its own value only differs when set.
-  const publicOn =
-    (draft.submit_access ?? inherited.submit_access) === 'public' ||
-    (draft.claim_access ?? inherited.claim_access) === 'public';
+    parsedLimit !== value.public_rate_limit ||
+    value.submit_access !== null ||
+    value.claim_access !== null ||
+    JSON.stringify(Object.entries(explicit).sort()) !==
+      JSON.stringify(Object.entries(value.method_access).sort());
+  const publicOn = settable.some(
+    (m) =>
+      (choices[m.name] === 'inherit'
+        ? defaultMode(m, value, routeAccess)
+        : choices[m.name]) === 'public',
+  );
+
+  function setAll(mode: Choice) {
+    setChoices(Object.fromEntries(settable.map((m) => [m.name, mode])));
+  }
 
   async function save() {
     if (limitBad) return;
@@ -105,8 +158,10 @@ function RulesForm({
         body: {
           allow_repeat_claim: draft.allow_repeat_claim,
           default_order: draft.default_order,
-          submit_access: draft.submit_access,
-          claim_access: draft.claim_access,
+          // The per-method choices replace the older whole-group ones.
+          submit_access: null,
+          claim_access: null,
+          method_access: explicit,
           public_rate_limit: parsedLimit,
         },
         schema: settingsSchema.refine((v) => v.type_id === typeId),
@@ -121,7 +176,7 @@ function RulesForm({
   }
 
   return (
-    <section className="space-y-4" aria-label="领取规则与访问权限">
+    <section className="space-y-4" aria-label="领取规则与接口权限">
       <h3 className="text-sm font-semibold">领取规则</h3>
       <label className="flex items-start gap-2 text-sm">
         <input
@@ -164,73 +219,87 @@ function RulesForm({
         </span>
       </label>
 
-      <h3 className="pt-2 text-sm font-semibold">谁可以存取</h3>
+      <h3 className="pt-2 text-sm font-semibold">谁可以调用（按接口）</h3>
+      <p className="text-xs leading-5 text-muted-foreground">
+        每个接口单独设置。仅成员：只有登录账号或 API
+        Token；访问密钥：成员，加上持本模型专属密钥的游客（在下方签发）；公开：任何人无需认证即可调用，请务必设置限流。“默认”表示没有单独设置，按仅成员处理（旧设置过的会保留其结果）。
+      </p>
       {manage && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-muted-foreground">快速设置：</span>
+          <span className="text-muted-foreground">全部接口：</span>
           {(
             [
-              ['完全公开（无需任何认证）', 'public'],
-              ['需要访问密钥', 'key'],
-              ['仅成员', 'members'],
-              ['跟随路由', null],
+              ['全部公开', 'public'],
+              ['全部需要密钥', 'key'],
+              ['全部仅成员', 'members'],
+              ['恢复默认', 'inherit'],
             ] as const
           ).map(([label, mode]) => (
             <Button
-              key={mode ?? 'inherit'}
+              key={mode}
               size="sm"
               variant="outline"
               disabled={pending}
-              onClick={() =>
-                setDraft({ ...draft, submit_access: mode, claim_access: mode })
-              }
+              onClick={() => setAll(mode)}
             >
               {label}
             </Button>
           ))}
         </div>
       )}
-      <div className="grid gap-3 sm:grid-cols-2">
-        {(
-          [
-            ['submit_access', '提交数据'],
-            ['claim_access', '领取数据'],
-          ] as const
-        ).map(([field, label]) => (
-          <label key={field} className="block space-y-1.5 text-sm font-medium">
-            {label}
-            <select
-              className="select mt-1.5 block w-full"
-              aria-label={`${label}权限`}
-              value={draft[field] ?? 'inherit'}
-              disabled={!manage || pending}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  [field]:
-                    e.target.value === 'inherit'
-                      ? null
-                      : (e.target.value as TypeSettings['submit_access']),
-                })
-              }
-            >
-              <option value="inherit">
-                跟随路由（当前：{accessLabels[inherited[field]]}）
-              </option>
-              {accessModes.map((mode) => (
-                <option key={mode} value={mode}>
-                  {accessLabels[mode]}
-                </option>
-              ))}
-            </select>
-          </label>
-        ))}
+      <div className="table-wrap">
+        <table className="data-table" aria-label="接口权限">
+          <thead>
+            <tr>
+              <th>接口</th>
+              <th>谁可以调用</th>
+            </tr>
+          </thead>
+          <tbody>
+            {settable.map((method) => (
+              <tr key={method.name}>
+                <td>
+                  <span className="font-mono text-xs">{method.name}</span>
+                  <span className="ml-1.5">{method.label}</span>
+                </td>
+                <td>
+                  <select
+                    className="select w-full"
+                    aria-label={`${method.name} 权限`}
+                    value={choices[method.name] ?? 'inherit'}
+                    disabled={!manage || pending}
+                    onChange={(e) =>
+                      setChoices({
+                        ...choices,
+                        [method.name]: e.target.value as Choice,
+                      })
+                    }
+                  >
+                    <option value="inherit">
+                      默认（当前：
+                      {accessLabels[defaultMode(method, value, routeAccess)]}）
+                    </option>
+                    {accessModes.map((mode) => (
+                      <option key={mode} value={mode}>
+                        {accessLabels[mode]}
+                      </option>
+                    ))}
+                  </select>
+                </td>
+              </tr>
+            ))}
+            {managerOnly.map((method) => (
+              <tr key={method.name}>
+                <td>
+                  <span className="font-mono text-xs">{method.name}</span>
+                  <span className="ml-1.5">{method.label}</span>
+                </td>
+                <td className="text-muted-foreground">仅管理员（不可更改）</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
-      <p className="text-xs leading-5 text-muted-foreground">
-        默认跟随所属路由的权限，这里可以只为本模型单独覆盖。仅成员：只有登录账号或
-        API Token
-        能调用。访问密钥：成员，加上持本模型专属密钥的游客（在下方签发）。公开：任何人无需任何认证即可调用，请务必设置限流。
-      </p>
       {publicOn && (
         <label className="block space-y-1.5 text-sm font-medium">
           公开访问限流（每个来源地址每分钟最多请求数，留空为不限制）
@@ -252,7 +321,7 @@ function RulesForm({
       )}
       {publicOn && parsedLimit === null && (
         <p role="note" className="notice text-warning">
-          公开访问且未设置限流：任何人都可以不限次数地提交或领取，可能被恶意刷取。
+          有接口设为公开且未设置限流：任何人都可以不限次数地调用，可能被恶意刷取。
         </p>
       )}
       {message && (

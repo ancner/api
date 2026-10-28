@@ -216,7 +216,7 @@ export function RecordFormDialog({
               : outcome.message}
           </p>
         )}
-        <div className="flex justify-end gap-2 border-t border-border pt-4">
+        <div className="modal-actions flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={onClose}>
             完成
           </Button>

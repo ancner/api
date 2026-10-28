@@ -424,7 +424,7 @@ function CreateDialog({
               {message}
             </p>
           )}
-          <div className="flex justify-end gap-2 border-t border-border pt-4">
+          <div className="modal-actions flex justify-end gap-2">
             <Button variant="outline" onClick={onClose} disabled={pending}>
               取消
             </Button>

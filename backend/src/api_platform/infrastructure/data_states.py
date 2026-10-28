@@ -41,6 +41,7 @@ def settings_from(
         "inherited_claim": access.get("claim", "members"),
         "inherited_read": access.get("read", "members"),
         "inherited_edit": access.get("edit", "members"),
+        "route_methods": tuple(route["methods"]) if route is not None else (),
         "inherited_rate_limit": route["public_rate_limit"] if route is not None else None,
     }
     if row is None:
@@ -54,6 +55,7 @@ def settings_from(
         row["public_rate_limit"],
         row["public_user_id"],
         row["updated_at"],
+        method_access=dict(row["method_access"] or {}),
         **inherited,
     )
 
@@ -87,7 +89,11 @@ class SqlStateRepository:
         route = (
             (
                 await self._work.session.execute(
-                    sa.select(data_routes.c.access, data_routes.c.public_rate_limit)
+                    sa.select(
+                        data_routes.c.access,
+                        data_routes.c.public_rate_limit,
+                        data_routes.c.methods,
+                    )
                     .join(data_types, data_types.c.route_id == data_routes.c.id)
                     .where(data_types.c.id == type_id)
                 )
@@ -104,6 +110,7 @@ class SqlStateRepository:
             "submit_access": value.submit_access,
             "claim_access": value.claim_access,
             "public_rate_limit": value.public_rate_limit,
+            "method_access": value.method_access,
             "public_user_id": value.public_user_id,
             "updated_at": value.updated_at,
         }

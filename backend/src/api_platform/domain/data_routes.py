@@ -325,5 +325,10 @@ def default_access() -> dict[str, Access]:
     return {"submit": "members", "claim": "members", "read": "members", "edit": "members"}
 
 
+def settable_methods() -> frozenset[str]:
+    """Methods whose caller access can be chosen per model (managers-only ones cannot)."""
+    return frozenset(n for n, s in CATALOG.items() if s.implemented and s.group != "manage")
+
+
 def group_of(method: str) -> Group:
     return CATALOG[ALIASES.get(method, method)].group

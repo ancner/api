@@ -28,6 +28,9 @@ export const settingsSchema = z.object({
   claim_access: z.enum(accessModes).nullable(),
   effective_submit_access: z.enum(accessModes),
   effective_claim_access: z.enum(accessModes),
+  // This model's own choice per method, and what every method resolves to right now.
+  method_access: z.record(z.string(), z.enum(accessModes)),
+  effective_access: z.record(z.string(), z.enum(accessModes)),
   public_rate_limit: z.number().int().min(1).max(100000).nullable(),
   updated_at: instant.nullable(),
 });

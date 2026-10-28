@@ -269,7 +269,7 @@ export function ImportDialog({
           </p>
         )}
         {rows.length === 0 ? (
-          <div className="flex justify-end gap-2">
+          <div className="modal-actions flex justify-end gap-2">
             <Button variant="outline" onClick={onClose}>
               关闭
             </Button>
@@ -335,7 +335,7 @@ export function ImportDialog({
                 仅预览前 200 行，导入会处理全部行。
               </p>
             )}
-            <div className="flex flex-wrap justify-end gap-2">
+            <div className="modal-actions flex flex-wrap justify-end gap-2">
               {failed.length > 0 && !running && (
                 <Button
                   variant="outline"

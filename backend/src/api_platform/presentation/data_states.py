@@ -16,9 +16,11 @@ from api_platform.application.data_states import (
     Status,
     StatusChange,
     TypeSettings,
+    effective_access,
 )
 from api_platform.application.data_types import DataActor
 from api_platform.application.identity_tokens import TokenMetadata
+from api_platform.domain.data_routes import settable_methods
 from api_platform.domain.data_rules import Json
 from api_platform.presentation.auth import EmptyBody, ProtocolFailure, bearer, body, success
 from api_platform.presentation.data_types import request_body
@@ -99,6 +101,13 @@ def settings_summary(value: TypeSettings) -> dict[str, object]:
         "claim_access": value.claim_access,
         "effective_submit_access": value.effective_submit,
         "effective_claim_access": value.effective_claim,
+        "method_access": value.method_access,
+        # What each non-manager method of the route resolves to for this model right now.
+        "effective_access": {
+            name: effective_access(value, name)
+            for name in value.route_methods
+            if name in settable_methods()
+        },
         "public_rate_limit": value.public_rate_limit,
         "updated_at": value.updated_at.isoformat() if value.updated_at else None,
     }
@@ -109,6 +118,7 @@ class SettingsBody(EmptyBody):
     default_order: Order | None = None
     submit_access: Access | None = None
     claim_access: Access | None = None
+    method_access: dict[str, Access] | None = None
     public_rate_limit: int | None = Field(default=None, ge=1, le=100000)
 
 

@@ -19,11 +19,11 @@ def upgrade() -> None:
         "data_records",
         sa.Column("version", sa.Integer(), nullable=False, server_default="1"),
     )
-    op.add_column("data_records", sa.Column("updated_at", sa.DateTime(timezone=True), nullable=True))
-    op.execute(sa.text("UPDATE data_records SET updated_at = created_at"))
-    op.alter_column(
-        "data_records", "updated_at", nullable=False, server_default=sa.func.now()
+    op.add_column(
+        "data_records", sa.Column("updated_at", sa.DateTime(timezone=True), nullable=True)
     )
+    op.execute(sa.text("UPDATE data_records SET updated_at = created_at"))
+    op.alter_column("data_records", "updated_at", nullable=False, server_default=sa.func.now())
     op.create_check_constraint(op.f("ck_data_records_version"), "data_records", "version >= 1")
 
 

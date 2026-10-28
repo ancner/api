@@ -8,7 +8,7 @@ so validation, encryption, audit and the claim algorithm are the same as everywh
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
 from api_platform.application.data_access import PublicFactory, PublicService
@@ -23,14 +23,16 @@ from api_platform.application.data_states import (
     StateService,
     Status,
     check_access,
+    effective_access,
 )
 from api_platform.application.data_types import DataActor
 from api_platform.application.identity_sessions import AuthenticationFailed
 from api_platform.application.identity_tokens import IdentityForbidden, IdentityNotFound
-from api_platform.domain.data_routes import ALIASES, CATALOG, RESERVED_FIELDS
+from api_platform.domain.data_routes import ALIASES, CATALOG, RESERVED_FIELDS, group_of
 from api_platform.domain.data_rules import DataValidationError, Json
 
 MAX_BATCH = 100
+Kind = Literal["submit", "claim", "read", "edit"]
 MAX_IMPORT = 200
 # Methods that read or hand out claimed records first return the claims whose lease ran out.
 LEASE_SWEEPS = frozenset({"claim", "list", "count", "get", "stateStats", "search", "export"})
@@ -168,6 +170,8 @@ class RouteCallService:
         if name not in CATALOG or name not in route.spec.methods:
             raise IdentityNotFound()  # an unbound method does not exist on this route
         if name == "schema" and "model" not in body:
+            if actor is None:  # the model list is not public information
+                raise AuthenticationFailed()
             return await self._route_schema(route)
         model = _text(body.get("model"))
         async with self._factory() as work:
@@ -188,18 +192,25 @@ class RouteCallService:
             if await work.public.release_expired(call.type_id, cutoff, now):
                 await work.commit()
 
-    async def _who(
-        self, call: Call, kind: Literal["submit", "claim", "read", "edit"]
-    ) -> tuple[DataActor, bool]:
-        """The acting principal and whether it is a guest (public or key holder)."""
-        if call.actor is None:
-            _, actor = await self._public.principal(call.model, kind, call.address)
-            return actor, True
+    async def _mode(self, call: Call, method: str) -> str:
+        """Who the model lets call this one method (its own choice, else the defaults)."""
         async with self._factory() as work:
-            context = await work.public.access(call.actor, call.type_id)
+            settings = await work.public.settings(call.type_id)
+        return effective_access(settings, method)
+
+    async def _who(self, call: Call, method: str) -> tuple[DataActor, bool]:
+        """The acting principal and whether it is a guest (public or key holder)."""
+        kind = cast(Kind, group_of(method))
+        mode = await self._mode(call, method)
+        if call.actor is None:
+            _, actor = await self._public.principal(call.model, kind, call.address, mode)
+            return actor, True
+        actor = replace(call.actor, forced_mode=mode)
+        async with self._factory() as work:
+            context = await work.public.access(actor, call.type_id)
         if kind in {"read", "edit"}:
-            check_access(context, call.actor, call.type_id, kind)
-        return call.actor, context.guest or context.bound_type_id is not None
+            check_access(context, actor, call.type_id, kind)
+        return actor, context.guest or context.bound_type_id is not None
 
     async def _record(self, call: Call) -> tuple[int, UUID]:
         seq = _integer(call.body.get("id"))
@@ -212,7 +223,7 @@ class RouteCallService:
     # -------------------------------------------------------------- write methods
     async def _create(self, call: Call) -> CallResult:
         data = _object(call.body.get("data"))
-        actor, _ = await self._who(call, "submit")
+        actor, _ = await self._who(call, "create")
         saved = await self._records.submit(actor, call.type_id, uuid4(), data, call.request_id)
         return CallResult(201, {"code": 201, "message": "success", "id": saved.seq})
 
@@ -220,7 +231,7 @@ class RouteCallService:
         items = call.body.get("data")
         if not isinstance(items, list) or not 1 <= len(items) <= MAX_BATCH:
             raise DataValidationError()
-        actor, _ = await self._who(call, "submit")
+        actor, _ = await self._who(call, "batchCreate")
         ids: list[int] = []
         errors: list[dict[str, object]] = []
         for index, item in enumerate(items):
@@ -241,7 +252,7 @@ class RouteCallService:
 
     # -------------------------------------------------------------- read methods
     async def _get(self, call: Call) -> CallResult:
-        actor, unbounded = await self._who(call, "read")
+        actor, unbounded = await self._who(call, "get")
         _, record_id = await self._record(call)
         meta = await self._queries.get(actor, record_id, unbounded=unbounded)
         fields = await self._queries.payload(actor, record_id, call.request_id, unbounded=unbounded)
@@ -280,8 +291,8 @@ class RouteCallService:
             after=_integer(body["after"], 0) if "after" in body else None,
         )
 
-    async def _list(self, call: Call) -> CallResult:
-        actor, unbounded = await self._who(call, "read")
+    async def _list(self, call: Call, method: str = "list") -> CallResult:
+        actor, unbounded = await self._who(call, method)
         filters = await self._filter(call, paged=True)
         items, total = await self._queries.page(actor, filters, unbounded=unbounded)
         return _ok(
@@ -303,21 +314,21 @@ class RouteCallService:
         )
 
     async def _count(self, call: Call) -> CallResult:
-        actor, unbounded = await self._who(call, "read")
+        actor, unbounded = await self._who(call, "count")
         _, total = await self._queries.page(
             actor, await self._filter(call, paged=False), unbounded=unbounded
         )
         return _ok(data={"total": total})
 
     async def _state_stats(self, call: Call) -> CallResult:
-        await self._who(call, "read")
+        await self._who(call, "stateStats")
         async with self._factory() as work:
             counts = await work.public.state_counts(call.type_id)
         spec = call.route.spec
         return _ok(data={spec.state_code(s): counts.get(s, 0) for s in STATUSES})
 
     async def _schema(self, call: Call) -> CallResult:
-        await self._who(call, "read")
+        await self._who(call, "schema")
         async with self._factory() as work:
             info = await work.public.model_info(call.type_id)
         return _ok(data={**self._route_summary(call.route), "model": info})
@@ -351,11 +362,11 @@ class RouteCallService:
     async def _search(self, call: Call) -> CallResult:
         if _search(call.body) is None:
             raise DataValidationError()
-        return await self._list(call)
+        return await self._list(call, "search")
 
     async def _export(self, call: Call) -> CallResult:
         """Full contents in record-number order; ``after`` is the cursor from the last page."""
-        actor, unbounded = await self._who(call, "read")
+        actor, unbounded = await self._who(call, "export")
         limit = _integer(call.body.get("limit", 100), 1, 100)
         base = await self._filter(call, paged=False)
         filters = replace(base, page_size=limit, after=base.after or 0)
@@ -410,7 +421,7 @@ class RouteCallService:
         else:
             target = _state(requested)  # the old `result` spelling is already a stored state
         seq, record_id = await self._record(call)
-        actor, _ = await self._who(call, "claim")
+        actor, _ = await self._who(call, "release" if forced is not None else "updateState")
         if call.actor is not None and not actor.token and not actor.public:
             try:  # a manager may set any state
                 await self._states.set_status(actor, record_id, target, call.request_id)
@@ -434,7 +445,7 @@ class RouteCallService:
         patch = _object(call.body.get("data"))
         version = call.body.get("version")
         pinned = None if version is None else _integer(version)
-        actor, guest = await self._who(call, "edit")
+        actor, guest = await self._who(call, "update")
         seq, record_id = await self._record(call)
 
         def build(old: dict[str, Json]) -> dict[str, Json]:
@@ -453,7 +464,7 @@ class RouteCallService:
             raise DataValidationError()
         version = call.body.get("version")
         pinned = None if version is None else _integer(version)
-        actor, guest = await self._who(call, "edit")
+        actor, guest = await self._who(call, "increment")
         seq, record_id = await self._record(call)
         result: dict[str, Json] = {}
 
@@ -475,7 +486,7 @@ class RouteCallService:
             info = await work.public.model_info(call.type_id)
         if info["dedup"] != "fields":
             raise DataValidationError()  # upsert needs fields that identify a record
-        actor, guest = await self._who(call, "edit")
+        actor, guest = await self._who(call, "upsert")
         existing = await self._edits.locate(actor, call.type_id, data)
         if existing is not None:
             seq = await self._seq(existing)
@@ -490,7 +501,7 @@ class RouteCallService:
                 any_owner=True,
             )
             return _ok(id=seq, created=False, version=meta.version)
-        writer, _ = await self._who(call, "submit")  # creating also needs write access
+        writer, _ = await self._who(call, "create")  # creating also needs write access
         saved = await self._records.submit(writer, call.type_id, uuid4(), data, call.request_id)
         return CallResult(
             201, {"code": 201, "message": "success", "id": saved.seq, "created": True, "version": 1}
@@ -505,7 +516,7 @@ class RouteCallService:
 
     async def _exists(self, call: Call) -> CallResult:
         data = _object(call.body.get("data"))
-        actor, _ = await self._who(call, "read")
+        actor, _ = await self._who(call, "exists")
         found = await self._edits.locate(actor, call.type_id, data)
         return _ok(
             data={

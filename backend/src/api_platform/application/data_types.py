@@ -49,6 +49,8 @@ class DataActor:
     public: bool = False
     access_expires_at: datetime | None = None
     digest: bytes = field(default=b"", repr=False)
+    # The access mode the model grants this one method (set by the route dispatcher).
+    forced_mode: str | None = None
 
 
 @dataclass(frozen=True)

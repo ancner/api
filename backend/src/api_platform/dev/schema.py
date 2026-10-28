@@ -160,6 +160,8 @@ async def _add_missing_columns(engine: AsyncEngine) -> None:
                 )
                 if (table.name, column.name) == ("data_records", "seq"):
                     await _number_records(connection)
+                if (table.name, column.name) == ("data_type_settings", "method_access"):
+                    await _move_route_access_to_models(connection)
                 if (table.name, column.name) == ("data_records", "updated_at"):
                     await connection.execute(
                         sa.text("UPDATE data_records SET updated_at = created_at")
@@ -238,3 +240,68 @@ async def _number_records(connection: AsyncConnection) -> None:
 
 def _column_names(connection: sa.Connection, table: str) -> set[str]:
     return {column["name"] for column in sa.inspect(connection).get_columns(table)}
+
+
+async def _move_route_access_to_models(connection: AsyncConnection) -> None:
+    """Route-level access is gone: copy what each route allowed onto its models (ADR-047)."""
+    from api_platform.domain.data_routes import group_of
+    from api_platform.infrastructure.status_schema import data_type_settings
+
+    routes = (
+        await connection.execute(
+            sa.select(data_routes.c.id, data_routes.c.methods, data_routes.c.access)
+        )
+    ).all()
+    for route_id, methods, access in routes:
+        chosen = {}
+        for name in methods:
+            try:
+                group = group_of(name)
+            except KeyError:
+                continue
+            mode = (access or {}).get(group, "members")
+            if group != "manage" and mode != "members":
+                chosen[name] = mode
+        if not chosen:
+            continue
+        type_ids = (
+            await connection.scalars(
+                sa.select(data_types.c.id).where(data_types.c.route_id == route_id)
+            )
+        ).all()
+        for type_id in type_ids:
+            row = (
+                (
+                    await connection.execute(
+                        sa.select(data_type_settings).where(data_type_settings.c.type_id == type_id)
+                    )
+                )
+                .mappings()
+                .one_or_none()
+            )
+            current = dict(row["method_access"] or {}) if row is not None else {}
+            for name, mode in chosen.items():
+                group = group_of(name)
+                if row is not None and (
+                    (group == "submit" and row["submit_access"])
+                    or (group == "claim" and row["claim_access"])
+                ):
+                    continue
+                current.setdefault(name, mode)
+            if row is None:
+                await connection.execute(
+                    sa.insert(data_type_settings).values(
+                        type_id=type_id, method_access=current, updated_at=datetime.now(UTC)
+                    )
+                )
+            else:
+                await connection.execute(
+                    sa.update(data_type_settings)
+                    .where(data_type_settings.c.type_id == type_id)
+                    .values(method_access=current)
+                )
+        await connection.execute(
+            sa.update(data_routes)
+            .where(data_routes.c.id == route_id)
+            .values(access=default_access())
+        )
