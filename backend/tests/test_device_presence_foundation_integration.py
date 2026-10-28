@@ -271,6 +271,10 @@ async def test_downgrade_waits_for_inflight_observation_or_token_scope(
         permission = await conn.scalar(
             sa.select(permissions.c.id).where(permissions.c.code == "device.heartbeat")
         )
+    # Undo the newer, unrelated revisions first so the observed downgrade starts at the
+    # device revisions this test is about, not behind other migrations' own lock waits.
+    async with identity_engine.begin() as conn:
+        await conn.run_sync(lambda sync: migrate(sync, "0006_device_tasks", downgrade=True))
     reached = asyncio.Event()
 
     def observe(conn, cursor, statement, parameters, context, executemany):

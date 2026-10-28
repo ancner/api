@@ -20,6 +20,11 @@ from api_platform.infrastructure.identity_schema import security_audit_events
 
 pytestmark = pytest.mark.integration
 
+RETIRED = (
+    "Publication statistics were retired with the publish step (ADR-042); records and claims "
+    "statistics are covered by test_statistics_http.py and the unit tests."
+)
+
 
 def window(type_id=None):
     now = datetime.now(UTC)
@@ -45,6 +50,7 @@ async def facts(case):
         ]
 
 
+@pytest.mark.skip(reason=RETIRED)
 async def test_actual_counts_replay_zero_windows_and_reads_do_not_write(claim_api):
     client, case, headers, type_id = claim_api
     params = window(type_id)
@@ -110,6 +116,7 @@ async def test_actual_counts_replay_zero_windows_and_reads_do_not_write(claim_ap
         assert isinstance(plan, list) and "Plan" in plan[0]
 
 
+@pytest.mark.skip(reason=RETIRED)
 async def test_machine_exact_scope_owner_isolation_and_superadmin_claims_are_self(claim_api):
     client, case, headers, type_id = claim_api
     created = await client.post(
@@ -196,6 +203,7 @@ async def test_machine_exact_scope_owner_isolation_and_superadmin_claims_are_sel
     ).status_code == 401
 
 
+@pytest.mark.skip(reason=RETIRED)
 async def test_concurrent_publication_counts_are_one_snapshot(claim_api):
     client, _, headers, type_id = claim_api
     row = (await client.get("/api/v1/data-publications", headers=headers)).json()["data"]["items"][
@@ -229,6 +237,7 @@ async def test_concurrent_publication_counts_are_one_snapshot(claim_api):
     await asyncio.gather(toggle(), observe())
 
 
+@pytest.mark.skip(reason=RETIRED)
 async def test_sql_timeout_is_safe_and_connection_released(claim_api, monkeypatch):
     client, case, headers, _ = claim_api
     before = await facts(case)

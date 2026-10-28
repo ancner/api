@@ -76,7 +76,7 @@ async def claim_api(real_http, settings, monkeypatch):
                     json={"status": "active", "expected_revision": 1},
                 )
             ).status_code == 200
-            source = await client.post(
+            await client.post(
                 "/api/v1/data-records",
                 headers=headers,
                 json={
@@ -85,14 +85,6 @@ async def claim_api(real_http, settings, monkeypatch):
                     "payload": {"secret": "synthetic-only"},
                 },
             )
-            record_id = source.json()["data"]["id"]
-            assert (
-                await client.put(
-                    f"/api/v1/data-publications/{record_id}",
-                    headers=headers,
-                    json={"status": "published", "expected_revision": 0},
-                )
-            ).status_code == 201
             yield client, case, headers, type_id
 
 

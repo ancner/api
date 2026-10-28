@@ -143,6 +143,9 @@ class RecordService:
         for _ in range(3):
             encrypted = self._protector.encrypt(plaintext, context)
             async with self._factory() as work:
+                # Take the model's number first: every submit queues on this row lock before any
+                # shared lock on the same row, so concurrent submits never deadlock upgrading one.
+                seq = await work.records.next_sequence(type_id)
                 await authorize(work.records, actor, action="data.submit")
                 current = await work.records.type(type_id)
                 if current is None:
@@ -159,7 +162,7 @@ class RecordService:
                     submission_id,
                     datetime.now(UTC),
                     projection,
-                    seq=await work.records.next_sequence(type_id),
+                    seq=seq,
                 )
                 result = await work.records.insert(RecordCandidate(metadata, context, encrypted))
                 if result == "submission":

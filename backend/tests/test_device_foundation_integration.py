@@ -190,6 +190,10 @@ async def test_downgrade_waits_for_inflight_binding_and_preserves_committed_iden
     subject = await add_user(
         identity_engine, principal_type="machine", role_id=role, password_hash=None
     )
+    # Undo the newer, unrelated revisions first so the observed downgrade starts at the
+    # device revisions this test is about, not behind other migrations' own lock waits.
+    async with identity_engine.begin() as conn:
+        await conn.run_sync(lambda sync: migrate(sync, "0006_device_tasks", downgrade=True))
     reached_ddl = asyncio.Event()
 
     def observe(conn, cursor, statement, parameters, context, executemany):
