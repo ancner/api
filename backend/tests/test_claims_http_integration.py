@@ -142,7 +142,8 @@ async def test_machine_scopes_foreign_404_revocation_and_replacement_preserve_su
         path = f"/api/v1/data-claims/{value['id']}"
         assert (await client.get("/api/v1/data-claims", headers=claim_headers)).status_code == 403
         assert (await client.get(path, headers=claim_headers)).status_code == 403
-        assert (await client.get(path + "/payload", headers=claim_headers)).status_code == 403
+        # Claiming always returns the content (ADR-046): data.claim implies reading it.
+        assert (await client.get(path + "/payload", headers=claim_headers)).status_code == 200
         assert (
             await client.get(path, headers=headers)
         ).status_code == 404  # Superadmin has no claim-self bypass.
