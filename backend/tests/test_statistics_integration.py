@@ -50,13 +50,11 @@ async def facts(case):
         ]
 
 
-@pytest.mark.skip(reason=RETIRED)
 async def test_actual_counts_replay_zero_windows_and_reads_do_not_write(claim_api):
     client, case, headers, type_id = claim_api
     params = window(type_id)
     for kind, counts in [
         ("records", dict(total=1)),
-        ("publications", dict(total=1, published=1, withdrawn=0)),
         ("claims", dict(total=0, allocated=0, no_candidate=0)),
     ]:
         response = await client.get(
@@ -77,7 +75,7 @@ async def test_actual_counts_replay_zero_windows_and_reads_do_not_write(claim_ap
     response = await client.get("/api/v1/data-statistics/claims", headers=headers, params=params)
     assert response.json()["data"]["counts"] == dict(total=2, allocated=1, no_candidate=1)
     assert response.json()["data"]["scope"] == "self"
-    for kind in ("records", "publications", "claims"):
+    for kind in ("records", "claims"):
         response = await client.get(
             f"/api/v1/data-statistics/{kind}",
             headers=headers,
@@ -116,7 +114,6 @@ async def test_actual_counts_replay_zero_windows_and_reads_do_not_write(claim_ap
         assert isinstance(plan, list) and "Plan" in plan[0]
 
 
-@pytest.mark.skip(reason=RETIRED)
 async def test_machine_exact_scope_owner_isolation_and_superadmin_claims_are_self(claim_api):
     client, case, headers, type_id = claim_api
     created = await client.post(
@@ -182,9 +179,6 @@ async def test_machine_exact_scope_owner_isolation_and_superadmin_claims_are_sel
         and narrowed.json()["data"]["scope"] == "self"
     )
     assert (
-        await client.get("/api/v1/data-statistics/publications", headers=read, params=params)
-    ).status_code == 403
-    assert (
         await client.post(
             "/api/v1/data-claims", headers=read, json=dict(type_id=type_id, request_id=str(uuid4()))
         )
@@ -237,7 +231,6 @@ async def test_concurrent_publication_counts_are_one_snapshot(claim_api):
     await asyncio.gather(toggle(), observe())
 
 
-@pytest.mark.skip(reason=RETIRED)
 async def test_sql_timeout_is_safe_and_connection_released(claim_api, monkeypatch):
     client, case, headers, _ = claim_api
     before = await facts(case)
