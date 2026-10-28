@@ -16,7 +16,12 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from api_platform.infrastructure.claim_schema import data_claim_requests, data_publications
-from api_platform.infrastructure.data_schema import data_key_bindings, data_records, data_types
+from api_platform.infrastructure.data_schema import (
+    data_key_bindings,
+    data_records,
+    data_routes,
+    data_types,
+)
 from api_platform.infrastructure.identity_schema import (
     api_token_permissions,
     api_tokens,
@@ -29,6 +34,7 @@ from api_platform.infrastructure.identity_schema import (
 
 BASELINE = (
     data_key_bindings,
+    data_routes,
     data_types,
     data_records,
     users,

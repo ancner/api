@@ -67,6 +67,8 @@ MODEL_BINDINGS = {
     "StartTask": ("device_tasks", "StartTask"),
     "ReportTask": ("device_tasks", "ReportTask"),
 }
+# Request fields a client may leave out (everything else in a body is required).
+OPTIONAL_REQUEST_FIELDS = {"ClaimBody": {"order"}}
 SOURCE_BINDINGS = {
     *(
         "presentation/" + name + ".py"
@@ -348,7 +350,9 @@ def check_contract(doc: dict, source: Path = SOURCE) -> None:
             "request model fields drift",
         )
         require(
-            set(schema["required"]) == set(schema["properties"]), "required request field drift"
+            set(schema["required"])
+            == set(schema["properties"]) - OPTIONAL_REQUEST_FIELDS.get(name, set()),
+            "required request field drift",
         )
     for name, module in (
         ("Record", "data_records"),

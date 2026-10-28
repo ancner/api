@@ -17,30 +17,30 @@
   ],
   "x-source-ast-sha256": {
     "presentation/auth.py": "93835d793fbaf981a34ef884c9a417f27560e98f37fa29c03b0c358e481f164d",
-    "presentation/identity.py": "4d35465224c4eeb00c75fd99c4e67ae13a3bf972c9963b8dd2fa076f0d656095",
-    "presentation/http.py": "e691f5e499b28bfdb8ddb84c25267d104e14b6bfe49702085848e5c504ca9c57",
-    "presentation/data_types.py": "1e750316b03c79646925c3fd0719156883c6f64f16ae10d6a8e2ccafc3506a41",
-    "presentation/data_records.py": "70a9e048d0a89eafce889b424c44b2b3c8fc65b31058cd33feb3a2f8a34aaab3",
-    "presentation/data_claims.py": "5cf72bafb8a19ae2425431d5454fc3f9e52468ee459a3315a7ca2fd97ca78100",
+    "presentation/identity.py": "d1a4c8b3297cf41183831e825ee94efa2876f90b2305a8da6e08ffdb768c284d",
+    "presentation/http.py": "00cd6c6f57c1e28dc5a7ed2667d42458f045857a2d1261ebd2a9deb8e1a38c69",
+    "presentation/data_types.py": "7b5db8ea45f2b6cd5e0c888add1225208f21530b15548e9abfac16f9d6bd0fb9",
+    "presentation/data_records.py": "1c685239e7926c9caadf791cfde022c5e20ccacf6cdd999548d33d6c17b8fd0e",
+    "presentation/data_claims.py": "c5753dd45715d05207b8ece63c2fa672d2d179214aca7aaf7f7cdd89a6131d7c",
     "presentation/data_statistics.py": "3078bb015df805ba11e053d88a565ab3c71ffbbc681f2837e8222518a6f5d113",
     "presentation/device_presence.py": "754aad76b25f76bbc13807f761e802a965b9cdabec6580f317ecaf5660105f02",
     "presentation/device_tasks.py": "81b9f4ac2869c0347ea7b9cabc5cb52fb6f66a15f3505525de3b3280f08f6b4a",
-    "application/identity_http.py": "7a119937adf847806cf2d9c36422684d5b89250755a30b608fd9a1b3f1f44053",
-    "application/identity_tokens.py": "3ee83c3d59a9fd37c63f69d7d48d45b0bd2b943bc7a7e4062220d7f7a06f17ae",
-    "application/data_queries.py": "2b09215e9ba945eee31230a3c10180f74ecb463f2f9af3131c0adcbfe1434180",
-    "application/data_claims.py": "6adda1213df6a05e6e135a68aeceaf11171b53be441981d0780bbb45d5a45582",
-    "application/data_records.py": "9d2d87276c442833d6cb9f449ebebb123d1a6e80028436f62e68640d365a16ad",
+    "application/identity_http.py": "d47b10a41f282f9d70872408c7af0d6e03b92b222fa1cdb8a9ced5b40f3e38da",
+    "application/identity_tokens.py": "6b2dd6a4006039ea5dc9045bb3bf813730ba93cccc1a1de768eadaff7c0a305a",
+    "application/data_queries.py": "2c1676786cf799443b1fa4c31cb68c833a1dd9a6dc3a597345bfbe9ed5047bb9",
+    "application/data_claims.py": "c5172850e04ac3e6b12cabfc6e1fe93a8bc8eea20c90ab861144b82413cacc30",
+    "application/data_records.py": "9871155fcbb182ec7250ffcc7a1f51cfbce606f915bab201c5f9f2237259f2dd",
     "application/data_statistics.py": "a50d58da9f952f108acd4b55e760694ebe1c208d2587c3fdfa43b750652f3d32",
     "application/device_presence.py": "06ba2f254d086c9e647822ce91d5892c0632098cc29d8fb1023440287eb9cdd9",
-    "application/device_tasks.py": "da832c5300cf8740a7fb39c86d9291bdd51b44ae0fe4f85031c4d0f30e19a096",
+    "application/device_tasks.py": "3c0e5d01245a88e0f4d6df39f6326429fe8e9762f1bedb958416099227e0c4f6",
     "domain/data_definition.py": "2bef1da1e44285dffe2cc8b016779e664cb13d71728e8eb632cebc714cf484f3",
     "domain/data_rules.py": "52ecb047801ad944f76f139a818bcce2b58069fc26e7ae95be6e5af34805108e",
     "domain/task_rules.py": "67cfd0c1f8af471338fa2fbbdcca6de3db8855b389f4def5809e7e2fae2aeb80",
-    "bootstrap/app.py": "0c71e9cf4ae0b22758a8d79bfdad3baa7de2d29e4695ae67bb1ad1c923e54daf",
-    "bootstrap/settings.py": "e2863ec2d67b195369174b23caaea5b639db20ac924f562d155b0d4eff6fd656",
-    "bootstrap/auth_operations.py": "660e0df84cee3e2236eb4b2c6161fad74c722577fddf6b2e1573bdc3a949901a",
+    "bootstrap/app.py": "2fcc62a85fa6b93f5211de46185427445b9434a7b9a0ef699a595bb58106b008",
+    "bootstrap/settings.py": "ecc4534862df530fd95d5297d51f8dfe1a2edf8d82c3f31e849ab1d4318c5412",
+    "bootstrap/auth_operations.py": "37f23190bb7b3766f913343b76bb68be6273d2a863c2a1f3aa7976cd101947d5",
     "bootstrap/task_operations.py": "2c4d7da29642c5e9fa559778ed78d68cc3fedd29ddb4754ba503a414b5d8f993",
-    "bootstrap/data_operations.py": "13f263b9af6ac8bf1db48a7536ba68c43c803b092e1169468dfa722c5e0d27f8",
+    "bootstrap/data_operations.py": "9880452ef8ae6ac212674a4686aac851b5fc9f3a6f15d9225e20e72aebd924f6",
     "infrastructure/credentials.py": "045805958dd17f85ab03bcfcfd204a8845a545bb13bd457d98719607ac4b0346",
     "infrastructure/token_limiter.py": "5234ffcc4b786b492ab46246c1139693b0ad2c7e9ec682e2071dd1337b5212bf"
   },
@@ -463,6 +463,64 @@
               "description": "Timezone-aware timestamp; server emits UTC. Filter parsing accepts existing Python ISO forms with T, length 20–40; see x-wire-rules."
             },
             "description": "Single occurrence; unknown/duplicate query keys rejected on this operation."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "unused",
+                "used",
+                "disabled",
+                "succeeded"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "description": "Keyword over the model list-display fields."
+            }
+          },
+          {
+            "name": "route_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "where",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 2000,
+              "description": "JSON object, equality on list-display fields, at most 4."
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "default": "asc"
+            }
           }
         ]
       }
@@ -2027,6 +2085,30 @@
                 "type": "null"
               }
             ]
+          },
+          "route_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "seq_start": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740992,
+            "description": "First record number of the model."
+          },
+          "next_seq": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740992,
+            "description": "Next record number to be assigned."
           }
         },
         "required": [
@@ -2038,7 +2120,10 @@
           "definition",
           "created_at",
           "updated_at",
-          "frozen_at"
+          "frozen_at",
+          "route_id",
+          "seq_start",
+          "next_seq"
         ],
         "additionalProperties": false
       },
@@ -2072,6 +2157,22 @@
           },
           "projection": {
             "$ref": "#/components/schemas/Projection"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740992,
+            "description": "Per-model auto-increment record number."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "unused",
+              "used",
+              "disabled",
+              "succeeded"
+            ],
+            "description": "Record lifecycle state (ADR-042)."
           }
         },
         "required": [
@@ -2080,7 +2181,9 @@
           "owner_id",
           "submission_id",
           "created_at",
-          "projection"
+          "projection",
+          "seq",
+          "status"
         ],
         "additionalProperties": false
       },
@@ -2174,6 +2277,15 @@
             "type": "string",
             "format": "uuid",
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "order": {
+            "type": "string",
+            "enum": [
+              "fifo",
+              "lifo",
+              "random"
+            ],
+            "description": "Optional claim order; omitted means the model default."
           }
         },
         "required": [
