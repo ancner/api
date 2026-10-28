@@ -230,7 +230,7 @@ async def test_downgrade_waits_for_inflight_binding_and_preserves_committed_iden
             assert await conn.scalar(sa.select(devices.c.id)) == subject["id"]
             assert (
                 await conn.scalar(sa.text("SELECT version_num FROM alembic_version"))
-                == "0013_method_access"
+                == "0006_device_tasks"
             )
             assert await conn.scalar(sa.select(sa.func.count()).select_from(permissions)) == 32
     finally:

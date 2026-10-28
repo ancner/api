@@ -47,12 +47,9 @@ async def new_device(engine, creator=None):
     return subject["id"]
 
 
-async def assert_intact(engine, subject):
+async def assert_intact(engine, subject, revision="0013_method_access"):
     async with engine.connect() as conn:
-        assert (
-            await conn.scalar(sa.text("SELECT version_num FROM alembic_version"))
-            == "0013_method_access"
-        )
+        assert await conn.scalar(sa.text("SELECT version_num FROM alembic_version")) == revision
         assert await conn.scalar(sa.select(devices.c.id).where(devices.c.id == subject)) == subject
         assert await conn.scalar(sa.select(sa.func.count()).select_from(permissions)) == 32
 
@@ -311,7 +308,8 @@ async def test_downgrade_waits_for_inflight_observation_or_token_scope(
             await writer.commit()
             with pytest.raises(RuntimeError, match="unused feature"):
                 await task
-        await assert_intact(identity_engine, subject)
+        # The newer revisions were undone before the observed downgrade.
+        await assert_intact(identity_engine, subject, "0006_device_tasks")
         async with identity_engine.connect() as conn:
             table = device_presence if fact == "presence" else api_token_permissions
             assert await conn.scalar(sa.select(sa.func.count()).select_from(table)) == 1
