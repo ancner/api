@@ -351,12 +351,7 @@ def probe(persist=False):
             {"type_id": type_id, "submission_id": str(uuid4()), "payload": payload},
             expected=409,
         )
-        request(
-            f"/data-publications/{record['id']}",
-            "PUT",
-            {"status": "published", "expected_revision": 0},
-            expected=201,
-        )
+        # Records are claimable as soon as they are stored (ADR-042): there is no publish step.
         request_id = str(uuid4())
         claim = request(
             "/data-claims", "POST", {"type_id": type_id, "request_id": request_id}, expected=201

@@ -87,7 +87,7 @@ async def business_probe(password):
             f"/data-types/{typ['id']}/status", "PUT", {"status": "active", "expected_revision": 1}
         )
         payload = {"key": "synthetic", "secret": secrets.token_urlsafe(24)}
-        record = await request(
+        await request(
             "/data-records",
             "POST",
             {
@@ -97,12 +97,7 @@ async def business_probe(password):
             },
             201,
         )
-        await request(
-            f"/data-publications/{record['id']}",
-            "PUT",
-            {"status": "published", "expected_revision": 0},
-            201,
-        )
+        # Records are claimable as soon as they are stored (ADR-042): no publish step.
         claim = await request(
             "/data-claims", "POST", {"type_id": typ["id"], "request_id": str(uuid4())}, 201
         )

@@ -360,12 +360,7 @@ def protocol(restart, pending=False, setup=False, shared=False, delivered=False)
             },
             409,
         )
-        request(
-            "/data-publications/" + record["id"],
-            "PUT",
-            {"status": "published", "expected_revision": 0},
-            201,
-        )
+        # Records are claimable as soon as they are stored (ADR-042): there is no publish step.
         request_id = str(uuid4())
         claim = request(
             "/data-claims", "POST", {"type_id": typ["id"], "request_id": request_id}, 201
