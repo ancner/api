@@ -1,5 +1,7 @@
 """Single-object ingestion. Never echo payload, fingerprint, nonce, ciphertext or keys."""
 
+import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Protocol, cast
 from uuid import UUID
@@ -78,6 +80,10 @@ def record_filter(request: Request) -> RecordFilter:
         "created_from",
         "created_to",
         "status",
+        "q",
+        "route_id",
+        "where",
+        "order",
     }
     if any(key not in fields or len(query.getlist(key)) != 1 for key in query):
         raise ProtocolFailure(422, "VALIDATION_FAILED")
@@ -106,7 +112,7 @@ def record_filter(request: Request) -> RecordFilter:
     if status is not None and status not in STATUSES:
         raise ProtocolFailure(422, "VALIDATION_FAILED")
 
-    filters = RecordFilter(
+    base = RecordFilter(
         int(values[0]),
         int(values[1]),
         uuid("type_id"),
@@ -115,6 +121,26 @@ def record_filter(request: Request) -> RecordFilter:
         timestamp("created_from"),
         timestamp("created_to"),
         status,
+    )
+    order = query.get("order", "asc")
+    search = query.get("q")
+    if order not in {"asc", "desc"} or (search is not None and not 1 <= len(search) <= 100):
+        raise ProtocolFailure(422, "VALIDATION_FAILED")
+    where: list[tuple[str, str | int | float | bool]] = []
+    if "where" in query:
+        try:
+            raw = json.loads(query["where"]) if len(query["where"]) <= 2000 else None
+        except ValueError:
+            raw = None
+        if not isinstance(raw, dict) or not 1 <= len(raw) <= 4:
+            raise ProtocolFailure(422, "VALIDATION_FAILED")
+        where = [(str(key), value) for key, value in raw.items()]  # validated below
+    filters = replace(
+        base,
+        search=search,
+        route_id=uuid("route_id"),
+        descending=order == "desc",
+        where=tuple(where),
     )
     filters.validate()
     return filters

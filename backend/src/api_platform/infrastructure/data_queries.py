@@ -76,6 +76,8 @@ class SqlQueryRepository:
         # A cursor needs the order it pages by; everything else keeps the creation order.
         if filters.after is not None:
             return [data_records.c.seq, data_records.c.id]
+        if filters.descending:
+            return [data_records.c.created_at.desc(), data_records.c.id.desc()]
         return [data_records.c.created_at, data_records.c.id]
 
     async def page(self, filters: RecordFilter) -> tuple[list[RecordMetadata], int]:
@@ -84,6 +86,12 @@ class SqlQueryRepository:
             value = getattr(filters, name)
             if value is not None:
                 conditions.append(data_records.c[name] == value)
+        if filters.route_id is not None:
+            conditions.append(
+                data_records.c.type_id.in_(
+                    sa.select(data_types.c.id).where(data_types.c.route_id == filters.route_id)
+                )
+            )
         if filters.created_from is not None:
             conditions.append(data_records.c.created_at >= filters.created_from)
         if filters.created_to is not None:
@@ -129,7 +137,13 @@ class SqlQueryRepository:
                 await self._work.session.execute(
                     sa.select(selected, total.c.total)
                     .select_from(total.outerjoin(selected, sa.true()))
-                    .order_by(selected.c.created_at, selected.c.id)
+                    .order_by(
+                        *(
+                            (selected.c.created_at.desc(), selected.c.id.desc())
+                            if filters.descending
+                            else (selected.c.created_at, selected.c.id)
+                        )
+                    )
                 )
             )
             .mappings()

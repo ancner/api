@@ -30,6 +30,9 @@ class RecordFilter:
     # Keyword over the list-display fields; ``after`` pages by record number (export).
     search: str | None = None
     after: int | None = None
+    # Every model of one route, and newest-first ordering, for the admin data list.
+    route_id: UUID | None = None
+    descending: bool = False
 
     def validate(self) -> None:
         if (
@@ -39,7 +42,7 @@ class RecordFilter:
             or not 1 <= self.page_size <= 100
         ):
             raise DataValidationError()
-        for value in (self.type_id, self.owner_id, self.submission_id):
+        for value in (self.type_id, self.owner_id, self.submission_id, self.route_id):
             if value is not None and not isinstance(value, UUID):
                 raise DataValidationError()
         if self.submission_id is not None and self.submission_id.version != 4:

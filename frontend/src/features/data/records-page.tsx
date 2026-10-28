@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
-import { useOutletContext, useSearchParams } from 'react-router';
+import { useOutletContext } from 'react-router';
 import { useApplication } from '@/app/context';
 import type { Profile } from '@/features/auth/profile';
 import { publicError } from '@/features/auth/feedback';
@@ -25,30 +25,13 @@ import {
 import { ImportDialog } from './import-dialog';
 import { csvEscape } from './model';
 import { RecordDrawer } from './record-drawer';
+import { RecordFilterBar } from './record-filters';
+import { recordParams, useRecordQuery } from './record-query';
 import { RecordFormDialog } from './record-form';
 import { StatisticsPanel } from './statistics-panel';
 import { stateLabel, useRoutes } from './routes';
 import { setRecordStatus } from './status';
 import { useDataBoundary } from './use-data-boundary';
-
-const PAGE_SIZE = 20;
-type Range = 'all' | 'today' | '7d' | '30d';
-const rangeLabels: Record<Range, string> = {
-  all: '全部时间',
-  today: '今天',
-  '7d': '近7天',
-  '30d': '近30天',
-};
-
-function rangeFilter(range: Range): Record<string, string> {
-  if (range === 'all') return {};
-  const now = new Date();
-  const from =
-    range === 'today'
-      ? new Date(now.getFullYear(), now.getMonth(), now.getDate())
-      : new Date(now.getTime() - (range === '7d' ? 7 : 30) * 86400000);
-  return { created_from: from.toISOString() };
-}
 
 function cell(value: unknown) {
   if (value === undefined || value === null || value === '')
@@ -61,11 +44,6 @@ export function RecordsPage() {
   const profile = useOutletContext<Profile>();
   const authority = useDataBoundary(profile);
   const { session, queries } = useApplication();
-  const [params, setParams] = useSearchParams();
-  const [page, setPage] = useState(1);
-  const [range, setRange] = useState<Range>('all');
-  const [owner, setOwner] = useState('');
-  const [quick, setQuick] = useState('');
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
   const [opened, setOpened] = useState<DataRecord>();
@@ -73,12 +51,14 @@ export function RecordsPage() {
   const [working, setWorking] = useState(false);
   const [notice, setNotice] = useState<string>();
   const types = useAllTypes(profile);
+  const [query, setQuery, clearQuery] = useRecordQuery(types.data);
+  const page = query.page;
+  const PAGE_SIZE = query.size;
   const routes = useRoutes(profile);
   const ownerName = useUserNames(profile);
   const typeMap = typeIndex(types.data);
-  const typeId = params.get('type') ?? '';
-  const statusParam = params.get('status');
-  const status = recordStatuses.find((s) => s === statusParam);
+  const typeId = query.type;
+  const status = recordStatuses.find((s) => s === query.status);
   const selected = typeMap.get(typeId);
   // A model under a route without a status has no status column, filter or bulk status.
   const routeOf = (id: string | null | undefined) =>
@@ -97,22 +77,11 @@ export function RecordsPage() {
   const activeTypes = (types.data ?? []).filter((t) => t.status === 'active');
 
   const scope = (extra: Record<string, string>) => ({
-    ...(typeId ? { type_id: typeId } : {}),
-    ...(owner ? { owner_id: owner } : {}),
-    ...rangeFilter(range),
+    ...recordParams(query, selected),
     ...extra,
   });
   const records = useQuery({
-    queryKey: [
-      'data',
-      authority,
-      'records',
-      typeId,
-      owner,
-      range,
-      status,
-      page,
-    ],
+    queryKey: ['data', authority, 'records', query],
     enabled: canRead,
     queryFn: ({ signal }) =>
       session.request({
@@ -137,10 +106,7 @@ export function RecordsPage() {
         authority,
         'records',
         'count',
-        typeId,
-        owner,
-        range,
-        value,
+        { ...query, status: value, page: 1 },
       ],
       enabled: canRead,
       queryFn: ({ signal }: { signal: AbortSignal }) =>
@@ -159,13 +125,7 @@ export function RecordsPage() {
     return <p role="alert">当前账号没有数据查看或接收权限。</p>;
 
   const columns = selected?.definition.projections.map((p) => p.code) ?? [];
-  const rows = (records.data?.items ?? []).filter(
-    (row) =>
-      !quick.trim() ||
-      JSON.stringify(Object.values(row.projection))
-        .toLowerCase()
-        .includes(quick.trim().toLowerCase()),
-  );
+  const rows = records.data?.items ?? [];
   const total = records.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const sum = counts.reduce((n, q) => n + (q.data?.total ?? 0), 0);
@@ -202,18 +162,7 @@ export function RecordsPage() {
     URL.revokeObjectURL(url);
   }
   const updateParams = (next: { type?: string; status?: string }) => {
-    const merged = {
-      ...(typeId ? { type: typeId } : {}),
-      ...(status ? { status } : {}),
-      ...next,
-    };
-    setParams(
-      Object.fromEntries(Object.entries(merged).filter(([, v]) => v)) as Record<
-        string,
-        string
-      >,
-    );
-    setPage(1);
+    setQuery(next);
     setChecked(new Set());
   };
 
@@ -264,28 +213,20 @@ export function RecordsPage() {
         )}
       </div>
 
-      {types.data && types.data.length > 0 && (
-        <div
-          className="flex flex-wrap gap-2"
-          role="tablist"
-          aria-label="数据模型"
-        >
-          {[{ id: '', name: '全部' }, ...types.data].map((t) => (
-            <button
-              key={t.id || 'all'}
-              role="tab"
-              aria-selected={typeId === t.id}
-              className={`rounded-full border px-3.5 py-1.5 text-sm transition-colors ${
-                typeId === t.id
-                  ? 'border-primary bg-primary-soft font-medium text-primary'
-                  : 'border-border bg-background hover:bg-muted'
-              }`}
-              onClick={() => updateParams({ type: t.id })}
-            >
-              {t.name}
-            </button>
-          ))}
-        </div>
+      {canRead && (
+        <RecordFilterBar
+          query={query}
+          set={(patch) => {
+            setQuery(patch);
+            setChecked(new Set());
+          }}
+          clear={clearQuery}
+          types={types.data ?? []}
+          routes={routes.data ?? []}
+          selected={selected}
+          seeAll={Boolean(seeAll)}
+          stateName={(value) => stateName(value as RecordStatus)}
+        />
       )}
 
       {canRead && hasStatus && (
@@ -325,65 +266,31 @@ export function RecordsPage() {
 
       <section className="panel !p-0 overflow-hidden">
         {canRead && (
-          <div className="flex flex-wrap items-center gap-3 border-b border-border p-4">
-            <select
-              aria-label="时间范围"
-              className="select"
-              value={range}
-              onChange={(e) => {
-                setRange(e.target.value as Range);
-                setPage(1);
-              }}
-            >
-              {(Object.keys(rangeLabels) as Range[]).map((r) => (
-                <option key={r} value={r}>
-                  {rangeLabels[r]}
-                </option>
-              ))}
-            </select>
-            {seeAll && (
-              <input
-                aria-label="按提交者编号筛选"
-                className="select w-72 font-mono text-xs"
-                placeholder="提交者编号（可选）"
-                value={owner}
-                onChange={(e) => {
-                  setOwner(e.target.value.trim());
-                  setPage(1);
-                }}
-              />
-            )}
-            <div className="relative min-w-48 flex-1">
-              <Icon
-                name="search"
-                className="pointer-events-none absolute left-3 top-3 size-4 text-muted-foreground"
-              />
-              <input
-                aria-label="在当前页中搜索"
-                className="select w-full pl-9"
-                placeholder="在当前页中搜索"
-                value={quick}
-                onChange={(e) => setQuick(e.target.value)}
-              />
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-4">
+            <p className="text-sm text-muted-foreground">
+              {records.isFetching ? '正在读取…' : `共 ${total} 条`}
+              {query.q ? `，关键字“${query.q}”` : ''}
+            </p>
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={records.isFetching}
+                onClick={() => void refresh()}
+              >
+                <Icon name="refresh" />
+                刷新
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={rows.length === 0}
+                onClick={exportPage}
+              >
+                <Icon name="download" />
+                导出本页
+              </Button>
             </div>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={records.isFetching}
-              onClick={() => void refresh()}
-            >
-              <Icon name="refresh" />
-              刷新
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={rows.length === 0}
-              onClick={exportPage}
-            >
-              <Icon name="download" />
-              导出本页
-            </Button>
           </div>
         )}
         {canManage && hasStatus && checked.size > 0 && (
@@ -558,7 +465,7 @@ export function RecordsPage() {
                 size="sm"
                 disabled={page <= 1 || records.isFetching}
                 onClick={() => {
-                  setPage(page - 1);
+                  setQuery({ page: page - 1 });
                   setChecked(new Set());
                 }}
               >
@@ -569,7 +476,7 @@ export function RecordsPage() {
                 size="sm"
                 disabled={page >= pages || records.isFetching}
                 onClick={() => {
-                  setPage(page + 1);
+                  setQuery({ page: page + 1 });
                   setChecked(new Set());
                 }}
               >

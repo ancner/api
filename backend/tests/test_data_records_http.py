@@ -93,6 +93,13 @@ async def test_query_metadata_and_explicit_original_are_separate(record_http):
         "submission_id=" + str(uuid1()),
         "created_from=2026-01-01",
         "created_from=2026-01-02T00:00:00Z&created_to=2026-01-01T00:00:00Z",
+        "order=sideways",
+        "q=",
+        "route_id=invalid",
+        "where=not-json",
+        "where=%5B1%5D",
+        "where=%7B%7D",
+        'where={"a":1,"b":1,"c":1,"d":1,"e":1}',
     ],
 )
 async def test_query_rejects_unknown_duplicate_and_invalid_filters(record_http, query):
@@ -167,3 +174,22 @@ async def test_cookie_alone_query_and_size_boundaries(record_http):
         "/api/v1/data-records", headers={"Cookie": "synthetic-only"}, json=envelope(meta)
     )
     assert response.status_code == 401 and "set-cookie" not in response.headers
+
+
+async def test_list_accepts_keyword_route_field_filters_and_order(record_http):
+    client, service, _ = record_http
+    route = str(uuid4())
+    response = await client.get(
+        "/api/v1/data-records",
+        params={
+            "q": "alice",
+            "route_id": route,
+            "order": "desc",
+            "where": '{"phone": "138", "vip": true}',
+        },
+    )
+    assert response.status_code == 200
+    filters = service.page.await_args.args[1]
+    assert filters.search == "alice" and str(filters.route_id) == route
+    assert filters.descending is True
+    assert filters.where == (("phone", "138"), ("vip", True))
