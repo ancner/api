@@ -218,6 +218,7 @@ test('B07-ROLE live human role reduction preserves session and denies old author
   phase('role-create');
   await page.goto('/login');
   await login(page, root.username, root.password);
+  await openAccount(page);
   await page.getByLabel('当前密码', { exact: true }).fill(root.password);
   await page.getByRole('button', { name: '验证密码', exact: true }).click();
   await expect(
