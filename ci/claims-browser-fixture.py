@@ -104,13 +104,6 @@ def initialize() -> None:
     target.chmod(0o600)
     target.write_text(json.dumps(baseline), encoding="utf-8")
     target.chmod(0o400)
-    environment_path = Path("/auth/environment.json")
-    environment = json.loads(environment_path.read_text())
-    check(environment.get("API_DATA_CLAIMS_ENABLED", "false") == "false", "C02")
-    environment["API_DATA_CLAIMS_ENABLED"] = "true"
-    environment_path.chmod(0o600)
-    environment_path.write_text(json.dumps(environment), encoding="utf-8")
-    environment_path.chmod(0o400)
     print("Claims browser fixture initialized after original data SQL checks.")
 
 

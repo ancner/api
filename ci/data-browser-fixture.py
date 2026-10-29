@@ -255,6 +255,8 @@ def main() -> None:
         environment = json.loads(Path("/auth/environment.json").read_text())
         environment.update(
             API_DATA_ENABLED="true",
+            # Routes, claims and record states share this switch (ADR-042/047).
+            API_DATA_CLAIMS_ENABLED="true",
             API_DATA_ENCRYPTION_KEYS=json.dumps(
                 {"data-browser-encryption": base64.b64encode(secrets.token_bytes(32)).decode()}
             ),
