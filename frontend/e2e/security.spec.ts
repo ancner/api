@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, request } from '@playwright/test';
+import { openAccount } from './account';
 
 test('B05-HEADERS HTTPS cookies no-store and denied CSRF persistence', async ({
   page,
@@ -72,9 +73,7 @@ test('B05-HEADERS HTTPS cookies no-store and denied CSRF persistence', async ({
     Boolean(loginHeaders['set-cookie']) &&
       !loginHeaders['set-cookie']?.toLowerCase().includes('domain='),
   ).toBe(true);
-  await expect(
-    page.getByRole('heading', { name: '个人资料', exact: true }),
-  ).toBeVisible();
+  await openAccount(page);
   phase('refresh-cookie');
   const refresh = (await context.cookies()).find((cookie) =>
     cookie.name.includes('refresh'),

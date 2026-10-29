@@ -6,6 +6,7 @@ import {
   type Route,
   request as apiRequests,
 } from '@playwright/test';
+import { openAccount } from './account';
 
 test('B13-TABS sequential rotation same-credential race and explicit recovery', async ({
   page,
@@ -31,9 +32,7 @@ test('B13-TABS sequential rotation same-credential race and explicit recovery', 
     );
     await page.getByRole('button', { name: '登录', exact: true }).click();
     const result = await profile;
-    await expect(
-      page.getByRole('heading', { name: '个人资料', exact: true }),
-    ).toBeVisible();
+    await openAccount(page);
     return result.request().headers().authorization ?? '';
   };
   const refreshCookie = async () =>

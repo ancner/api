@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
+import { openAccount } from './account';
 
 test('B07-AUTHORITY remote disable recovery and cancelled old successful read', async ({
   page,
@@ -77,9 +78,7 @@ test('B07-AUTHORITY remote disable recovery and cancelled old successful read', 
       .getByRole('button', { name: '保存新密码', exact: true })
       .click();
     const oldBearer = await login(member, 'browser_changed', password);
-    await expect(
-      member.getByRole('heading', { name: '个人资料', exact: true }),
-    ).toBeVisible();
+    await openAccount(member);
     phase('authority-hold-read');
     let ready!: () => void;
     let finished!: () => void;
@@ -148,7 +147,7 @@ test('B07-AUTHORITY remote disable recovery and cancelled old successful read', 
     expect(Boolean(oldRequest?.failure())).toBe(true);
     void delivered;
     await expect(
-      member.getByRole('heading', { name: '个人资料', exact: true }),
+      member.getByRole('heading', { name: '概览', exact: true }),
     ).toBeVisible();
     expect(await status(member, recovered)).toBe(200);
     expect(await status(member, oldBearer)).toBe(401);

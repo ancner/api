@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { test, expect } from '@playwright/test';
+import { openAccount } from './account';
 
 test('B01-BASE real HTTPS login refresh and logout', async ({
   page,
@@ -29,9 +30,7 @@ test('B01-BASE real HTTPS login refresh and logout', async ({
   await page.getByLabel('密码', { exact: true }).fill(admin.password);
   phase('login');
   await page.getByRole('button', { name: '登录', exact: true }).click();
-  await expect(
-    page.getByRole('heading', { name: '个人资料', exact: true }),
-  ).toBeVisible();
+  await openAccount(page);
   phase('cookie');
   const before = (await context.cookies()).find((cookie) =>
     cookie.name.includes('refresh'),
@@ -97,9 +96,7 @@ test('B10-MACHINE delegated token status and audit lifecycle', async ({
   await page.getByLabel('账号', { exact: true }).fill(admin.username);
   await page.getByLabel('密码', { exact: true }).fill(admin.password);
   await page.getByRole('button', { name: '登录', exact: true }).click();
-  await expect(
-    page.getByRole('heading', { name: '个人资料', exact: true }),
-  ).toBeVisible();
+  await openAccount(page);
   await page.getByRole('link', { name: '用户管理', exact: true }).click();
   await page.getByRole('button', { name: '创建用户', exact: true }).click();
   await page.getByLabel('新账号', { exact: true }).fill('browser_device');
@@ -302,9 +299,7 @@ test('B02-TEMP creation password scope token and current session', async ({
   phase('create-user');
   await page.goto('/login');
   await login(admin.username, admin.password);
-  await expect(
-    page.getByRole('heading', { name: '个人资料', exact: true }),
-  ).toBeVisible();
+  await openAccount(page);
   await page.getByRole('link', { name: '用户管理', exact: true }).click();
   await page.getByRole('button', { name: '创建用户', exact: true }).click();
   await page.getByLabel('新账号', { exact: true }).fill(username);
@@ -399,9 +394,7 @@ test('B02-TEMP creation password scope token and current session', async ({
   ).toBe(false);
   await login(username, password);
   phase('user-scope');
-  await expect(
-    page.getByRole('heading', { name: '个人资料', exact: true }),
-  ).toBeVisible();
+  await openAccount(page);
   await expect(page.getByText('普通用户', { exact: true })).toBeVisible();
   const ordinaryBearer = bearer;
   expect(ordinaryBearer.startsWith('Bearer ')).toBe(true);

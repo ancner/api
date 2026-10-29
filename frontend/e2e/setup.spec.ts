@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
+import { openAccount } from './account';
 
 test('B24-AUTO automatic first setup unknown commit HTTPS and restart', async ({
   page,
@@ -66,9 +67,7 @@ test('B24-AUTO automatic first setup unknown commit HTTPS and restart', async ({
   await page.getByLabel('账号', { exact: true }).fill(credentials.username);
   await page.getByLabel('密码', { exact: true }).fill(credentials.password);
   await page.getByRole('button', { name: '登录', exact: true }).click();
-  await expect(
-    page.getByRole('heading', { name: '个人资料', exact: true }),
-  ).toBeVisible();
+  await openAccount(page);
   const cookie = (await context.cookies()).find((value) =>
     value.name.includes('refresh'),
   );

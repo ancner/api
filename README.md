@@ -37,6 +37,7 @@ npm run dev
 - **API Token 原文**：新签发的 Token 可由超级管理员在 Token 页“查看原文”（加密保存、仅超级管理员、每次读取写审计，ADR-041）；旧 Token 不可找回。
 - **敏感操作复核**：默认仍要求“5分钟内验证过密码”；本地开发脚本关闭，线上如需关闭设环境变量 `API_REAUTH_REQUIRED=false`（会少一道防盗用确认，需自行评估）。
 - 迁移新增 `0007_token_vault`、`0008_record_status_and_access`、`0009_record_numbers`、`0010_data_routes`、`0011_editable_records`、`0012_route_states_lease`、`0013_method_access`；并发领取与这两个迁移须由 CI 的真实 PostgreSQL 验证，本地 SQLite 只用于预览。详细决定见 [DECISIONS.md](DECISIONS.md) 的 ADR-041/042 与[方案](docs/data-status-claim-plan.md)，实际状态与遗留项见 [PROJECT_STATUS.md](PROJECT_STATUS.md)。
+- 浏览器验收（Playwright，`frontend/e2e`）按新界面编写：登录后落在概览页，数据套件覆盖建模型、提交、查看原文与游客公开接口；`claims/devices/presence/tasks` 阶段待改写，在 `ci/browser-acceptance.sh` 由 `BROWSER_STAGES` 显式开启。
 
 ## Dockge 正式部署
 

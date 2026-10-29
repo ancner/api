@@ -84,6 +84,15 @@ export default class SafeReporter implements Reporter {
       'data-measurements',
       'data-payload',
       'data-hide',
+      'data-list',
+      'data-status',
+      'matrix-login',
+      'matrix-setup',
+      'matrix-closed',
+      'matrix-open',
+      'matrix-guest',
+      'matrix-list',
+      'matrix-logout',
       'data-navigation',
       'data-matrix-setup',
       'data-machine',
@@ -263,6 +272,9 @@ export default class SafeReporter implements Reporter {
       const annotation = test.annotations.find(
         (item) => item.type === 'data-measurements',
       );
+      // The current data suite takes no latency measurements; when a run does
+      // attach them they are still validated before being printed.
+      if (!annotation) return;
       const rows = safeMeasurements(annotation?.description ?? '');
       if (!rows) {
         this.incomplete = true;

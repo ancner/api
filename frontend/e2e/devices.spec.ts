@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
+import { openAccount } from './account';
 
 type Member = { username: string; password: string };
 type Device = { id: string; code: string; revision: number };
@@ -24,9 +25,7 @@ async function login(page: Page, member: Member) {
   const response = await reply;
   expect(response.status()).toBe(200);
   const access: string = (await response.json()).data.access_token;
-  await expect(
-    page.getByRole('heading', { name: '个人资料', exact: true }),
-  ).toBeVisible();
+  await openAccount(page);
   return access;
 }
 async function http(

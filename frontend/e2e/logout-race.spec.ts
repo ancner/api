@@ -145,7 +145,7 @@ for (const mode of ['before', 'after'] as const) {
       expect(reads).toBe(1);
       expect(logouts).toBe(settledLogouts);
       await expect(
-        page.getByRole('heading', { name: '个人资料', exact: true }),
+        page.getByRole('heading', { name: '概览', exact: true }),
       ).toBeVisible();
       expect(await access(current)).toBe(200);
       expect(await access(old)).toBe(401);

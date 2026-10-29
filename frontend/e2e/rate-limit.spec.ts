@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
+import { openAccount } from './account';
 
 test('B14-RATE real peer limit no retry and natural window recovery', async ({
   page,
@@ -70,9 +71,7 @@ test('B14-RATE real peer limit no retry and natural window recovery', async ({
   await page.getByRole('button', { name: '登录', exact: true }).click();
   expect((await received).status()).toBe(200);
   expect(posts).toBe(rejectedPosts + 1);
-  await expect(
-    page.getByRole('heading', { name: '个人资料', exact: true }),
-  ).toBeVisible();
+  await openAccount(page);
   expect(
     await page.evaluate(() => localStorage.length + sessionStorage.length),
   ).toBe(0);

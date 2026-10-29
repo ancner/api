@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { test, expect, request as apiRequests } from '@playwright/test';
+import { openAccount } from './account';
 
 test('B03-WHOLE committed refresh loses headers and body with explicit session cleanup', async ({
   page,
@@ -183,9 +184,7 @@ test('B14-OUTAGES real Redis PostgreSQL failure and explicit recovery', async ({
   );
   await page.getByRole('button', { name: '登录', exact: true }).click();
   const original = (await profile).request().headers().authorization ?? '';
-  await expect(
-    page.getByRole('heading', { name: '个人资料', exact: true }),
-  ).toBeVisible();
+  await openAccount(page);
   phase('outage-postgres-down');
   await signal('postgres-down');
   let reads = 0;

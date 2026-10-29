@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
+import { openAccount } from './account';
 import { claimMetrics } from './claim-metrics';
 import { verifyListFilters, verifyStatisticOverview } from './list-query';
 import { verifyTypeSelection } from './type-selection';
@@ -37,9 +38,7 @@ async function login(page: Page, member: Member) {
   const result = await received;
   expect(result.status()).toBe(200);
   const token: string = (await result.json()).data.access_token;
-  await expect(
-    page.getByRole('heading', { name: '个人资料', exact: true }),
-  ).toBeVisible();
+  await openAccount(page);
   return token;
 }
 async function reauth(page: Page, member: Member) {

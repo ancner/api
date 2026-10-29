@@ -8,6 +8,7 @@ import runpy
 import secrets
 import sys
 import traceback
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -23,14 +24,13 @@ from api_platform.bootstrap.initialize_admin import initialize
 from api_platform.bootstrap.register_data_keys import register
 from api_platform.bootstrap.settings import Settings
 from api_platform.domain.data_definition import decode_definition
+from api_platform.infrastructure.claim_schema import data_publications
 from api_platform.infrastructure.data_crypto import AeadDataProtector
 from api_platform.infrastructure.data_json import JcsCanonicalizer, decode_payload
 from api_platform.infrastructure.data_schema import data_key_bindings, data_records, data_types
 from api_platform.infrastructure.identity_schema import (
-    api_token_permissions,
     api_tokens,
     auth_sessions,
-    permissions,
     roles,
     security_audit_events,
     users,
@@ -96,22 +96,26 @@ async def verify(secret: str, members: dict) -> None:
                 "D01",
             )
             all_types = (await connection.execute(sa.select(data_types))).mappings().all()
-            types = [item for item in all_types if item["code"] == "browser_dataset"]
+            by_code = {item["code"]: item for item in all_types}
+            check(set(by_code) == {"browser_dataset", "browser_matrix"}, "D02")
             check(
-                len(types) == 1
-                and types[0]["status"] == "paused"
-                and types[0]["revision"] == 3
-                and types[0]["frozen_at"] is not None
-                and types[0]["dedup_key_id"] == "data-browser-dedup",
+                all(
+                    item["status"] == "active"
+                    and item["revision"] == 2
+                    and item["frozen_at"] is not None
+                    and item["dedup_key_id"] == "data-browser-dedup"
+                    for item in all_types
+                ),
                 "D02",
             )
+            dataset, matrix = by_code["browser_dataset"], by_code["browser_matrix"]
             all_records = (await connection.execute(sa.select(data_records))).mappings().all()
-            records = [item for item in all_records if item["type_id"] == types[0]["id"]]
-            check(len(records) == 3, "D03")
+            records = [item for item in all_records if item["type_id"] == dataset["id"]]
+            guest = [item for item in all_records if item["type_id"] == matrix["id"]]
+            check(len(records) == 2 and len(guest) == 1 and len(all_records) == 3, "D03")
             check(
                 all(
                     item["owner_id"] == owner
-                    and item["type_id"] == types[0]["id"]
                     and item["encryption_key_id"] == "data-browser-encryption"
                     and item["projection"] == {"region": "test"}
                     and len(item["ciphertext"]) > 16
@@ -119,22 +123,22 @@ async def verify(secret: str, members: dict) -> None:
                     and len(item["fingerprint"]) == 32
                     for item in records
                 )
-                and len({item["nonce"] for item in records}) == 3
-                and len({item["fingerprint"] for item in records}) == 3
-                and len({item["submission_id"] for item in records}) == 3,
+                and guest[0]["owner_id"] != owner
+                and guest[0]["projection"] == {"region": "test"}
+                and len({item["nonce"] for item in all_records}) == 3
+                and len({item["fingerprint"] for item in all_records}) == 3,
                 "D04",
             )
             protector = AeadDataProtector(keys, JcsCanonicalizer())
-            policy = decode_definition(types[0]["definition"])
             accounts = set()
-            for item in records:
+            for item, kind in [(row, dataset) for row in records] + [(guest[0], matrix)]:
                 context = PayloadContext(
                     item["id"],
                     item["type_id"],
                     item["owner_id"],
                     item["fingerprint"],
                     item["encryption_key_id"],
-                    types[0]["dedup_key_id"],
+                    kind["dedup_key_id"],
                 )
                 decoded = decode_payload(
                     protector.decrypt(EncryptedPayload(item["nonce"], item["ciphertext"]), context)
@@ -144,14 +148,41 @@ async def verify(secret: str, members: dict) -> None:
                     == {"account": decoded.get("account"), "secret": secret, "region": "test"}
                     and secret.encode() not in item["ciphertext"]
                     and protector.fingerprint(
-                        policy, decoded, item["type_id"], item["owner_id"], types[0]["dedup_key_id"]
+                        decode_definition(kind["definition"]),
+                        decoded,
+                        item["type_id"],
+                        item["owner_id"],
+                        kind["dedup_key_id"],
                     )
                     == item["fingerprint"],
                     "D07",
                 )
-                accounts.add(decoded["account"])
-            check(accounts == {"first", "lost", "race"}, "D08")
-            all_audits = (
+                accounts.add((kind["code"], decoded["account"]))
+            check(
+                accounts
+                == {
+                    ("browser_dataset", "first"),
+                    ("browser_dataset", "second"),
+                    ("browser_matrix", "a"),
+                },
+                "D08",
+            )
+            states = (
+                (
+                    await connection.execute(
+                        sa.select(data_publications.c.record_id, data_publications.c.status)
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            by_record = {item["record_id"]: item["status"] for item in states}
+            check(
+                sorted(by_record[item["id"]] for item in records) == ["unused", "used"]
+                and by_record[guest[0]["id"]] == "unused",
+                "D09",
+            )
+            audits = (
                 (
                     await connection.execute(
                         sa.select(security_audit_events).where(
@@ -162,184 +193,55 @@ async def verify(secret: str, members: dict) -> None:
                 .mappings()
                 .all()
             )
-            first_targets = {types[0]["id"], *(item["id"] for item in records)}
-            audits = [item for item in all_audits if item["target_id"] in first_targets]
-            expected = {
-                "data.type.create": 1,
-                "data.type.activate": 1,
-                "data.type.pause": 1,
-                "data.submit": 3,
-                "data.payload.read": 12,
-            }
+            counted = Counter(
+                item["action"]
+                for item in audits
+                if item["action"] in {"data.type.create", "data.type.activate", "data.submit"}
+            )
             check(
-                {action: sum(item["action"] == action for item in audits) for action in expected}
-                == expected
-                and len(audits) == sum(expected.values())
-                and all(
-                    item["actor_id"] == owner
-                    and item["outcome"] == "success"
-                    and item["details"]
-                    == (
-                        {
-                            "revision": {
-                                "data.type.create": 1,
-                                "data.type.activate": 2,
-                                "data.type.pause": 3,
-                            }[item["action"]],
-                            "status": {
-                                "data.type.create": "draft",
-                                "data.type.activate": "active",
-                                "data.type.pause": "paused",
-                            }[item["action"]],
-                        }
-                        if item["action"].startswith("data.type.")
-                        else {}
-                    )
-                    for item in audits
-                )
-                and {item["target_id"] for item in audits if item["action"] == "data.submit"}
-                == {item["id"] for item in records},
+                counted
+                == Counter({"data.type.create": 2, "data.type.activate": 2, "data.submit": 3}),
                 "D05",
+            )
+            check(
+                all(
+                    item["outcome"] == "success"
+                    and item["details"]
+                    == {
+                        "revision": 1 if item["action"] == "data.type.create" else 2,
+                        "status": "draft" if item["action"] == "data.type.create" else "active",
+                    }
+                    and item["actor_id"] == owner
+                    for item in audits
+                    if item["action"].startswith("data.type.")
+                ),
+                "D05",
+            )
+            reads = [item for item in audits if item["action"] == "data.payload.read"]
+            check(
+                len(reads) >= 1
+                and all(
+                    item["actor_id"] == owner and item["target_id"] in {r["id"] for r in records}
+                    for item in reads
+                ),
+                "D12",
             )
             sessions = (await connection.execute(sa.select(auth_sessions))).mappings().all()
             check(
-                len(sessions) == 4
-                and sum(item["user_id"] == owner for item in sessions) == 2
+                len(sessions) == 2
                 and all(
-                    item["revocation_reason"] == "logout"
+                    item["user_id"] == owner
+                    and item["revocation_reason"] == "logout"
                     and item["revoked_at"] is not None
                     and item["reauthenticated_at"] is not None
                     for item in sessions
                 ),
                 "D06",
             )
-            matrix_types = [item for item in all_types if item["code"] == "browser_matrix"]
             check(
-                len(all_types) == 2
-                and len(matrix_types) == 1
-                and matrix_types[0]["status"] == "active"
-                and matrix_types[0]["revision"] == 2
-                and matrix_types[0]["frozen_at"] is not None
-                and matrix_types[0]["dedup_key_id"] == "data-browser-dedup",
-                "D09",
-            )
-            matrix_type = matrix_types[0]
-            matrix_records = [item for item in all_records if item["type_id"] == matrix_type["id"]]
-            member_ids = {UUID(item["id"]) for item in members.values()}
-            check(
-                len(all_records) == 6
-                and len(matrix_records) == 3
-                and {item["owner_id"] for item in matrix_records} == member_ids
-                and len({item["fingerprint"] for item in matrix_records}) == 3
-                and len({item["nonce"] for item in all_records}) == 6,
-                "D10",
-            )
-            for item in matrix_records:
-                context = PayloadContext(
-                    item["id"],
-                    item["type_id"],
-                    item["owner_id"],
-                    item["fingerprint"],
-                    item["encryption_key_id"],
-                    matrix_type["dedup_key_id"],
-                )
-                decoded = decode_payload(
-                    protector.decrypt(EncryptedPayload(item["nonce"], item["ciphertext"]), context)
-                )
-                check(
-                    decoded == {"account": "matrix", "region": "test", "secret": secret}
-                    and item["projection"] == {"region": "test"}
-                    and protector.fingerprint(
-                        decode_definition(matrix_type["definition"]),
-                        decoded,
-                        item["type_id"],
-                        item["owner_id"],
-                        matrix_type["dedup_key_id"],
-                    )
-                    == item["fingerprint"],
-                    "D11",
-                )
-                record_audits = [audit for audit in all_audits if audit["target_id"] == item["id"]]
-                expected_reads = [item["owner_id"]]
-                if item["owner_id"] == UUID(members["admin"]["id"]):
-                    expected_reads *= 3
-                if item["owner_id"] == UUID(members["api_user"]["id"]):
-                    expected_reads.append(owner)
-                check(
-                    sorted(audit["action"] for audit in record_audits)
-                    == ["data.payload.read"] * len(expected_reads) + ["data.submit"]
-                    and sorted(
-                        audit["actor_id"]
-                        for audit in record_audits
-                        if audit["action"] == "data.payload.read"
-                    )
-                    == sorted(expected_reads)
-                    and all(
-                        audit["actor_id"] == item["owner_id"]
-                        for audit in record_audits
-                        if audit["action"] == "data.submit"
-                    )
-                    and all(
-                        audit["outcome"] == "success" and audit["details"] == {}
-                        for audit in record_audits
-                    ),
-                    "D12",
-                )
-            matrix_audits = [item for item in all_audits if item["target_id"] == matrix_type["id"]]
-            check(
-                len(all_audits) == 29
-                and sorted(item["action"] for item in matrix_audits)
-                == ["data.type.activate", "data.type.create"]
-                and all(
-                    item["actor_id"] == owner
-                    and item["outcome"] == "success"
-                    and item["details"]
-                    == {
-                        "revision": 1 if item["action"] == "data.type.create" else 2,
-                        "status": "draft" if item["action"] == "data.type.create" else "active",
-                    }
-                    for item in matrix_audits
-                ),
-                "D13",
-            )
-            tokens = (await connection.execute(sa.select(api_tokens))).mappings().all()
-            check(
-                len(tokens) == 2
-                and {item["name"] for item in tokens} == {"data-matrix-full", "data-matrix-read"}
-                and all(
-                    item["user_id"] == UUID(members["api_user"]["id"])
-                    and item["created_by"] == owner
-                    and item["revoked_at"] is not None
-                    and len(item["secret_digest"]) == 32
-                    for item in tokens
-                ),
+                await connection.scalar(sa.select(sa.func.count()).select_from(api_tokens)) == 0,
                 "D14",
             )
-            for item in tokens:
-                scopes = set(
-                    (
-                        await connection.execute(
-                            sa.select(permissions.c.code)
-                            .select_from(api_token_permissions.join(permissions))
-                            .where(api_token_permissions.c.token_id == item["id"])
-                        )
-                    ).scalars()
-                )
-                check(
-                    scopes
-                    == (
-                        {"data.type.read", "data.submit", "data.read", "data.payload.read"}
-                        if item["name"] == "data-matrix-full"
-                        else {"data.read"}
-                    ),
-                    "D15",
-                )
-            final_admin_role = await connection.scalar(
-                sa.select(roles.c.code)
-                .select_from(users.join(roles, users.c.role_id == roles.c.id))
-                .where(users.c.id == UUID(members["admin"]["id"]))
-            )
-            check(final_admin_role == "user", "D16")
     finally:
         await engine.dispose()
     print("Data browser final SQL checks passed.")

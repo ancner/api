@@ -5,6 +5,7 @@ import {
   request as apiRequests,
   type Page,
 } from '@playwright/test';
+import { openAccount } from './account';
 const barrier = () => {
   let release = () => {};
   const promise = new Promise<void>((resolve) => {
@@ -56,9 +57,7 @@ test('B13-COOKIE late real rejection settles before cross-account login and relo
   );
   await login(page, admin.username, admin.password);
   const old = (await oldProfile).request().headers().authorization ?? '';
-  await expect(
-    page.getByRole('heading', { name: '个人资料', exact: true }),
-  ).toBeVisible();
+  await openAccount(page);
   phase('cookie-create');
   await page.getByRole('link', { name: '用户管理', exact: true }).click();
   await page.getByRole('button', { name: '创建用户', exact: true }).click();

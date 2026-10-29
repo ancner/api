@@ -182,7 +182,7 @@ for (const mode of ['committed', 'rejected'] as const) {
       expect(posts).toBe(1);
       expect(refreshes).toBe(0);
       await expect(
-        page.getByRole('heading', { name: '个人资料', exact: true }),
+        page.getByRole('heading', { name: '概览', exact: true }),
       ).toBeVisible();
       await expect(
         page.getByLabel('API Token 原文', { exact: true }),

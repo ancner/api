@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
+import { openAccount } from './account';
 
 type Task = {
   id: string;
@@ -58,9 +59,7 @@ async function login(page: Page, root: { username: string; password: string }) {
   const result = await reply;
   expect(result.status()).toBe(200);
   const access: string = (await result.json()).data.access_token;
-  await expect(
-    page.getByRole('heading', { name: '个人资料', exact: true }),
-  ).toBeVisible();
+  await openAccount(page);
   await page.getByLabel('当前密码', { exact: true }).fill(root.password);
   await page.getByRole('button', { name: '验证密码', exact: true }).click();
   await expect(

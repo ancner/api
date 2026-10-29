@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
+import { openAccount } from './account';
 
 test('B16-ROUTES direct routes keyboard pagination and explicit read recovery', async ({
   page,
@@ -129,9 +130,7 @@ test('B16-ROUTES direct routes keyboard pagination and explicit read recovery', 
     const me = (await (await profile).json()).data as {
       id: string;
     };
-    await expect(
-      page.getByRole('heading', { name: '个人资料', exact: true }),
-    ).toBeVisible();
+    await openAccount(page);
     phase('routes-direct');
     const routes = [
       ['/account', '个人资料'],

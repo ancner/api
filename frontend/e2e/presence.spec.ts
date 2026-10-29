@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
+import { openAccount } from './account';
 
 type Device = {
   id: string;
@@ -55,9 +56,7 @@ async function login(
   const response = await reply;
   expect(response.status()).toBe(200);
   const access: string = (await response.json()).data.access_token;
-  await expect(
-    page.getByRole('heading', { name: '个人资料', exact: true }),
-  ).toBeVisible();
+  await openAccount(page);
   return access;
 }
 async function logout(page: Page) {

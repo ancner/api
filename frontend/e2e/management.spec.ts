@@ -45,7 +45,7 @@ test('B08-MANAGE administrator bounds reset conversion and other session', async
     const response = await profile;
     await expect(
       target.getByRole('heading', {
-        name: temporary ? '设置你的新密码' : '个人资料',
+        name: temporary ? '设置你的新密码' : '概览',
         exact: true,
       }),
     ).toBeVisible();

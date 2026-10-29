@@ -1,11 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
+import { openAccount } from './account';
 
 const base = 'http://api.test:8080';
 const credentials: { username: string; password: string; setup_code: string } =
   JSON.parse(readFileSync('/credentials/appliance.json', 'utf8'));
 const account = (page: Page) =>
   page.getByRole('heading', { name: '个人资料', exact: true });
+const landing = (page: Page) =>
+  page.getByRole('heading', { name: '概览', exact: true });
 async function login(page: Page, recovering = false) {
   await expect(
     page.getByRole('button', { name: '登录', exact: true }),
@@ -15,7 +18,7 @@ async function login(page: Page, recovering = false) {
   await page.getByRole('button', { name: '登录', exact: true }).click();
   // Explicit recovery waits the approved 10 seconds before superseding an
   // unknown operation. Other logins retain the original assertion deadline.
-  await expect(account(page)).toBeVisible(
+  await expect(landing(page)).toBeVisible(
     recovering ? { timeout: 15_000 } : {},
   );
 }
@@ -62,6 +65,7 @@ test('B25-HTTP shared refresh new pages logout and HTTPS separation', async ({
     }
   });
   await login(page);
+  await openAccount(page);
   await page.getByLabel('当前密码', { exact: true }).fill(credentials.password);
   await page.getByRole('button', { name: '验证密码', exact: true }).click();
   await expect(page.getByText('密码验证完成，可以继续操作。')).toBeVisible();

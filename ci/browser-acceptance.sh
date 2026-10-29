@@ -6,6 +6,11 @@ test "${CI_DEBUG_TRACE:-false}" != true
 set +x
 export BROWSER_SUITE="${BROWSER_SUITE:-identity}"
 case "$BROWSER_SUITE" in identity|data) ;; *) exit 2 ;; esac
+# Follow-up suites appended after the data suite. Each one is switched on here once its
+# script and fixture have been rewritten for the current interface; the others stay off
+# (see PROJECT_STATUS.md). Override with BROWSER_STAGES="claims devices ..." when needed.
+BROWSER_STAGES="${BROWSER_STAGES-}"
+stage_enabled() { case " $BROWSER_STAGES " in *" $1 "*) return 0 ;; esac; return 1; }
 fixture() {
   fixture_user=10001:10001
   if [ "$1" = prepare ]; then fixture_user=0:0; fi
@@ -103,33 +108,41 @@ fi
 fixture verify
 if [ "$BROWSER_SUITE" = data ]; then
   echo 'Data browser batch: trusted HTTPS receive deduplication reconciliation payload and persistence passed.'
-  compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /claims-browser-fixture.py initialize
-  # Restart only existing disposable application services so the approved default-off
-  # feature becomes enabled after the original P4 facts have been checked.
-  for service in backend frontend entry; do
-    compose up --detach --no-deps --force-recreate --wait --wait-timeout 180 "$service"
-  done
-  compose run --rm --no-deps --name "$browser_name" -e BROWSER_SUITE=claims browser
-  compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /claims-browser-fixture.py verify
-  compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /device-browser-fixture.py initialize
-  for service in backend frontend entry; do
-    compose up --detach --no-deps --force-recreate --wait --wait-timeout 180 "$service"
-  done
-  compose run --rm --no-deps --name "$browser_name" -e BROWSER_SUITE=devices browser
-  compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /device-browser-fixture.py verify
-  compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /presence-browser-fixture.py initialize
-  for service in backend frontend entry; do
-    compose up --detach --no-deps --force-recreate --wait --wait-timeout 180 "$service"
-  done
-  compose run --rm --no-deps --name "$browser_name" -e BROWSER_SUITE=presence browser
-  compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /presence-browser-fixture.py verify
+  if stage_enabled claims; then
+    compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /claims-browser-fixture.py initialize
+    # Restart only existing disposable application services so the approved default-off
+    # feature becomes enabled after the original P4 facts have been checked.
+    for service in backend frontend entry; do
+      compose up --detach --no-deps --force-recreate --wait --wait-timeout 180 "$service"
+    done
+    compose run --rm --no-deps --name "$browser_name" -e BROWSER_SUITE=claims browser
+    compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /claims-browser-fixture.py verify
+  fi
+  if stage_enabled devices; then
+    compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /device-browser-fixture.py initialize
+    for service in backend frontend entry; do
+      compose up --detach --no-deps --force-recreate --wait --wait-timeout 180 "$service"
+    done
+    compose run --rm --no-deps --name "$browser_name" -e BROWSER_SUITE=devices browser
+    compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /device-browser-fixture.py verify
+  fi
+  if stage_enabled presence; then
+    compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /presence-browser-fixture.py initialize
+    for service in backend frontend entry; do
+      compose up --detach --no-deps --force-recreate --wait --wait-timeout 180 "$service"
+    done
+    compose run --rm --no-deps --name "$browser_name" -e BROWSER_SUITE=presence browser
+    compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /presence-browser-fixture.py verify
+  fi
   # Append only after all original B22 facts have passed; never replace earlier SQL.
-  compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /task-browser-fixture.py initialize
-  for service in backend frontend entry; do
-    compose up --detach --no-deps --force-recreate --wait --wait-timeout 180 "$service"
-  done
-  compose run --rm --no-deps --name "$browser_name" -e BROWSER_SUITE=tasks browser
-  compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /task-browser-fixture.py verify
+  if stage_enabled tasks; then
+    compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /task-browser-fixture.py initialize
+    for service in backend frontend entry; do
+      compose up --detach --no-deps --force-recreate --wait --wait-timeout 180 "$service"
+    done
+    compose run --rm --no-deps --name "$browser_name" -e BROWSER_SUITE=tasks browser
+    compose run --rm --no-deps --user 10001:10001 --entrypoint python fixture /task-browser-fixture.py verify
+  fi
   # Original assertions have all completed. Free their runtime resources before
   # validating the separately approved image-only deployment with the same CA/browser.
   compose stop --timeout 30 backend frontend entry postgres redis

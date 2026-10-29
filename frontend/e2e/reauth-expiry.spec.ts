@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
+import { openAccount } from './account';
 
 test('B10-EXPIRY natural reauthentication expiry shared near-expiry refresh and recovery', async ({
   page,
@@ -21,9 +22,7 @@ test('B10-EXPIRY natural reauthentication expiry shared near-expiry refresh and 
   await page.getByLabel('账号', { exact: true }).fill(root.username);
   await page.getByLabel('密码', { exact: true }).fill(root.password);
   await page.getByRole('button', { name: '登录', exact: true }).click();
-  await expect(
-    page.getByRole('heading', { name: '个人资料', exact: true }),
-  ).toBeVisible();
+  await openAccount(page);
   const reauthenticate = async () => {
     await page.getByLabel('当前密码', { exact: true }).fill(root.password);
     await page.getByRole('button', { name: '验证密码', exact: true }).click();
