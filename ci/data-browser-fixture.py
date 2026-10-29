@@ -178,8 +178,9 @@ async def verify(secret: str, members: dict) -> None:
             )
             by_record = {item["record_id"]: item["status"] for item in states}
             check(
-                sorted(by_record[item["id"]] for item in records) == ["unused", "used"]
-                and by_record[guest[0]["id"]] == "unused",
+                sorted(by_record.get(item["id"], "unused") for item in records)
+                == ["unused", "used"]
+                and by_record.get(guest[0]["id"], "unused") == "unused",
                 "D09",
             )
             audits = (

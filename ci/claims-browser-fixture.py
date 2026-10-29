@@ -78,14 +78,14 @@ async def capture_baseline() -> dict:
     engine = create_async_engine(os.environ["API_DATABASE_URL"], hide_parameters=True)
     try:
         async with engine.connect() as connection:
-            # Data suite leftovers: two models' three records, each with its record state.
+            # Data suite leftovers: three records; only the one it marked "used" has a state row.
             check(
                 await connection.scalar(sa.select(sa.func.count()).select_from(data_records)) == 3,
                 "C01",
             )
             check(
                 await connection.scalar(sa.select(sa.func.count()).select_from(data_publications))
-                == 3,
+                == 1,
                 "C01",
             )
             check(
@@ -159,7 +159,12 @@ async def verify(original: dict, secret: str) -> None:
             )
             # Record 1 reported succeeded, record 2 released then claimed again, record 3 untouched.
             check(
-                {order[row["record_id"]]: row["status"] for row in states}
+                {
+                    seq: next(
+                        (r["status"] for r in states if order[r["record_id"]] == seq), "unused"
+                    )
+                    for seq in (1, 2, 3)
+                }
                 == {1: "succeeded", 2: "used", 3: "unused"},
                 "C05",
             )
