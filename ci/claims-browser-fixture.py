@@ -15,7 +15,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from api_platform.infrastructure.claim_schema import data_claim_requests, data_publications
+from api_platform.infrastructure.claim_schema import data_claim_requests
 from api_platform.infrastructure.data_schema import (
     data_key_bindings,
     data_records,
@@ -30,12 +30,20 @@ from api_platform.infrastructure.identity_schema import (
     security_audit_events,
     users,
 )
+from api_platform.infrastructure.status_schema import (
+    data_access_keys,
+    data_record_states,
+    data_type_settings,
+)
 
 BASELINE = (
     data_key_bindings,
     data_routes,
     data_types,
     data_records,
+    data_record_states,
+    data_type_settings,
+    data_access_keys,
     users,
     auth_sessions,
     refresh_credentials,
@@ -84,8 +92,8 @@ async def capture_baseline() -> dict:
                 "C01",
             )
             check(
-                await connection.scalar(sa.select(sa.func.count()).select_from(data_publications))
-                == 1,
+                await connection.scalar(sa.select(sa.func.count()).select_from(data_record_states))
+                == 3,
                 "C01",
             )
             check(
@@ -151,7 +159,7 @@ async def verify(original: dict, secret: str) -> None:
             states = (
                 (
                     await connection.execute(
-                        sa.select(data_publications).where(data_publications.c.type_id == type_id)
+                        sa.select(data_record_states).where(data_record_states.c.type_id == type_id)
                     )
                 )
                 .mappings()

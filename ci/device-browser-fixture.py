@@ -30,6 +30,7 @@ from api_platform.infrastructure.identity_schema import (
     security_audit_events,
     users,
 )
+from api_platform.infrastructure.status_schema import data_record_states
 
 claims = runpy.run_path(
     str(Path(__file__).with_name("claims-browser-fixture.py")),
@@ -180,7 +181,7 @@ async def verify(original: dict, secret: str) -> None:
             published = (
                 (
                     await conn.execute(
-                        sa.select(data_publications).where(data_publications.c.type_id == type_id)
+                        sa.select(data_record_states).where(data_record_states.c.type_id == type_id)
                     )
                 )
                 .mappings()

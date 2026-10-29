@@ -24,7 +24,6 @@ from api_platform.bootstrap.initialize_admin import initialize
 from api_platform.bootstrap.register_data_keys import register
 from api_platform.bootstrap.settings import Settings
 from api_platform.domain.data_definition import decode_definition
-from api_platform.infrastructure.claim_schema import data_publications
 from api_platform.infrastructure.data_crypto import AeadDataProtector
 from api_platform.infrastructure.data_json import JcsCanonicalizer, decode_payload
 from api_platform.infrastructure.data_schema import data_key_bindings, data_records, data_types
@@ -36,6 +35,7 @@ from api_platform.infrastructure.identity_schema import (
     users,
 )
 from api_platform.infrastructure.passwords import Argon2Passwords, PasswordWorker
+from api_platform.infrastructure.status_schema import data_record_states
 
 
 def check(condition: bool, code: str) -> None:
@@ -170,7 +170,7 @@ async def verify(secret: str, members: dict) -> None:
             states = (
                 (
                     await connection.execute(
-                        sa.select(data_publications.c.record_id, data_publications.c.status)
+                        sa.select(data_record_states.c.record_id, data_record_states.c.status)
                     )
                 )
                 .mappings()

@@ -19,7 +19,7 @@ spec.loader.exec_module(fixture)
 class TaskFixtureTests(unittest.IsolatedAsyncioTestCase):
     def test_baseline_covers_every_table_without_duplicates(self):
         names = [t.name for t in fixture.TABLES]
-        self.assertEqual(len(names), 21)
+        self.assertEqual(len(names), 24)
         self.assertEqual(len(set(names)), len(names))
         self.assertEqual(set(names), set(metadata.tables))
 
