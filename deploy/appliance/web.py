@@ -312,5 +312,10 @@ def create_app(
         except Exception:
             return failure(503, "DEPLOYMENT_UNAVAILABLE")
 
+    # The business app registers its generic /{route}/{method} dispatcher last; the endpoints
+    # above must be matched before it, otherwise it answers them with 404.
+    own = {"/healthz", "/api/v1/setup/status", "/api/v1/setup/administrator"}
+    mine = [item for item in app.router.routes if getattr(item, "path", None) in own]
+    app.router.routes[:] = mine + [item for item in app.router.routes if item not in mine]
     app.mount("/", Spa(directory=str(static), html=True, check_dir=True))
     return Boundary(app, public)
