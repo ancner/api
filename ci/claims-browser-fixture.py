@@ -204,7 +204,7 @@ async def verify(original: dict, secret: str) -> None:
             allocated = [row for row in audits if row["action"] == "data.claim.allocate"]
             by_id = {row["id"]: row for row in requests}
             check(len(allocated) == 3, "C11")
-            check(Counter(row["target_id"] for row in allocated) == Counter(by_id), "C13")
+            check(Counter(row["target_id"] for row in allocated) == Counter(by_id.keys()), "C13")
             check(all(row["actor_id"] == root for row in allocated), "C14")
             check(all(row["details"] == {"outcome": "allocated"} for row in allocated), "C15")
             raw = [row for row in audits if row["action"] == "data.claim.payload.read"]
