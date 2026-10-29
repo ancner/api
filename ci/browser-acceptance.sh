@@ -7,9 +7,9 @@ set +x
 export BROWSER_SUITE="${BROWSER_SUITE:-identity}"
 case "$BROWSER_SUITE" in identity|data) ;; *) exit 2 ;; esac
 # Follow-up suites appended after the data suite. Each one is switched on here once its
-# script and fixture have been rewritten for the current interface; the others stay off
-# (see PROJECT_STATUS.md). Override with BROWSER_STAGES="claims devices ..." when needed.
-BROWSER_STAGES="${BROWSER_STAGES-}"
+# script and fixture have been rewritten for the current interface. Override with
+# BROWSER_STAGES="" (none) or a subset to narrow a run (see PROJECT_STATUS.md).
+BROWSER_STAGES="${BROWSER_STAGES-claims devices presence tasks}"
 stage_enabled() { case " $BROWSER_STAGES " in *" $1 "*) return 0 ;; esac; return 1; }
 fixture() {
   fixture_user=10001:10001

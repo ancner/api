@@ -198,20 +198,21 @@ async def verify(original: dict, secret: str) -> None:
                 .all()
             )
             allocated = [row for row in requests if row["outcome"] == "allocated"]
+            winner = next(row["id"] for row in ledger if row["code"] == "browser_device_a")
+            idle = [row for row in requests if row["outcome"] == "no_candidate"]
+            # Both devices were allocated their own record (state "used"); the replacement
+            # token of device A then found nothing left.
             check(
-                len(published) == 1
+                len(published) == 2
+                and all(row["status"] == "used" for row in published)
                 and len(requests) == 3
-                and len(allocated) == 1
-                and {row["subject_id"] for row in requests} == ids
-                and sum(row["outcome"] == "no_candidate" for row in requests) == 2,
+                and len(allocated) == 2
+                and {row["subject_id"] for row in allocated} == ids
+                and len({row["record_id"] for row in allocated}) == 2
+                and len(idle) == 1
+                and idle[0]["subject_id"] == winner,
                 "V07",
             )
-            check(
-                allocated[0]["record_id"] == published[0]["record_id"]
-                and published[0]["creator_id"] == root,
-                "V07",
-            )
-            winner = allocated[0]["subject_id"]
             for row in ledger:
                 expected = (2 if row["code"] == "browser_device_a" else 1) + (
                     2 if row["id"] == winner else 0

@@ -138,10 +138,11 @@ test('B17-DATA encrypted receive reject view and logout', async ({ page }) => {
   await form.getByRole('button', { name: '完成', exact: true }).click();
 
   phase('data-list');
+  await expect(page.getByText(/^共 \d+ 条$/).first()).toBeVisible();
   await page
     .getByRole('combobox', { name: '数据模型', exact: true })
     .selectOption({ value: typeId });
-  const rows = page.getByRole('row').filter({ hasText: '管理员（admin）' });
+  const rows = page.getByRole('row').filter({ hasText: '未使用' });
   await expect(rows).toHaveCount(2);
   await expect(
     rows.first().getByRole('cell', { name: 'test', exact: true }),
@@ -225,6 +226,12 @@ test('B18-PUBLIC per-method public access through the real entry', async ({
     data: record(account, fixture.secret),
   });
   // A client without cookies or tokens: whatever it can do is open to anyone.
+  const note = (status: number) => {
+    test.info().annotations.push({
+      type: 'appliance-http-status',
+      description: String(status),
+    });
+  };
   const guest = await request.newContext({ baseURL: 'https://api.test:8443' });
   try {
     phase('matrix-login');
@@ -235,6 +242,7 @@ test('B18-PUBLIC per-method public access through the real entry', async ({
     phase('matrix-closed');
     // Every method defaults to members only, so a guest is turned away.
     const closed = await guest.post('/api/v1/open/create', { data: body('a') });
+    note(closed.status());
     expect([401, 403, 404]).toContain(closed.status());
 
     phase('matrix-open');
@@ -260,20 +268,24 @@ test('B18-PUBLIC per-method public access through the real entry', async ({
     const created = await guest.post('/api/v1/open/create', {
       data: body('a'),
     });
+    note(created.status());
     expect(created.status()).toBe(201);
     expect((await created.json()).id).toBe(1);
     expect(created.headers()['cache-control']).toContain('no-store');
     const again = await guest.post('/api/v1/open/create', { data: body('a') });
+    note(again.status());
     expect(again.status()).toBe(409);
     // Only the opened method is public; reading stays closed.
     const listed = await guest.post('/api/v1/open/list', {
       data: { model: code },
     });
+    note(listed.status());
     expect([401, 403, 404]).toContain(listed.status());
 
     phase('matrix-list');
     await drawer.getByRole('button', { name: '关闭', exact: true }).click();
     await page.getByRole('link', { name: '数据列表', exact: true }).click();
+    await expect(page.getByText(/^共 \d+ 条$/).first()).toBeVisible();
     await page
       .getByRole('combobox', { name: '数据模型', exact: true })
       .selectOption({ label: '公开接口验收（browser_matrix）' });

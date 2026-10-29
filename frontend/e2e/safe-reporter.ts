@@ -56,6 +56,11 @@ export default class SafeReporter implements Reporter {
       'device-replacement',
       'device-cleanup',
       'claim-login',
+      'claim-setup',
+      'claim-first',
+      'claim-report',
+      'claim-second',
+      'claim-list',
       'data-type-picker',
       'data-definition-assistant',
       'claim-type-picker',
@@ -260,7 +265,7 @@ export default class SafeReporter implements Reporter {
                   ? 'network'
                   : 'assertion',
             line: location ? Number(location[1]) : 0,
-            ...(id === 'B24-AUTO' &&
+            ...((id === 'B24-AUTO' || id === 'B18-PUBLIC') &&
             /^[1-5][0-9]{2}$/.test(applianceStatus ?? '')
               ? { httpStatus: Number(applianceStatus) }
               : {}),

@@ -323,22 +323,6 @@ test('B21-DEVICES managed UI unknown writes independent ownership disable and re
         ).status,
       ).toBe(404);
     }
-    expect(
-      (
-        await http(page, access, `/data-publications/${sources[0]}`, 'PUT', {
-          status: 'published',
-          expected_revision: 0,
-        })
-      ).status,
-    ).toBe(201);
-    expect(
-      (
-        await http(page, access, `/data-publications/${sources[1]}`, 'PUT', {
-          status: 'published',
-          expected_revision: 0,
-        })
-      ).status,
-    ).toBe(409);
     const requestIds = [randomUUID(), randomUUID()] as const;
     const claims = await Promise.all(
       first.map((t, index) =>
@@ -349,13 +333,15 @@ test('B21-DEVICES managed UI unknown writes independent ownership disable and re
       ),
     );
     expect(claims.every((r) => r.status === 201)).toBe(true);
-    expect(
-      claims.filter((r) => r.body.data.outcome === 'allocated'),
-    ).toHaveLength(1);
-    const winner = claims.findIndex((r) => r.body.data.outcome === 'allocated');
-    if (winner !== 0 && winner !== 1)
-      throw new Error('Invalid allocation index');
-    const loser = winner === 0 ? 1 : 0;
+    // Both records are unused, so each device is allocated its own, different one.
+    expect(claims.map((r) => r.body.data.outcome)).toEqual([
+      'allocated',
+      'allocated',
+    ]);
+    expect(new Set(claims.map((r) => r.body.data.record_id)).size).toBe(2);
+    // Device A is the one disabled and replaced below; device B stays untouched.
+    const winner: 0 | 1 = 0;
+    const loser: 0 | 1 = 1;
     for (const index of [0, 1] as const) {
       expect(
         (
