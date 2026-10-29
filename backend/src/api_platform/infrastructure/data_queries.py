@@ -109,9 +109,16 @@ class SqlQueryRepository:
             )
         if filters.after is not None:
             conditions.append(data_records.c.seq > filters.after)
+        postgres = self._work.session.get_bind().dialect.name == "postgresql"
         for key, value in filters.where:
             element = data_records.c.projection[key]
-            if isinstance(value, bool):
+            if postgres:
+                # Compare JSON values themselves: casting the text of a row whose field holds
+                # another type to float/boolean would make PostgreSQL fail the whole query.
+                conditions.append(
+                    element == sa.literal(value, type_=data_records.c.projection.type)
+                )
+            elif isinstance(value, bool):
                 conditions.append(element.as_boolean() == value)
             elif isinstance(value, int | float):
                 conditions.append(element.as_float() == float(value))
