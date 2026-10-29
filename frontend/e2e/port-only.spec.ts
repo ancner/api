@@ -147,6 +147,7 @@ test('B27-HTTP storage whitelist invalid binding and unavailable storage refuse 
     .annotations.push({ type: 'phase', description: 'http-shared-storage' });
   await page.goto(base + '/login');
   await login(page);
+  await openAccount(page);
   expect(
     await page.evaluate(async () => {
       const db = await new Promise<IDBDatabase>((resolve) => {
@@ -237,6 +238,7 @@ test('B26-HTTP consumed response loss cannot be replayed by another page', async
   test.info().annotations.push(progress);
   await page.goto(base + '/login');
   await login(page);
+  await openAccount(page);
   let consumed = false;
   await page.route('**/api/v1/auth/refresh', async (route) => {
     const response = await route.fetch();
