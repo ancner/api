@@ -233,12 +233,19 @@ test('B14-OUTAGES real Redis PostgreSQL failure and explicit recovery', async ({
       ['API Token', '我的 API Token'],
       ['安全审计', '安全审计'],
     ] as const) {
-      // Narrow screens keep the sidebar behind the menu button.
-      if (width < 768)
+      // Narrow screens keep the sidebar behind the menu button; it stays open when the
+      // chosen page is the one already shown (its close button is then present).
+      const entry = page.getByRole('link', { name: navigation, exact: true });
+      if (
+        width < 768 &&
+        (await page
+          .getByRole('button', { name: '关闭导航', exact: true })
+          .count()) === 0
+      )
         await page
           .getByRole('button', { name: '打开导航', exact: true })
           .click();
-      await page.getByRole('link', { name: navigation, exact: true }).click();
+      await entry.click();
       await expect(
         page.getByRole('heading', { name: heading, exact: true }),
       ).toBeVisible();
