@@ -25,6 +25,7 @@ from api_platform.presentation.auth import (
     single_header,
     success,
 )
+from api_platform.presentation.client import client_ip
 
 router = APIRouter(prefix="/api/v1")
 
@@ -101,7 +102,7 @@ async def change_password(request: Request) -> JSONResponse:
     if credential is None:
         raise AuthenticationFailed
     csrf = single_header(request, "x-csrf-token")
-    peer = request.client.host if request.client else ""
+    peer = client_ip(request)
     await service.password_preflight(actor, credential, csrf, origin, peer)
     json_source(request)
     payload = await body(request, ChangePasswordBody)
@@ -180,7 +181,7 @@ async def reauthenticate(request: Request) -> JSONResponse:
     if credential is None:
         raise AuthenticationFailed
     csrf = single_header(request, "x-csrf-token")
-    peer = request.client.host if request.client else ""
+    peer = client_ip(request)
     await service.reauth_preflight(actor, credential, csrf, origin, peer)
     json_source(request)
     payload = await body(request, PasswordBody)

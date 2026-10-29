@@ -20,6 +20,7 @@ from api_platform.bootstrap.device_presence_operations import ComposedPresenceOp
 from api_platform.bootstrap.resources import Resources
 from api_platform.bootstrap.settings import Settings
 from api_platform.bootstrap.task_operations import ComposedTaskOperations
+from api_platform.domain.client_address import parse_trusted_proxies
 from api_platform.infrastructure.data_json import decode_payload
 from api_platform.presentation.auth import router as auth_router
 from api_platform.presentation.data_claims import router as data_claims_router
@@ -55,11 +56,13 @@ def create_app(
     data_config = DataSettings()
     if data_config.claims_enabled and not data_config.enabled:
         raise DataUnavailableError()
+    trusted_proxies = parse_trusted_proxies(config.trusted_proxies)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with resource_factory(config) as resources:
             app.state.resources = resources
+            app.state.trusted_proxies = trusted_proxies
             app.state.authentication = (
                 ComposedAuthOperations(
                     resources,

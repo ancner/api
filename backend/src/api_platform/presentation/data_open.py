@@ -16,6 +16,7 @@ from api_platform.application.data_types import DataActor
 from api_platform.domain.data_routes import CODE_PATTERN, RESERVED_ROUTE_CODES
 from api_platform.domain.data_rules import Json
 from api_platform.presentation.auth import ProtocolFailure, bearer
+from api_platform.presentation.client import client_ip
 from api_platform.presentation.data_types import request_body
 
 router = APIRouter(prefix="/api/v1")
@@ -62,7 +63,7 @@ async def dispatch(route: str, method: str, request: Request) -> JSONResponse:
         route,
         method,
         payload,
-        request.client.host if request.client else "unknown",
+        client_ip(request, "unknown"),
         request.state.request_id,
     )
     return JSONResponse(

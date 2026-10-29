@@ -24,6 +24,7 @@ from api_platform.application.identity_tokens import TokenMetadata
 from api_platform.domain.data_routes import settable_methods
 from api_platform.domain.data_rules import Json
 from api_platform.presentation.auth import EmptyBody, ProtocolFailure, bearer, body, success
+from api_platform.presentation.client import client_ip
 from api_platform.presentation.data_types import request_body
 from api_platform.presentation.identity import identifier, json_source, metadata
 
@@ -291,7 +292,7 @@ class PublicResultBody(EmptyBody):
 
 
 def address(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
+    return client_ip(request, "unknown")
 
 
 def optional_id(value: str | None) -> UUID | None:

@@ -20,6 +20,7 @@ from api_platform.application.identity_sessions import (
     SessionTokens,
     SessionUser,
 )
+from api_platform.presentation.client import client_ip
 
 router = APIRouter(prefix="/api/v1/auth")
 
@@ -267,7 +268,7 @@ async def execute(request: Request, kind: str) -> JSONResponse:
         csrf = single_header(request, "x-csrf-token")
         if credential is None:
             raise AuthenticationCsrfFailed if kind == "login" else AuthenticationFailed
-        peer = request.client.host if request.client else ""
+        peer = client_ip(request)
         await service.preflight(kind, credential, csrf, origin, peer)
         payload = await body(request, LoginBody if kind == "login" else EmptyBody)
         if kind == "login":

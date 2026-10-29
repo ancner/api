@@ -14,6 +14,8 @@ x-app: &app
     API_AUTH_CSRF_KEY: ${API_AUTH_CSRF_KEY:?Set the independent trial CSRF key}
     API_AUTH_ALLOWED_ORIGINS: ${API_AUTH_ALLOWED_ORIGINS:?Set the exact HTTPS Origin}
     API_AUTH_DEVELOPMENT_COOKIE_INSECURE: "false"
+    # Reverse proxies whose X-Forwarded-For is believed (IPs/networks, ADR-049); empty = none.
+    API_TRUSTED_PROXIES: ${API_TRUSTED_PROXIES:-}
     API_DATA_ENABLED: ${API_DATA_ENABLED:-false}
     API_DATA_CLAIMS_ENABLED: ${API_DATA_CLAIMS_ENABLED:-false}
     API_DATA_ENCRYPTION_KEYS: ${API_DATA_ENCRYPTION_KEYS:-}

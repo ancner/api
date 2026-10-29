@@ -8,6 +8,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
+from api_platform.domain.client_address import parse_trusted_proxies
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -30,9 +32,12 @@ class Settings(BaseSettings):
     db_lock_timeout_ms: int = Field(default=3000, ge=1)
     redis_timeout_seconds: float = Field(default=3, gt=0, le=120)
     redis_max_connections: int = Field(default=20, ge=1, le=1000)
+    # Reverse proxies whose X-Forwarded-For is believed, as IPs/networks (ADR-049); empty = none.
+    trusted_proxies: str = ""
 
     @model_validator(mode="after")
     def validate_presence(self) -> "Settings":
+        parse_trusted_proxies(self.trusted_proxies)
         if self.device_tasks_enabled and not self.devices_enabled:
             raise ValueError("Device tasks require device management")
         if self.device_presence_enabled and not self.devices_enabled:
