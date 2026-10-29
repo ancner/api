@@ -28,6 +28,7 @@ from api_platform.application.identity_tokens import (
     TokenVault,
 )
 from api_platform.application.transactions import UnitOfWork
+from api_platform.domain.data_limits import MAX_VALUE_LENGTH, applicable, counter_key, parse_rules
 from api_platform.domain.data_rules import DataValidationError, Json
 
 NEVER_DAYS = 36500  # "no expiry" keys last a century; clients treat >= year 2100 as unlimited
@@ -209,7 +210,7 @@ PublicFactory = Callable[[], AbstractAsyncContextManager[PublicWork]]
 class PublicLimiter(Protocol):
     """Raises AuthenticationRateLimited when the caller exceeds the model's limit."""
 
-    async def check(self, key: str, limit: int) -> None: ...
+    async def check(self, key: str, limit: int, window: int = 60) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -238,6 +239,34 @@ class PublicService:
             limiter,
         )
 
+    async def check_rules(
+        self,
+        type_id: UUID,
+        settings: TypeSettings,
+        method: str,
+        body: dict[str, Json],
+        address: str,
+        guest: bool,
+    ) -> None:
+        """Count this call against every rule of the model that applies to it (ADR-048).
+
+        A rule needing an open field the request lacks (or carries as something other than a
+        short string) is a validation error, not a shared bucket. Counting stops at the first
+        rule over its limit."""
+        rules = parse_rules(settings.rate_rules, settings.open_fields) or []
+        due = applicable(rules, method, guest)
+        needed = {name for _, rule in due for name in rule.by if name != "ip"}
+        values: dict[str, str] = {}
+        for name in needed:
+            value = body.get(name)
+            if not isinstance(value, str) or not 1 <= len(value) <= MAX_VALUE_LENGTH:
+                raise DataValidationError()
+            values[name] = value
+        for index, rule in due:
+            await self._limiter.check(
+                counter_key(type_id, index, rule, address, values), rule.limit, rule.window
+            )
+
     async def principal(
         self,
         code: str,
@@ -261,7 +290,8 @@ class PublicService:
         )
         if mode != "public":
             raise IdentityNotFound()  # indistinguishable from an unknown model
-        limit = settings.effective_rate_limit
+        # Once the model has limit rules they replace the single per-address allowance.
+        limit = None if settings.rate_rules else settings.effective_rate_limit
         if limit is not None:
             digest = hashlib.sha256(f"{type_id}|{address}".encode()).hexdigest()
             await self._limiter.check(f"api:public:{digest}", limit)

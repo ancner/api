@@ -13,6 +13,8 @@ import {
   type TypeSettings,
 } from './contracts';
 import { accessLabels, orderLabels } from './hooks';
+import { fieldsProblem, parseFields, rulesProblem } from './rate-rule-checks';
+import { RateRules } from './rate-rules';
 import { useRouteCatalog, useRoutes, type RouteCatalog } from './routes';
 import { useDataBoundary } from './use-data-boundary';
 import type { Profile } from '@/features/auth/profile';
@@ -120,8 +122,14 @@ function RulesForm({
   const [limit, setLimit] = useState(
     value.public_rate_limit === null ? '' : String(value.public_rate_limit),
   );
+  const [fieldsText, setFieldsText] = useState(value.open_fields.join(', '));
+  const [rules, setRules] = useState(value.rate_rules);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string>();
+  const openFields = parseFields(fieldsText);
+  const limitsBad =
+    fieldsProblem(openFields) !== undefined ||
+    rulesProblem(rules, openFields) !== undefined;
   const parsedLimit = limit.trim() === '' ? null : Number(limit);
   const limitBad =
     parsedLimit !== null &&
@@ -133,6 +141,8 @@ function RulesForm({
     draft.allow_repeat_claim !== value.allow_repeat_claim ||
     draft.default_order !== value.default_order ||
     parsedLimit !== value.public_rate_limit ||
+    JSON.stringify(openFields) !== JSON.stringify(value.open_fields) ||
+    JSON.stringify(rules) !== JSON.stringify(value.rate_rules) ||
     value.submit_access !== null ||
     value.claim_access !== null ||
     JSON.stringify(Object.entries(explicit).sort()) !==
@@ -149,7 +159,7 @@ function RulesForm({
   }
 
   async function save() {
-    if (limitBad) return;
+    if (limitBad || limitsBad) return;
     setPending(true);
     setMessage(undefined);
     try {
@@ -163,6 +173,8 @@ function RulesForm({
           submit_access: null,
           claim_access: null,
           method_access: explicit,
+          open_fields: openFields,
+          rate_rules: rules,
           public_rate_limit: parsedLimit,
         },
         schema: settingsSchema.refine((v) => v.type_id === typeId),
@@ -343,6 +355,17 @@ function RulesForm({
           有接口设为公开且未设置限流：任何人都可以不限次数地调用，可能被恶意刷取。
         </p>
       )}
+      <RateRules
+        fieldsText={fieldsText}
+        onFieldsText={setFieldsText}
+        rules={rules}
+        onRules={setRules}
+        methods={[...settable, ...managerOnly].map((m) => ({
+          name: m.name,
+          label: m.label,
+        }))}
+        disabled={!manage || pending}
+      />
       {message && (
         <p role="status" className="text-sm">
           {message}
@@ -350,7 +373,7 @@ function RulesForm({
       )}
       {manage && (
         <Button
-          disabled={pending || !dirty || limitBad}
+          disabled={pending || !dirty || limitBad || limitsBad}
           onClick={() => void save()}
         >
           {pending ? '正在保存…' : '保存规则'}

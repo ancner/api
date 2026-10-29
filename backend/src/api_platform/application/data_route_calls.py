@@ -22,6 +22,7 @@ from api_platform.application.data_states import (
     StateConflict,
     StateService,
     Status,
+    TypeSettings,
     check_access,
     effective_access,
 )
@@ -179,11 +180,30 @@ class RouteCallService:
         if type_id is None:
             raise IdentityNotFound()
         call = Call(actor, route, type_id, model, body, address, request_id)
-        if await self._mode(call, name) == "closed":
+        async with self._factory() as work:
+            settings = await work.public.settings(type_id)
+        mode = effective_access(settings, name)
+        if mode == "closed":
             raise IdentityNotFound()  # switched off for this model: nobody may call it
+        if settings.rate_rules:
+            await self._limit(call, name, settings, mode)
         if route.spec.lease_seconds and name in LEASE_SWEEPS:
             await self._release_expired(call)
         return await HANDLERS[name](self, call)
+
+    async def _limit(self, call: Call, method: str, settings: TypeSettings, mode: str) -> None:
+        """Apply the model's limit rules to guests (public callers and access-key holders)."""
+        if call.actor is None:
+            if mode != "public":
+                return  # turned away as unknown further on; nothing to count
+            guest = True
+        else:
+            async with self._factory() as work:
+                context = await work.public.access(call.actor, call.type_id)
+            guest = context.guest or context.bound_type_id is not None
+        await self._public.check_rules(
+            call.type_id, settings, method, call.body, call.address, guest
+        )
 
     async def _release_expired(self, call: Call) -> None:
         """Claims that were not reported on within the lease go back to the unused state."""

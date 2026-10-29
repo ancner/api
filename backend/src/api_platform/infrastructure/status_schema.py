@@ -68,6 +68,9 @@ data_type_settings = sa.Table(
     sa.Column("public_rate_limit", sa.Integer, nullable=True),
     # Who may call each method of this model: {method: members|key|public} (ADR-047).
     sa.Column("method_access", JSONB, nullable=True),
+    # Open request fields and limit rules built on them (ADR-048).
+    sa.Column("open_fields", JSONB, nullable=True),
+    sa.Column("rate_rules", JSONB, nullable=True),
     # Shared owner/claimant principal for anonymous (public) access; created on first use.
     sa.Column(
         "public_user_id",
@@ -91,6 +94,12 @@ data_type_settings = sa.Table(
     ),
     sa.CheckConstraint(
         "method_access IS NULL OR jsonb_typeof(method_access) = 'object'", name="method_access"
+    ),
+    sa.CheckConstraint(
+        "open_fields IS NULL OR jsonb_typeof(open_fields) = 'array'", name="open_fields"
+    ),
+    sa.CheckConstraint(
+        "rate_rules IS NULL OR jsonb_typeof(rate_rules) = 'array'", name="rate_rules"
     ),
 )
 

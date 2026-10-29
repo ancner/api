@@ -57,8 +57,10 @@ RING = KeyRing({"e1": bytes(range(32))}, {"d1": bytes(range(32, 64))}, "e1", "d1
 class FakeLimiter:
     def __init__(self) -> None:
         self.calls: dict[str, int] = {}
+        self.windows: dict[str, int] = {}
 
-    async def check(self, key: str, limit: int) -> None:
+    async def check(self, key: str, limit: int, window: int = 60) -> None:
+        self.windows[key] = window
         self.calls[key] = self.calls.get(key, 0) + 1
         if self.calls[key] > limit:
             raise AuthenticationRateLimited

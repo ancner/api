@@ -47,7 +47,7 @@ async def new_device(engine, creator=None):
     return subject["id"]
 
 
-async def assert_intact(engine, subject, revision="0013_method_access"):
+async def assert_intact(engine, subject, revision="0014_open_field_limits"):
     async with engine.connect() as conn:
         assert await conn.scalar(sa.text("SELECT version_num FROM alembic_version")) == revision
         assert await conn.scalar(sa.select(devices.c.id).where(devices.c.id == subject)) == subject

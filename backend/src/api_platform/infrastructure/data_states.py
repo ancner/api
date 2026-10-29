@@ -56,6 +56,8 @@ def settings_from(
         row["public_user_id"],
         row["updated_at"],
         method_access=dict(row["method_access"] or {}),
+        open_fields=list(row["open_fields"] or []),
+        rate_rules=list(row["rate_rules"] or []),
         **inherited,
     )
 
@@ -111,6 +113,8 @@ class SqlStateRepository:
             "claim_access": value.claim_access,
             "public_rate_limit": value.public_rate_limit,
             "method_access": value.method_access,
+            "open_fields": value.open_fields,
+            "rate_rules": value.rate_rules,
             "public_user_id": value.public_user_id,
             "updated_at": value.updated_at,
         }

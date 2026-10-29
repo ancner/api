@@ -10,6 +10,7 @@ from uuid import UUID
 from api_platform.application.data_types import DataActor, DataIdentityRepository, authorize
 from api_platform.application.identity_tokens import IdentityForbidden, IdentityNotFound
 from api_platform.application.transactions import UnitOfWork
+from api_platform.domain.data_limits import parse_rules, valid_open_fields
 from api_platform.domain.data_routes import closable_methods, group_of, settable_methods
 from api_platform.domain.data_rules import DataValidationError
 
@@ -58,6 +59,9 @@ class TypeSettings:
     method_access: dict[str, MethodAccess] = field(default_factory=dict)
     route_methods: tuple[str, ...] = ()
     inherited_rate_limit: int | None = None
+    # Open request fields and the limit rules built on them (ADR-048).
+    open_fields: list[str] = field(default_factory=list)
+    rate_rules: list[dict[str, object]] = field(default_factory=list)
 
     @property
     def effective_submit(self) -> Access:
@@ -77,6 +81,8 @@ class TypeSettings:
             or self.default_order not in ORDERS
             or (self.submit_access is not None and self.submit_access not in ACCESS)
             or (self.claim_access is not None and self.claim_access not in ACCESS)
+            or not valid_open_fields(self.open_fields)
+            or parse_rules(self.rate_rules, self.open_fields) is None
             or not isinstance(self.method_access, dict)
             or any(not method_mode_ok(name, mode) for name, mode in self.method_access.items())
             or (
@@ -222,6 +228,8 @@ class StateService:
                 "claim_access",
                 "public_rate_limit",
                 "method_access",
+                "open_fields",
+                "rate_rules",
             }
             if not changes or not set(changes) <= allowed:
                 raise DataValidationError()

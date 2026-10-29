@@ -18,7 +18,7 @@ from api_platform.application.identity_sessions import (
 
 _CHECK = """
 local count = redis.call('INCR', KEYS[1])
-if count == 1 then redis.call('EXPIRE', KEYS[1], 60) end
+if count == 1 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]) or 60) end
 if count > tonumber(ARGV[1]) then return 0 end
 return 1
 """
@@ -39,10 +39,10 @@ class RedisRefreshLimiter:
             f"api:auth:refresh:ip:{address_digest}",
         )
 
-    async def _check(self, key: str, limit: int) -> None:
+    async def _check(self, key: str, limit: int, window: int = 60) -> None:
         try:
             # Redis' inherited annotation includes its sync implementation; this client is async.
-            permitted = await cast(Awaitable[int], self._redis.eval(_CHECK, 1, key, limit))
+            permitted = await cast(Awaitable[int], self._redis.eval(_CHECK, 1, key, limit, window))
         except RedisError:
             raise AuthenticationLimiterUnavailable from None
         if permitted != 1:

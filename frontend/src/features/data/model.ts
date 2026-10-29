@@ -606,10 +606,15 @@ export function openExamples(
   auth: ApiAuth,
   hasStatus = false,
   states?: StateNames,
+  openFields: string[] = [],
 ): ApiExamples {
   return call(
     `${origin}/api/v1/${routeCode}/${method}`,
-    methodBody(type, method, hasStatus, states),
+    {
+      ...methodBody(type, method, hasStatus, states),
+      // Open request fields only bucket the request for rate limiting; they are not stored.
+      ...Object.fromEntries(openFields.map((name) => [name, `<${name}>`])),
+    },
     auth,
     methodNotes[method] ?? method,
   );

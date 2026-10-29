@@ -103,6 +103,8 @@ def settings_summary(value: TypeSettings) -> dict[str, object]:
         "effective_submit_access": value.effective_submit,
         "effective_claim_access": value.effective_claim,
         "method_access": value.method_access,
+        "open_fields": value.open_fields,
+        "rate_rules": value.rate_rules,
         # What each non-manager method of the route resolves to for this model right now.
         "effective_access": {
             name: effective_access(value, name)
@@ -114,12 +116,22 @@ def settings_summary(value: TypeSettings) -> dict[str, object]:
     }
 
 
+class RateRuleBody(EmptyBody):
+    by: list[str] = Field(min_length=1, max_length=3)
+    window: int = Field(ge=1, le=86400)
+    limit: int = Field(ge=1, le=100000)
+    methods: list[str] = Field(default_factory=list, max_length=40)
+    scope: Literal["guests", "all"] = "guests"
+
+
 class SettingsBody(EmptyBody):
     allow_repeat_claim: bool | None = None
     default_order: Order | None = None
     submit_access: Access | None = None
     claim_access: Access | None = None
     method_access: dict[str, MethodAccess] | None = None
+    open_fields: list[str] | None = Field(default=None, max_length=4)
+    rate_rules: list[RateRuleBody] | None = Field(default=None, max_length=8)
     public_rate_limit: int | None = Field(default=None, ge=1, le=100000)
 
 
@@ -141,7 +153,12 @@ async def put_settings(type_id: str, request: Request) -> JSONResponse:
     json_source(request)
     parsed = cast(SettingsBody, await body(request, SettingsBody))
     # Only fields that were actually sent change; an explicit null clears the rate limit.
-    changes = {name: getattr(parsed, name) for name in parsed.model_fields_set}
+    changes = {
+        name: [item.model_dump() if isinstance(item, RateRuleBody) else item for item in value]
+        if isinstance(value := getattr(parsed, name), list)
+        else value
+        for name in parsed.model_fields_set
+    }
     value = await service.update_settings(
         actor, identifier(type_id), changes, request.state.request_id
     )

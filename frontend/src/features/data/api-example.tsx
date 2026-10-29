@@ -100,6 +100,7 @@ export function ApiExample({
     auth,
     route.status,
     route.states,
+    settings.data.open_fields,
   )[language];
   const authText: Record<ApiAuth, string> = {
     none: '公开：不需要任何认证，请求里不要带 Authorization 头。',

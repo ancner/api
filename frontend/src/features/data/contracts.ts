@@ -20,6 +20,14 @@ export type RecordStatus = (typeof recordStatuses)[number];
 export const accessModes = ['members', 'key', 'public'] as const;
 // A single interface can also be switched off for everyone.
 export const methodModes = [...accessModes, 'closed'] as const;
+export const rateRuleSchema = z.object({
+  by: z.array(z.string()),
+  window: z.number().int().min(1).max(86400),
+  limit: z.number().int().min(1).max(100000),
+  methods: z.array(z.string()),
+  scope: z.enum(['guests', 'all']),
+});
+export type RateRule = z.infer<typeof rateRuleSchema>;
 export const claimOrders = ['fifo', 'lifo', 'random'] as const;
 export const settingsSchema = z.object({
   type_id: uuid,
@@ -33,6 +41,9 @@ export const settingsSchema = z.object({
   // This model's own choice per method, and what every method resolves to right now.
   method_access: z.record(z.string(), z.enum(methodModes)),
   effective_access: z.record(z.string(), z.enum(methodModes)),
+  // Open request fields and the limit rules built on them (ADR-048).
+  open_fields: z.array(z.string()),
+  rate_rules: z.array(rateRuleSchema),
   public_rate_limit: z.number().int().min(1).max(100000).nullable(),
   updated_at: instant.nullable(),
 });

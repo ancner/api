@@ -344,7 +344,7 @@ async def test_used_task_foundation_cannot_be_downgraded(identity_engine, usage)
     async with identity_engine.connect() as conn:
         assert (
             await conn.scalar(sa.text("SELECT version_num FROM alembic_version"))
-            == "0013_method_access"
+            == "0014_open_field_limits"
         )
         assert await conn.scalar(sa.select(sa.func.count()).select_from(permissions)) == 32
 

@@ -62,7 +62,8 @@ class MemoryRedis:
                 return 1
             return 0
         if "tonumber(ARGV[1])" in script:  # fixed-window limiter
-            return 0 if self._incr(key, 60) > int(str(args[1])) else 1
+            window = int(str(args[2])) if len(args) > 2 else 60
+            return 0 if self._incr(key, window) > int(str(args[1])) else 1
         return self._incr(key, 900)  # failed-login counter
 
     async def aclose(self) -> None:
