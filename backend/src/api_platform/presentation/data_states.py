@@ -12,6 +12,7 @@ from api_platform.application.data_crypto import DataUnavailableError
 from api_platform.application.data_records import RecordMetadata
 from api_platform.application.data_states import (
     Access,
+    MethodAccess,
     Order,
     Status,
     StatusChange,
@@ -118,7 +119,7 @@ class SettingsBody(EmptyBody):
     default_order: Order | None = None
     submit_access: Access | None = None
     claim_access: Access | None = None
-    method_access: dict[str, Access] | None = None
+    method_access: dict[str, MethodAccess] | None = None
     public_rate_limit: int | None = Field(default=None, ge=1, le=100000)
 
 

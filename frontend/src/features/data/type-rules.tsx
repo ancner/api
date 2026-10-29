@@ -5,6 +5,7 @@ import { publicError } from '@/features/auth/feedback';
 import { Button } from '@/components/ui/button';
 import {
   accessModes,
+  methodModes,
   claimOrders,
   dataError,
   settingsSchema,
@@ -17,7 +18,7 @@ import { useDataBoundary } from './use-data-boundary';
 import type { Profile } from '@/features/auth/profile';
 
 type Mode = (typeof accessModes)[number];
-type Choice = Mode | 'inherit';
+type Choice = (typeof methodModes)[number] | 'inherit';
 type Method = RouteCatalog['methods'][number];
 
 /** Claim rules and, method by method, who may call this model's interfaces. */
@@ -103,7 +104,7 @@ function RulesForm({
   // choice so the first save moves it onto the per-method setting.
   const initial = (): Record<string, Choice> =>
     Object.fromEntries(
-      settable.map((m) => {
+      [...settable, ...managerOnly].map((m) => {
         const own = value.method_access[m.name];
         const legacy =
           m.group === 'submit'
@@ -127,7 +128,7 @@ function RulesForm({
     (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100000);
   const explicit = Object.fromEntries(
     Object.entries(choices).filter(([, mode]) => mode !== 'inherit'),
-  ) as Record<string, Mode>;
+  ) as Record<string, (typeof methodModes)[number]>;
   const dirty =
     draft.allow_repeat_claim !== value.allow_repeat_claim ||
     draft.default_order !== value.default_order ||
@@ -222,7 +223,8 @@ function RulesForm({
       <h3 className="pt-2 text-sm font-semibold">谁可以调用（按接口）</h3>
       <p className="text-xs leading-5 text-muted-foreground">
         每个接口单独设置。仅成员：只有登录账号或 API
-        Token；访问密钥：成员，加上持本模型专属密钥的游客（在下方签发）；公开：任何人无需认证即可调用，请务必设置限流。“默认”表示没有单独设置，按仅成员处理（旧设置过的会保留其结果）。
+        Token；访问密钥：成员，加上持本模型专属密钥的游客（在下方签发）；公开：任何人无需认证即可调用，请务必设置限流；关闭：任何人（包括管理员）都不能调用，调用会得到
+        404。删除、清空等管理接口默认只有管理员，只能选择保持默认或关闭。“默认”表示没有单独设置，按仅成员处理（旧设置过的会保留其结果）。
       </p>
       {manage && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -232,6 +234,7 @@ function RulesForm({
               ['全部公开', 'public'],
               ['全部需要密钥', 'key'],
               ['全部仅成员', 'members'],
+              ['全部关闭', 'closed'],
               ['恢复默认', 'inherit'],
             ] as const
           ).map(([label, mode]) => (
@@ -279,7 +282,7 @@ function RulesForm({
                       默认（当前：
                       {accessLabels[defaultMode(method, value, routeAccess)]}）
                     </option>
-                    {accessModes.map((mode) => (
+                    {methodModes.map((mode) => (
                       <option key={mode} value={mode}>
                         {accessLabels[mode]}
                       </option>
@@ -294,7 +297,23 @@ function RulesForm({
                   <span className="font-mono text-xs">{method.name}</span>
                   <span className="ml-1.5">{method.label}</span>
                 </td>
-                <td className="text-muted-foreground">仅管理员（不可更改）</td>
+                <td>
+                  <select
+                    className="select w-full"
+                    aria-label={`${method.name} 权限`}
+                    value={choices[method.name] ?? 'inherit'}
+                    disabled={!manage || pending}
+                    onChange={(e) =>
+                      setChoices({
+                        ...choices,
+                        [method.name]: e.target.value as Choice,
+                      })
+                    }
+                  >
+                    <option value="inherit">仅管理员（默认，不可开放）</option>
+                    <option value="closed">{accessLabels.closed}</option>
+                  </select>
+                </td>
               </tr>
             ))}
           </tbody>

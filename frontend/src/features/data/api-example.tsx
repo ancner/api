@@ -85,9 +85,12 @@ export function ApiExample({
     );
   const info = catalog.data.methods.find((m) => m.name === method);
   // Managers-only methods are not in the map and need a signed-in administrator.
-  const mode = settings.data.effective_access[method] ?? 'members';
+  const mode =
+    settings.data.method_access[method] === 'closed'
+      ? 'closed'
+      : (settings.data.effective_access[method] ?? 'members');
   const auth: ApiAuth =
-    mode === 'public' ? 'none' : mode === 'key' ? 'key' : 'member';
+    mode === 'public' ? 'none' : mode === 'key' ? 'key' : 'member'; // closed: shown as members
   const origin = window.location.origin;
   const code = openExamples(
     origin,
@@ -121,6 +124,12 @@ export function ApiExample({
         ）。这个接口当前的权限：<strong>{accessLabels[mode]}</strong>
         。在上方“谁可以调用”里修改并保存后，示例会自动更新。
       </p>
+      {mode === 'closed' && (
+        <p className="notice text-warning" role="note">
+          这个接口已关闭：任何人（包括管理员）调用都会得到
+          404。下面的示例仅供对照，需要时在上方“谁可以调用”里改回。
+        </p>
+      )}
       <div
         role="tablist"
         aria-label="接口方法"

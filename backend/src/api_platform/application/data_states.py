@@ -10,15 +10,17 @@ from uuid import UUID
 from api_platform.application.data_types import DataActor, DataIdentityRepository, authorize
 from api_platform.application.identity_tokens import IdentityForbidden, IdentityNotFound
 from api_platform.application.transactions import UnitOfWork
-from api_platform.domain.data_routes import group_of, settable_methods
+from api_platform.domain.data_routes import closable_methods, group_of, settable_methods
 from api_platform.domain.data_rules import DataValidationError
 
 Status = Literal["unused", "used", "disabled", "succeeded"]
 Order = Literal["fifo", "lifo", "random"]
 Access = Literal["members", "key", "public"]
+MethodAccess = Literal["members", "key", "public", "closed"]
 STATUSES: tuple[Status, ...] = ("unused", "used", "disabled", "succeeded")
 ORDERS: tuple[Order, ...] = ("fifo", "lifo", "random")
 ACCESS: tuple[Access, ...] = ("members", "key", "public")
+METHOD_ACCESS: tuple[MethodAccess, ...] = ("members", "key", "public", "closed")
 # Scopes a model access key may carry (all are machine-allowed, none can manage anything).
 KEY_SCOPES = frozenset(
     {
@@ -53,7 +55,7 @@ class TypeSettings:
     inherited_read: Access = "members"
     inherited_edit: Access = "members"
     # Per-method choices of this model, and the methods of its route (read-only copy).
-    method_access: dict[str, Access] = field(default_factory=dict)
+    method_access: dict[str, MethodAccess] = field(default_factory=dict)
     route_methods: tuple[str, ...] = ()
     inherited_rate_limit: int | None = None
 
@@ -76,10 +78,7 @@ class TypeSettings:
             or (self.submit_access is not None and self.submit_access not in ACCESS)
             or (self.claim_access is not None and self.claim_access not in ACCESS)
             or not isinstance(self.method_access, dict)
-            or any(
-                name not in settable_methods() or mode not in ACCESS
-                for name, mode in self.method_access.items()
-            )
+            or any(not method_mode_ok(name, mode) for name, mode in self.method_access.items())
             or (
                 self.public_rate_limit is not None
                 and (
@@ -91,9 +90,16 @@ class TypeSettings:
             raise DataValidationError()
 
 
-def effective_access(settings: TypeSettings, method: str) -> Access:
-    """Who may call one method: the model's own choice, else its older group setting, else
-    the route's default for that kind of method."""
+def method_mode_ok(name: str, mode: object) -> bool:
+    """Methods open to non-managers take any mode; managers-only ones can only be closed."""
+    if name in settable_methods():
+        return mode in METHOD_ACCESS
+    return name in closable_methods() and mode == "closed"
+
+
+def effective_access(settings: TypeSettings, method: str) -> MethodAccess:
+    """Who may call one method: the model's own choice ("closed" means nobody), else its
+    older group setting, else the route's default for that kind of method."""
     chosen = settings.method_access.get(method)
     if chosen is not None:
         return chosen

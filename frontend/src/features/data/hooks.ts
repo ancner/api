@@ -91,4 +91,5 @@ export const accessLabels = {
   members: '仅成员',
   key: '访问密钥',
   public: '公开',
+  closed: '关闭',
 } as const;

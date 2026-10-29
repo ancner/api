@@ -179,6 +179,8 @@ class RouteCallService:
         if type_id is None:
             raise IdentityNotFound()
         call = Call(actor, route, type_id, model, body, address, request_id)
+        if await self._mode(call, name) == "closed":
+            raise IdentityNotFound()  # switched off for this model: nobody may call it
         if route.spec.lease_seconds and name in LEASE_SWEEPS:
             await self._release_expired(call)
         return await HANDLERS[name](self, call)

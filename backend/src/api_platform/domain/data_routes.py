@@ -330,5 +330,10 @@ def settable_methods() -> frozenset[str]:
     return frozenset(n for n, s in CATALOG.items() if s.implemented and s.group != "manage")
 
 
+def closable_methods() -> frozenset[str]:
+    """Every implemented method may be switched off for a model (managers-only ones too)."""
+    return frozenset(n for n, s in CATALOG.items() if s.implemented)
+
+
 def group_of(method: str) -> Group:
     return CATALOG[ALIASES.get(method, method)].group

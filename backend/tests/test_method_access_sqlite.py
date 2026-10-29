@@ -166,3 +166,38 @@ async def test_route_level_access_moves_onto_the_models_once(env: Env) -> None: 
             sa.select(data_routes.c.access).where(data_routes.c.code == "open")
         )
     assert set(access.values()) == {"members"}  # the route is back to the closed default
+
+
+async def test_a_closed_method_cannot_be_called_by_anyone(env: Env) -> None:  # noqa: F811
+    calls = make_calls(env)
+    worker = await env.user_actor(SCOPES)
+
+    async def call(method, body, who):
+        return await calls.call(who, "open", method, {"model": "pool", **body}, "ip", "r")
+
+    for bad in (
+        {"method_access": {"delete": "members"}},  # managers-only methods can only be closed
+        {"method_access": {"nonsense": "closed"}},
+    ):
+        with pytest.raises(DataValidationError):
+            await env.states.update_settings(env.admin, env.type_id, bad, "r")
+
+    await call("create", {"data": {"label": "a"}}, worker)
+    saved = await env.states.update_settings(
+        env.admin,
+        env.type_id,
+        {"method_access": {"create": "closed", "get": "public", "delete": "closed"}},
+        "r",
+    )
+    assert effective_access(saved, "create") == "closed"
+    assert settings_summary(saved)["method_access"]["create"] == "closed"  # type: ignore[index]
+    # Switched off for everybody: members, managers and anonymous callers alike.
+    for who in (worker, env.admin, None):
+        with pytest.raises(IdentityNotFound):
+            await call("create", {"data": {"label": "b"}}, who)
+        with pytest.raises(IdentityNotFound):
+            await call("delete", {"id": 1}, who)
+    # Other methods are unaffected, and the choice can be undone.
+    assert (await call("get", {"id": 1}, None)).body["data"]["label"] == "a"
+    await env.states.update_settings(env.admin, env.type_id, {"method_access": {}}, "r")
+    assert (await call("create", {"data": {"label": "c"}}, worker)).body["id"] == 2
