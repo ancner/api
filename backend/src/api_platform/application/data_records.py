@@ -12,7 +12,7 @@ from api_platform.application.data_crypto import (
     EncryptedPayload,
     PayloadContext,
 )
-from api_platform.application.data_states import AccessContext, check_access
+from api_platform.application.data_states import AccessContext, check_access, ensure_open
 from api_platform.application.data_types import (
     DataActor,
     DataIdentityRepository,
@@ -119,7 +119,9 @@ class RecordService:
             if snapshot is None:
                 raise IdentityNotFound()
             active(snapshot)
-            check_access(await work.records.access(actor, type_id), actor, type_id, "submit")
+            first = await work.records.access(actor, type_id)
+            ensure_open(first.settings, "create")
+            check_access(first, actor, type_id, "submit")
         assert snapshot.dedup_key_id is not None
         validate_payload(payload)
         # Snapshot transaction is closed before validation, normalization and crypto.
@@ -153,7 +155,9 @@ class RecordService:
                 active(current)
                 if current != snapshot:
                     raise DataPolicyChanged()
-                check_access(await work.records.access(actor, type_id), actor, type_id, "submit")
+                again = await work.records.access(actor, type_id)
+                ensure_open(again.settings, "create")
+                check_access(again, actor, type_id, "submit")
                 user = await authorize(work.records, actor, action="data.submit")
                 metadata = RecordMetadata(
                     identifier,

@@ -46,6 +46,10 @@ FIXED = {
     "API_REDIS_TIMEOUT_SECONDS": "3",
     "API_REDIS_MAX_CONNECTIONS": "20",
 }
+# Only the bundle's own nginx can reach the backend (internal network), so its private-range
+# address is the one trusted proxy; the client address comes from X-Forwarded-For (ADR-049).
+TRUSTED_PROXIES_KEY = "API_TRUSTED_PROXIES"
+TRUSTED_PROXIES = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
 
 
 def require(value):
@@ -70,7 +74,10 @@ def read_private(path, owners=None):
 def validate(values):
     require(__debug__ and isinstance(values, dict))
     expected = set(FIXED) | set(FLAGS + AUTH + KEYS) | {"API_DATABASE_URL", "API_REDIS_URL"}
-    require(set(values) == expected and all(isinstance(v, str) for v in values.values()))
+    # Older bundles were generated without the key: they keep working and trust no proxy.
+    require(set(values) - {TRUSTED_PROXIES_KEY} == expected)
+    require(all(isinstance(v, str) for v in values.values()))
+    require(values.get(TRUSTED_PROXIES_KEY, TRUSTED_PROXIES) == TRUSTED_PROXIES)
     require(all(values[k] == v for k, v in FIXED.items()))
     require(all(values[k] in ("true", "false") for k in FLAGS))
     require(values[FLAGS[1]] != "true" or values[FLAGS[0]] == "true")

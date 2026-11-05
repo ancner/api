@@ -1,5 +1,7 @@
 """Who may call each method is chosen per data model (ADR-047), checked on SQLite."""
 
+from uuid import uuid4
+
 import pytest
 from test_routes_sqlite import make_calls
 from test_status_claims_sqlite import Env, env  # noqa: F401  (pytest fixture import)
@@ -201,3 +203,24 @@ async def test_a_closed_method_cannot_be_called_by_anyone(env: Env) -> None:  # 
     assert (await call("get", {"id": 1}, None)).body["data"]["label"] == "a"
     await env.states.update_settings(env.admin, env.type_id, {"method_access": {}}, "r")
     assert (await call("create", {"data": {"label": "c"}}, worker)).body["id"] == 2
+
+
+async def test_the_older_submit_claim_and_result_calls_honour_closed(env: Env) -> None:  # noqa: F811
+    worker = await env.user_actor(SCOPES)
+    await env.records.submit(worker, env.type_id, uuid4(), {"label": "a"}, "req")
+    claim, _ = await env.claims.allocate(worker, env.type_id, uuid4(), "req")
+    await env.states.update_settings(
+        env.admin,
+        env.type_id,
+        {"method_access": {"create": "closed", "claim": "closed", "updateState": "closed"}},
+        "r",
+    )
+    with pytest.raises(IdentityNotFound):
+        await env.records.submit(worker, env.type_id, uuid4(), {"label": "b"}, "req")
+    with pytest.raises(IdentityNotFound):
+        await env.claims.allocate(worker, env.type_id, uuid4(), "req")
+    with pytest.raises(IdentityNotFound):
+        await env.claims.report(worker, claim.id, "succeeded", "req")
+    # Opening them again restores the older calls.
+    await env.states.update_settings(env.admin, env.type_id, {"method_access": {}}, "r")
+    await env.records.submit(worker, env.type_id, uuid4(), {"label": "c"}, "req")

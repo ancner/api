@@ -150,6 +150,16 @@ class ConfigurationTests(unittest.TestCase):
             DataSettings().key_ring()
             TaskSettings().key_ring()
 
+    def test_trusted_proxy_is_fixed_and_older_bundles_still_validate(self):
+        values, _, _ = control.generated_environment(choices())
+        self.assertEqual(values["API_TRUSTED_PROXIES"], runtime.TRUSTED_PROXIES)
+        runtime.validate(values)
+        older = {k: v for k, v in values.items() if k != "API_TRUSTED_PROXIES"}
+        runtime.validate(older)
+        for forged in ("0.0.0.0/0", "::/0", ""):
+            with self.subTest(value=forged), self.assertRaises(ValueError):
+                runtime.validate(dict(values, API_TRUSTED_PROXIES=forged))
+
     def test_runtime_rejects_extra_fields_external_dependencies_and_unsafe_flags(self):
         values, _, _ = control.generated_environment(choices())
         for key, value in (

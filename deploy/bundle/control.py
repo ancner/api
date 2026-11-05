@@ -15,7 +15,17 @@ from urllib.parse import quote
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
-from runtime import AUTH, FIXED, FLAGS, KEYS, read_private, require, validate
+from runtime import (
+    AUTH,
+    FIXED,
+    FLAGS,
+    KEYS,
+    TRUSTED_PROXIES,
+    TRUSTED_PROXIES_KEY,
+    read_private,
+    require,
+    validate,
+)
 
 IMAGES = {
     "backend": "api-platform/backend:",
@@ -91,7 +101,7 @@ def generated_environment(values):
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     pem = serialization.Encoding.PEM
     kid = "bundle-" + secrets.token_hex(12)
-    environment = dict(FIXED)
+    environment = dict(FIXED, **{TRUSTED_PROXIES_KEY: TRUSTED_PROXIES})
     environment.update(dict.fromkeys(KEYS, ""))
     environment.update({key: "false" for key in FLAGS})
     for feature, key in zip(("data", "claims", "devices", "presence", "tasks"), FLAGS, strict=True):

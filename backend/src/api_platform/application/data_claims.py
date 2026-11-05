@@ -18,6 +18,7 @@ from api_platform.application.data_states import (
     Status,
     StatusChange,
     check_access,
+    ensure_open,
 )
 from api_platform.application.data_types import DataActor, DataIdentityRepository, authorize
 from api_platform.application.identity_tokens import IdentityNotFound
@@ -171,6 +172,7 @@ class ClaimService:
             if not await repo.type_exists(type_id):
                 raise IdentityNotFound()
             context = await repo.access(actor, type_id)
+            ensure_open(context.settings, "claim")
             check_access(context, actor, type_id, "claim")
             now = datetime.now(UTC)
             record_id = await repo.take(
@@ -264,6 +266,7 @@ class ClaimService:
             if claim is None or claim.outcome != "allocated" or claim.record_id is None:
                 raise IdentityNotFound()
             context = await repo.access(actor, claim.type_id)
+            ensure_open(context.settings, "updateState")
             if (context.guest and not actor.public) and context.bound_type_id != claim.type_id:
                 raise IdentityNotFound()
             change = await repo.set_status(

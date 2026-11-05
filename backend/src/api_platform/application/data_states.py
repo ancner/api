@@ -132,6 +132,12 @@ def member_context(type_id: UUID) -> AccessContext:
     return AccessContext(TypeSettings(type_id))
 
 
+def ensure_open(settings: TypeSettings, method: str) -> None:
+    """The older submit/claim/result calls honour a method switched off for the model too."""
+    if settings.method_access.get(method) == "closed":
+        raise IdentityNotFound()
+
+
 def check_access(
     context: AccessContext,
     actor: DataActor,

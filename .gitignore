@@ -28,3 +28,7 @@ Thumbs.db
 
 # local development state (SQLite db, generated dev secrets)
 .dev/
+
+# local dev leftovers
+backend/.dev_run.*
+*.tsbuildinfo
