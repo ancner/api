@@ -124,6 +124,9 @@ def material(
             features=parameters["features"],
         )
     )
+    # The appliance has its own forwarded-header boundary (web.py); trusting private ranges in
+    # the application too would let a LAN client forge its address: drop the bundle-only key.
+    values.pop(control.TRUSTED_PROXIES_KEY, None)
     values.update(
         API_ENVIRONMENT="production",
         API_AUTH_JWT_ISSUER="api-appliance",
